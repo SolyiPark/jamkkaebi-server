@@ -8,7 +8,10 @@ spring:
   # optional: 이라 파일이 없어도 기동에 지장이 없다 — 배포 환경은 .env 를 두지 않고 진짜
   # 환경변수를 쓰기 때문이다. 환경변수가 .env 보다 우선하므로 배포 값이 파일에 덮이지 않는다.
   config:
-    import: optional:file:.env[.properties]
+    import:
+      - optional:file:.env[.properties]
+      # Swagger 기본값(꺼 둠). 테스트도 같은 파일을 읽어야 해서 따로 뺐다 — 파일 안 주석 참고.
+      - classpath:springdoc.yml
 
   datasource:
     url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:jamkkaebi}?serverTimezone=Asia/Seoul&characterEncoding=UTF-8
@@ -131,9 +134,3 @@ server:
 logging:
   level:
     com.example.jamkkaebi: DEBUG
-
-springdoc:
-  api-docs:
-    enabled: false
-  swagger-ui:
-    enabled: false

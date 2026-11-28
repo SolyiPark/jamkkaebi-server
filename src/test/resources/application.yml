@@ -1,5 +1,9 @@
 # 테스트는 외부 인프라 없이 돈다. MySQL 호환 모드의 H2 를 쓰고, 비밀 값은 더미로 채운다.
 spring:
+  # 이 파일이 운영 application.yml 을 가리므로, 운영과 같아야 하는 Swagger 기본값은 그 파일을
+  # 직접 읽는다. 여기에 값을 따로 적으면 운영 기본값이 바뀌어도 테스트는 모른다.
+  config:
+    import: classpath:springdoc.yml
   datasource:
     url: jdbc:h2:mem:jamkkaebi;MODE=MySQL;DB_CLOSE_DELAY=-1
     username: sa
