@@ -20,3 +20,9 @@ logging:
     # 소셜 왕복이 어디서 끊겼는지 보려면 이 둘이 필요하다.
     org.springframework.security.oauth2: DEBUG
     org.springframework.security.web.authentication: DEBUG
+
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true

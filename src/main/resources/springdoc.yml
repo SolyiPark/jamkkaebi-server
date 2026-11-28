@@ -1,0 +1,11 @@
+# Swagger(springdoc) 기본값 — 꺼 둔다. dev 프로파일(application-dev.yml)에서만 켠다.
+#
+# application.yml 이 아니라 이 파일에 두는 이유: 테스트의 src/test/resources/application.yml 이
+# 같은 이름의 운영 application.yml 을 클래스패스에서 가려 버린다. 그러면 테스트는 이 기본값을 보지
+# 못해 "운영에서 꺼져 있는가"를 검사할 수 없다. 이름이 다른 파일은 가려지지 않으므로 운영과
+# 테스트가 둘 다 spring.config.import 로 이 파일 하나를 읽는다.
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
