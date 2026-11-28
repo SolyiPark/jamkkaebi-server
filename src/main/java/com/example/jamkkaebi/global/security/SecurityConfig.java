@@ -12,6 +12,8 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
+import java.util.List;
+
 /**
  * 보안 설정. 체인이 <b>둘</b>이고, 나눈 이유가 이 파일의 핵심이다.
  *
@@ -28,14 +30,24 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 @Configuration
 public class SecurityConfig {
 
-    private static final String[] PUBLIC_API_ENDPOINTS = {
+    /**
+     * 토큰 없이 부를 수 있는 경로. Swagger 문서({@code OpenApiConfig})도 이 목록을 읽어 해당 API 의
+     * bearer 요구를 지운다 — 목록을 두 곳에 따로 두면 공개 API 가 늘 때 문서만 어긋난다.
+     */
+    public static final List<String> PUBLIC_API_ENDPOINTS = List.of(
             "/api/auth/login/start",
-            "/swagger-ui/**",
-            "/swagger-ui.html",
-            "/v3/api-docs/**",
             "/api/auth/exchange",
             "/api/auth/reissue",
-            "/dev/**", // dev 프로파일에서만 컨트롤러가 등록된다.
+            "/dev/**" // dev 프로파일에서만 컨트롤러가 등록된다.
+    );
+
+    /** Swagger UI 와 문서 경로. springdoc 은 dev 프로파일에서만 켜지므로 그 밖에서는 404 다. */
+    private static final String[] API_DOCS_ENDPOINTS = {
+            "/swagger-ui/**",
+            "/swagger-ui.html",
+            "/v3/api-docs",
+            "/v3/api-docs/**",
+            "/v3/api-docs.yaml",
     };
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
@@ -88,7 +100,8 @@ public class SecurityConfig {
                 .sessionManagement(session ->
                         session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(PUBLIC_API_ENDPOINTS).permitAll()
+                        .requestMatchers(PUBLIC_API_ENDPOINTS.toArray(String[]::new)).permitAll()
+                        .requestMatchers(API_DOCS_ENDPOINTS).permitAll()
                         .anyRequest().authenticated())
                 .exceptionHandling(handler -> handler
                         .authenticationEntryPoint(authenticationEntryPoint)
