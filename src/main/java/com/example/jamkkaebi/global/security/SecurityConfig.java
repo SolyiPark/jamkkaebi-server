@@ -35,6 +35,7 @@ public class SecurityConfig {
      * bearer 요구를 지운다 — 목록을 두 곳에 따로 두면 공개 API 가 늘 때 문서만 어긋난다.
      */
     public static final List<String> PUBLIC_API_ENDPOINTS = List.of(
+            "/api/health",
             "/api/auth/login/start",
             "/api/auth/exchange",
             "/api/auth/reissue",
