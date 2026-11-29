@@ -60,8 +60,12 @@ public class AuthService {
      *
      * <p>실패 사유(없음·만료·재사용)를 모두 {@code A005} 로 돌려준다 — 클라이언트가 할 일은 어느
      * 경우든 재로그인 하나뿐이고, 나누면 "그 토큰은 폐기됐다"는 사실이 새어 나간다.
+     *
+     * <p><b>여기에 {@code @Transactional} 을 붙이지 않는다.</b> 재사용을 감지하면
+     * {@link RefreshTokenService#rotate} 가 그 사용자의 토큰을 전부 폐기하고, 이 메서드는 A005 예외로
+     * 거절한다. 둘을 한 트랜잭션에 묶으면 그 예외가 폐기까지 되돌려, 세션을 끊었다는 로그만 남고
+     * 훔친 쪽의 토큰이 살아남는다. 회전과 폐기는 {@code rotate} 의 트랜잭션에서 먼저 커밋돼야 한다.
      */
-    @Transactional
     public AuthTokenResponse reissue(String refreshToken, String deviceLabel) {
         String friendCode = parseRefreshToken(refreshToken);
         User user = userRepository.findByFriendCode(friendCode)
