@@ -1,6 +1,7 @@
 package com.example.jamkkaebi.user.service;
 
 import com.example.jamkkaebi.common.policy.ForbiddenWordFilter;
+import com.example.jamkkaebi.common.policy.NameCharacters;
 import com.example.jamkkaebi.global.exception.BusinessException;
 import com.example.jamkkaebi.global.exception.ErrorCode;
 import com.example.jamkkaebi.global.response.FieldError;
@@ -41,7 +42,8 @@ public class NicknamePolicy {
         if (rawNickname == null) {
             return DEFAULT_NICKNAME;
         }
-        String trimmed = rawNickname.trim();
+        // 줄바꿈·꺾쇠는 남의 화면을 깨뜨리므로 뺀다. 거절하면 가입할 길이 없어 조용히 다듬는다.
+        String trimmed = NameCharacters.strip(rawNickname).trim();
         if (trimmed.isEmpty()) {
             return DEFAULT_NICKNAME;
         }
@@ -64,7 +66,7 @@ public class NicknamePolicy {
      * 조용히 기본값으로 바꿔 저장하면 "분명 다르게 썼는데 이름이 잠꾸러기가 됐다"는 혼란만 남는다.
      *
      * @return 앞뒤 공백을 다듬은 닉네임
-     * @throws BusinessException 길이나 금칙어 기준에 걸린 경우 (C001, 사유는 필드 오류로)
+     * @throws BusinessException 길이·글자 종류·금칙어 기준에 걸린 경우 (C001, 사유는 필드 오류로)
      */
     public String validate(String nickname) {
         String trimmed = nickname == null ? "" : nickname.trim();
@@ -75,6 +77,9 @@ public class NicknamePolicy {
         }
         if (codePoints > User.NICKNAME_MAX_LENGTH) {
             throw reject(User.NICKNAME_MAX_LENGTH + "자를 넘을 수 없습니다.");
+        }
+        if (NameCharacters.containsDisallowed(trimmed)) {
+            throw reject("줄바꿈이나 꺾쇠(<, >)는 쓸 수 없습니다.");
         }
         if (forbiddenWordFilter.containsForbiddenWord(trimmed)) {
             throw reject("사용할 수 없는 단어가 들어 있습니다.");
