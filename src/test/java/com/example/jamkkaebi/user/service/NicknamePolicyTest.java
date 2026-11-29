@@ -1,10 +1,12 @@
 package com.example.jamkkaebi.user.service;
 
 import com.example.jamkkaebi.common.policy.ForbiddenWordFilter;
+import com.example.jamkkaebi.global.exception.BusinessException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class NicknamePolicyTest {
 
@@ -51,5 +53,31 @@ class NicknamePolicyTest {
     @DisplayName("정상 닉네임은 그대로 둔다")
     void keepsNormalNickname() {
         assertThat(policy.sanitize("  잠깨비  ")).isEqualTo("잠깨비");
+    }
+
+    @Test
+    @DisplayName("소셜 닉네임의 줄바꿈과 꺾쇠는 빼고 저장한다 — 남의 화면에서 줄을 깨거나 서식 태그로 읽히지 않게")
+    void stripsBreaksAndAngleBracketsFromSocialNickname() {
+        assertThat(policy.sanitize("<b>굵게</b>")).isEqualTo("b굵게/b");
+        assertThat(policy.sanitize("가\n나\t다")).isEqualTo("가 나 다");
+        assertThat(policy.sanitize("<>\n")).isEqualTo(NicknamePolicy.DEFAULT_NICKNAME);
+    }
+
+    @Test
+    @DisplayName("직접 입력한 닉네임에 줄바꿈이나 꺾쇠가 있으면 거절한다")
+    void rejectsBreaksAndAngleBracketsInTypedNickname() {
+        for (String nickname : new String[]{"<b>굵게</b>", "가\n나", "탭\t문자", "줄\u2028구분", "a<b"}) {
+            assertThatThrownBy(() -> policy.validate(nickname))
+                    .as(nickname)
+                    .isInstanceOf(BusinessException.class);
+        }
+    }
+
+    @Test
+    @DisplayName("이모지·기호·가운데 공백은 그대로 받는다")
+    void acceptsEmojiAndSymbols() {
+        assertThat(policy.validate("도깨비😀!")).isEqualTo("도깨비😀!");
+        assertThat(policy.validate(" 잠 깨비 ")).isEqualTo("잠 깨비");
+        assertThat(policy.validate("a&b=c")).isEqualTo("a&b=c");
     }
 }
