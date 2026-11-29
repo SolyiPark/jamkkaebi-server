@@ -138,6 +138,22 @@ class PurificationSessionTest extends CoreLoopApiTestSupport {
     }
 
     @Test
+    @DisplayName("정수 자리에 소수를 보내면 잘라서 받지 않고 C001 로 거절한다")
+    void 소수는_정수로_받지_않는다() throws Exception {
+        Player player = player("소수점");
+        give(player, 1);
+
+        // 1.5 를 1 로 잘라 받으면 보낸 쪽이 의도하지 않은 유물로 정화가 시작된다.
+        post(player, "/api/purifications", "{\"relicId\":1.5}")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("C001"));
+        post(player, "/api/purifications", "{\"relicId\":1.0}")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("C001"));
+        post(player, "/api/purifications", "{\"relicId\":1}")
+                .andExpect(status().isCreated());
+    }
+    @Test
     @DisplayName("최초 정화는 보통 고정이고, 다른 난이도를 보내면 P001")
     void 최초_정화는_난이도를_고를_수_없다() throws Exception {
         Player player = player("초보");
