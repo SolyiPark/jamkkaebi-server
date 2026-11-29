@@ -307,6 +307,35 @@ class AuthFlowTest {
     }
 
     @Test
+    @DisplayName("폐기된 Refresh Token 이 다시 오면 최신 토큰까지 끊는다 — 거절 응답이 폐기를 되돌리면 안 된다")
+    void reuseRevokesLatestRefreshToken() throws Exception {
+        User user = registerUser("g-flow-reuse");
+        String first = exchangeFor(user, "$.data.refreshToken");
+
+        MvcResult rotated = mockMvc.perform(post("/api/auth/reissue")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(reissueBody(first)))
+                .andExpect(status().isOk())
+                .andReturn();
+        String latest = com.jayway.jsonpath.JsonPath.read(
+                rotated.getResponse().getContentAsString(StandardCharsets.UTF_8), "$.data.refreshToken");
+
+        // 가로챈 옛 토큰이 다시 제시된다.
+        mockMvc.perform(post("/api/auth/reissue")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(reissueBody(first)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("A005"));
+
+        // 누가 진짜인지 알 수 없으므로 최신 토큰도 더는 쓸 수 없어야 한다.
+        mockMvc.perform(post("/api/auth/reissue")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(reissueBody(latest)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("A005"));
+    }
+
+    @Test
     @DisplayName("만료된 Refresh Token 은 A004 가 아니라 A005 다 — 재발급을 무한 반복하면 안 된다")
     void expiredRefreshTokenAsksForRelogin() throws Exception {
         User user = registerUser("g-flow-expired");
