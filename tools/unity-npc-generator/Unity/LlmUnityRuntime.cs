@@ -170,8 +170,9 @@ namespace Jamkkaebi.Npc
             // 파일은 persistentDataPath/npc_kv/ 에 둔다. 이름에 앱 버전을 붙여(내장 llama.cpp 가 바뀌었을 수 있다) 옛 기억은 쓰지 않고, 오래 안 쓴 파일부터 지워 MaxStateFiles 개만 둔다.
             // 네이티브 호출은 끝날 때까지 막으므로 LLMUnity 의 ChatAsync 처럼 작업 스레드에서 부른다 (화면이 멈추지 않게)
 
-            /// <summary>남겨 둘 기억 파일 수. 도깨비 다섯 + 프롬프트가 바뀐 직후의 옛 파일 몇 개. 넘으면 오래 안 쓴 것부터 지운다.</summary>
-            private const int MaxStateFiles = 8;
+            /// <summary>남겨 둘 기억 파일 수. 도깨비 아홉 + 프롬프트가 바뀐 직후의 옛 파일 몇 개. 넘으면 오래 안 쓴 것부터 지운다.
+            /// 도깨비 수보다 적으면 아홉을 돌아가며 볼 때 늘 가장 먼저 쓴 파일이 지워져 기억을 되살리지 못한다(4종을 더하며 8 → 12).</summary>
+            private const int MaxStateFiles = 12;
 
             private static string StateFolder
             {

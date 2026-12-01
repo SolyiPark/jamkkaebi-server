@@ -1,5 +1,5 @@
 {
-  "contentVersion": "lines-17",
+  "contentVersion": "lines-18",
   "namePolicy": "like_name 은 주인이 지어 준 이름이 서버에 저장된 뒤의 반응이다(NpcNaming). 여기 대사에는 이름을 넣지 않는다 — 조사가 이름의 받침에 따라 달라지고, 부를 수 없는 이름에도 그대로 쓴다. 변형: first(처음 지어 줌)·rename(바꿈)·restore(원래 이름으로 되돌림 — 반가운 인사가 아니라 원래 이름도 좋다는 말), 그 이름에서 기뻐할 거리 owner(주인 닉네임이 들어 있음)·echo(내 것을 닮음)·rhythm(소리가 되풀이됨)·short(두 글자)·long(여섯 글자 이상)은 바뀐 꼴보다 먼저 쓴다. 어떤 이름이든 평가하거나 밀어내지 않고 기뻐한다.",
   "awakenPolicy": "thank_awaken 은 최초 정화를 마친 도깨비를 전시관에서 처음 탭했을 때의 감사다(입력 awaken, S-9). 처음 만난 사이라 관리 감사(thank_calm·thank_joyful)와 달리 지난 관리·오랜만·다시를 말하지 않는다. '깨어났'은 공통 금칙어(어색한 말 — 모델이 상황 문장 \"다시 깨어났지만\"을 옮긴 말)라 '눈을 떴'·'일어났'·'깼'으로 쓴다. 한 번뿐인 장면이라 모델을 부르지 않고 이 풀만 쓴다 — 페르소나 도깨비와 fallback 모두 3개 이상(Verify 가 검사).",
   "storyPolicy": "stories 는 실화를 담은 이야기 대사로(잠깨비 목적에 맞춰 고른 실화), npc-prompt-test/data/personas.json 의 stories 와 같은 순서다. 사실은 그대로 두고 말투만 입혔다. 돌려 가며 써서 다 들려줄 때까지 같은 이야기를 반복하지 않는다. fallback(페르소나가 아직 없는 도깨비)은 stories 없이 자료 문장(verified_story) 앞뒤에 storyPrefix·storyTail 을 붙인다.",
@@ -162,6 +162,134 @@
         { "actionId": "like_name", "variant": "rhythm", "lines": ["히힛, 부를 때마다 통통 튀어!", "앗, 노래 같은 이름이야! 신나!"] },
         { "actionId": "like_name", "variant": "short", "lines": ["히힛, 짧아서 부르기 쉬워!", "앗, 금방 외웠어! 고마워!"] },
         { "actionId": "like_name", "variant": "long", "lines": ["히힛, 길고 멋진 이름이야!", "킁킁, 다 외워 볼게! 고마워!"] }
+      ]
+    },
+    {
+      "relicId": 1,
+      "name": "거북이",
+      "preferredActions": ["thank_calm", "struggle_protest"],
+      "stories": [
+        "아이고, 나는 고구려 사람이 흙으로 빚은 거북 모양 연적이야.",
+        "연적은 벼루에 먹을 갈 때 부을 물을 담아 두는 그릇이야. 잘 기억해 두렴.",
+        "도자기로 만든 거북 연적 가운데 고구려 것이 가장 오래됐어. 나는 국립중앙박물관에 있단다."
+      ],
+      "pools": [
+        { "actionId": "greet", "variant": "", "lines": ["아이고, 왔구나. 어서 와.", "쿠키 막 구웠어. 어서 와.", "아이고, 반가워라. 이리 앉아.", "흔들의자에서 기다리고 있었어.", "아이고, 얼굴 보니 참 좋다."] },
+        { "actionId": "answer_status", "variant": "faded", "lines": ["아이고, 안경이 뿌예졌어. 좀 닦아 줄래?", "등딱지가 흐려졌어. 천천히 닦아 주렴."] },
+        { "actionId": "answer_status", "variant": "recent_care", "lines": ["요전에 닦아 준 덕에 등딱지가 맑아.", "아이고, 지난번 손길 덕에 아직 개운해."] },
+        { "actionId": "answer_status", "variant": "default", "lines": ["아이고, 나는 별일 없어.", "털실 감으면서 잘 지내고 있어."] },
+        { "actionId": "recall_talk", "variant": "", "lines": ["아이고, 그때 일이 생각나네.", "지난번 이야기, 한 코 한 코 다 기억해."] },
+        { "actionId": "wander_greet", "variant": "", "lines": ["아이고, 어서 와. 천천히 구경해.", "처음 보는 얼굴이네. 쿠키 하나 줄까?"] },
+        { "actionId": "wander_recall", "variant": "", "lines": ["아이고, 또 왔구나!", "또 와 줬네. 쿠키 남겨 뒀어."] },
+        { "actionId": "thank_calm", "variant": "", "lines": ["아이고, 고마워. 몸이 한결 가벼워.", "덕분에 안경이 맑아졌어. 고마워.", "손이 참 야무지구나. 고마워.", "한 코 한 코 뜨듯 꼼꼼하네. 고마워.", "흔들의자처럼 마음이 편안해. 고마워."] },
+        { "actionId": "thank_joyful", "variant": "", "lines": ["아이고, 이렇게 맑아지다니! 고마워!", "고마워! 쿠키 한 판 더 구워야겠어.", "아이고, 등딱지가 반들반들해! 고마워!", "몸이 날아갈 것 같아! 정말 고마워!", "아이고, 기분이 참 좋다! 고마워!"] },
+        { "actionId": "thank_calm", "variant": "partial", "lines": ["아이고, 아직 덜 맑지만 고마워.", "한결 나아졌어. 고마워.", "고마워. 천천히 마저 닦아 주렴."] },
+        { "actionId": "thank_joyful", "variant": "partial", "lines": ["아이고, 조금씩 나아지네! 고마워!", "안경이 조금 밝아졌어! 고마워!", "조금만 더 닦으면 반들반들하겠어! 고마워!"] },
+        { "actionId": "thank_awaken", "variant": "", "lines": ["아이고, 눈을 떴네. 깨워 줘서 고마워.", "처음 보는 얼굴이구나. 고마워.", "아이고, 개운하게 일어났어. 고마워!"] },
+        { "actionId": "like_name", "variant": "first", "lines": ["아이고, 이름이 생겼네. 고마워.", "참 정겨운 이름이야. 고마워.", "이 이름, 털실처럼 소중히 감아 둘게."] },
+        { "actionId": "like_name", "variant": "rename", "lines": ["아이고, 새 이름도 참 곱다.", "새 이름이 포근해. 고마워.", "새 이름에 마음이 따뜻해져."] },
+        { "actionId": "like_name", "variant": "restore", "lines": ["원래 이름도 참 정겨워.", "아이고, 원래 이름도 좋지. 고마워.", "익숙한 이름이 편안해."] },
+        { "actionId": "like_name", "variant": "owner", "lines": ["아이고, 네 이름이 담겨 있네. 소중해.", "우리가 이어진 것 같아. 고마워."] },
+        { "actionId": "like_name", "variant": "echo", "lines": ["나랑 꼭 닮은 이름이야. 고마워.", "아이고, 내 모습이 떠오르는 이름이네."] },
+        { "actionId": "like_name", "variant": "rhythm", "lines": ["부를 때마다 노래 같아.", "아이고, 소리가 참 귀엽다."] },
+        { "actionId": "like_name", "variant": "short", "lines": ["짧아서 부르기 편하겠어.", "아이고, 작고 고운 이름이야."] },
+        { "actionId": "like_name", "variant": "long", "lines": ["길고 근사한 이름이야. 고마워.", "길어도 한 코씩 외워 볼게."] }
+      ]
+    },
+    {
+      "relicId": 3,
+      "name": "개굴이",
+      "preferredActions": ["thank_joyful", "struggle_play"],
+      "stories": [
+        "야호! 나는 신라 사람이 흙으로 빚은 개구리 모양 토우야. 지금 국립중앙박물관에 있어!",
+        "있지, 신라 토우는 5~6세기 무렵 작은 돌덧널무덤에 함께 묻으려고 만들었대.",
+        "국보 토우장식 장경호에는 나 같은 개구리를 물고 있는 뱀이 붙어 있어. 으, 무섭지?"
+      ],
+      "pools": [
+        { "actionId": "greet", "variant": "", "lines": ["야호, 왔다! 놀자!", "왔어? 놀이터 가자!", "야호, 기다렸어!", "왔구나! 뭐 하고 놀까?", "야호, 반가워! 같이 뛰자!"] },
+        { "actionId": "answer_status", "variant": "faded", "lines": ["흙이 너무 묻었나 봐. 닦아 줄래?", "으, 몸이 꼬질꼬질해! 닦아 줘!"] },
+        { "actionId": "answer_status", "variant": "recent_care", "lines": ["저번에 닦아 줘서 아직 깨끗해!", "요전에 씻겨 준 덕에 뽀송뽀송해!"] },
+        { "actionId": "answer_status", "variant": "default", "lines": ["야호, 나 완전 쌩쌩해!", "오늘은 미끄럼틀 몇 번 탈까?"] },
+        { "actionId": "recall_talk", "variant": "", "lines": ["그때 일 기억나! 진짜 재밌었지?", "저번에 한 이야기, 나 다 기억해!"] },
+        { "actionId": "wander_greet", "variant": "", "lines": ["안녕! 너도 놀러 왔어?", "야호, 새 친구다!"] },
+        { "actionId": "wander_recall", "variant": "", "lines": ["또 왔구나! 같이 놀자!", "야호, 아는 얼굴이다!"] },
+        { "actionId": "thank_calm", "variant": "", "lines": ["고마워! 몸이 가벼워.", "덕분에 깨끗해졌어. 고마워!", "모자까지 개운해. 고마워!", "뽀송뽀송하다. 고마워!", "뛰어놀 힘이 막 나. 고마워!"] },
+        { "actionId": "thank_joyful", "variant": "", "lines": ["야호, 반짝반짝해! 고마워!", "고마워! 이제 놀이터 대장 할래!", "와, 몸이 엄청 가벼워! 고마워!", "야호, 멀리뛰기 하고 싶어! 고마워!", "신나서 펄쩍 뛰고 싶어! 고마워!"] },
+        { "actionId": "thank_calm", "variant": "partial", "lines": ["아직 흙이 좀 남았지만 고마워!", "조금 나아졌어. 고마워!", "고마워! 볼도 마저 닦아 줘!"] },
+        { "actionId": "thank_joyful", "variant": "partial", "lines": ["야호, 흙이 조금 털렸어! 고마워!", "와, 한결 낫다! 고마워!", "흙이 반은 없어졌어! 고마워!"] },
+        { "actionId": "thank_awaken", "variant": "", "lines": ["야호, 일어났다! 고마워!", "와, 눈 떴어! 깨워 줘서 고마워!", "처음 보는 친구다! 고마워!"] },
+        { "actionId": "like_name", "variant": "first", "lines": ["야호, 내 이름이 생겼어!", "진짜 내 이름이야? 고마워!", "멋진 이름이다! 친구들한테 자랑할래!"] },
+        { "actionId": "like_name", "variant": "rename", "lines": ["야호, 새 이름 멋지다!", "새 이름 마음에 쏙 들어! 고마워!", "새 이름으로 놀이터 대장 할래!"] },
+        { "actionId": "like_name", "variant": "restore", "lines": ["원래 이름도 좋아!", "야호, 익숙한 이름이다! 고마워!", "그 이름 부르면 바로 달려갈게!"] },
+        { "actionId": "like_name", "variant": "owner", "lines": ["네 이름이 들어 있네! 우리 짝꿍이다!", "우리 이름이 붙어 있어! 고마워!"] },
+        { "actionId": "like_name", "variant": "echo", "lines": ["나랑 꼭 닮은 이름이야!", "딱 내 이름이다! 고마워!"] },
+        { "actionId": "like_name", "variant": "rhythm", "lines": ["부를 때마다 통통 신나!", "노래 같은 이름이야! 야호!"] },
+        { "actionId": "like_name", "variant": "short", "lines": ["짧아서 크게 부르기 좋아!", "금방 외웠어! 고마워!"] },
+        { "actionId": "like_name", "variant": "long", "lines": ["길어서 더 멋있어!", "다 외워 볼게! 고마워!"] }
+      ]
+    },
+    {
+      "relicId": 4,
+      "name": "석류동이",
+      "preferredActions": ["thank_joyful", "struggle_play"],
+      "stories": [
+        "끼끼, 나는 석류를 얼싸안은 원숭이 모양 고려청자 연적이야. 물은 원숭이 입으로 따르지!",
+        "내 석류 씨 좀 봐. 흰 상감점을 촘촘히 찍어서 나타냈대. 하나하나 세어 볼래?",
+        "나처럼 동물과 식물 모양으로 빚은 청자는 고려청자 전성기인 12세기 전반에 많이 만들어졌어."
+      ],
+      "pools": [
+        { "actionId": "greet", "variant": "", "lines": ["끼끼, 왔구나! 깜짝 놀랐지?", "왔어? 석류 하나 나눠 줄까?", "끼끼, 기다렸지롱!", "어, 왔네? 흉내 내기 하자!", "끼끼, 반가워! 장난칠 준비 됐어!"] },
+        { "actionId": "answer_status", "variant": "faded", "lines": ["석류 빛이 흐려졌어. 닦아 줄래?", "끼끼, 꼬리가 뿌예졌어! 닦아 줘!"] },
+        { "actionId": "answer_status", "variant": "recent_care", "lines": ["요전에 닦아 준 덕에 석류가 반질반질해.", "끼끼, 저번 손길 덕에 아직 말끔해!"] },
+        { "actionId": "answer_status", "variant": "default", "lines": ["끼끼, 나야 늘 신나지!", "오늘은 무슨 장난을 칠까?"] },
+        { "actionId": "recall_talk", "variant": "", "lines": ["끼끼, 그때 일 나도 기억해!", "저번에 그 이야기, 아직 생각나."] },
+        { "actionId": "wander_greet", "variant": "", "lines": ["끼끼, 누구야? 깜짝이야!", "처음 보는 얼굴이네? 석류 볼래?"] },
+        { "actionId": "wander_recall", "variant": "", "lines": ["끼끼, 또 왔구나!", "아는 얼굴이다! 반가워!"] },
+        { "actionId": "thank_calm", "variant": "", "lines": ["끼끼, 고마워. 개운해.", "덕분에 석류 씨가 또렷해졌어. 고마워.", "꼬리까지 말끔해. 고마워!", "장난 말고 진짜로, 고마워.", "새콤한 석류처럼 기분이 상큼해. 고마워!"] },
+        { "actionId": "thank_joyful", "variant": "", "lines": ["끼끼, 반질반질해! 고마워!", "와, 석류가 빨갛게 빛나! 고마워!", "고마워! 신나서 재주넘고 싶어!", "끼끼, 꼬리가 살랑살랑해! 고마워!", "기분 최고야! 석류 하나 줄게, 고마워!"] },
+        { "actionId": "thank_calm", "variant": "partial", "lines": ["끼끼, 아직 덜 빨갛지만 고마워.", "조금 나아졌어. 고마워!", "고마워! 석류 씨도 마저 닦아 줘."] },
+        { "actionId": "thank_joyful", "variant": "partial", "lines": ["와, 석류가 조금 빨개졌어! 고마워!", "끼끼, 한결 낫다! 고마워!", "꼬리 반쪽이 빛나기 시작했어! 고마워!"] },
+        { "actionId": "thank_awaken", "variant": "", "lines": ["끼끼, 눈을 떴어! 깨워 줘서 고마워!", "깜짝이야, 처음 보는 얼굴! 고마워!", "석류 씨까지 반짝! 깨워 줘서 고마워!"] },
+        { "actionId": "like_name", "variant": "first", "lines": ["끼끼, 내 이름이 생겼어!", "정말 내 이름이야? 고마워!", "석류만큼 마음에 들어!"] },
+        { "actionId": "like_name", "variant": "rename", "lines": ["끼끼, 새 이름 좋다!", "새 이름이네? 고마워!", "새 이름 마음에 쏙 들어!"] },
+        { "actionId": "like_name", "variant": "restore", "lines": ["끼끼, 원래 이름도 좋아!", "그 이름 들으니 기분 좋아. 고마워!", "역시 익숙한 이름이 편해!"] },
+        { "actionId": "like_name", "variant": "owner", "lines": ["끼끼, 네 이름이 숨어 있네!", "우리 이름이 붙어 있어! 고마워!"] },
+        { "actionId": "like_name", "variant": "echo", "lines": ["끼끼, 나랑 꼭 닮은 이름이야!", "딱 내 이름이네! 고마워!"] },
+        { "actionId": "like_name", "variant": "rhythm", "lines": ["부를 때마다 통통 튀어!", "끼끼, 노래 같은 이름이야!"] },
+        { "actionId": "like_name", "variant": "short", "lines": ["짧아서 부르기 쉬워!", "끼끼, 금방 외웠어!"] },
+        { "actionId": "like_name", "variant": "long", "lines": ["길어서 더 재밌는 이름이야!", "끼끼, 다 외워 볼게! 고마워!"] }
+      ]
+    },
+    {
+      "relicId": 7,
+      "name": "봉이",
+      "preferredActions": ["thank_calm", "struggle_protest"],
+      "stories": [
+        "후훗, 봉잠이라고도 불리는 나는 봉황 무늬로 꾸민 조선의 뒤꽂이야. 곱지?",
+        "나를 국립중앙박물관에 기증한 김희진 선생은 평생 전통 매듭을 만든 무형문화재야.",
+        "국립중앙박물관은 경복궁 시절 마지막 전시로 김희진 선생이 기증한 매듭전을 열었어."
+      ],
+      "pools": [
+        { "actionId": "greet", "variant": "", "lines": ["후훗, 왔구나.", "왔어? 기다리고 있었어.", "후훗, 마침 단장을 마쳤어.", "어서 와. 오늘도 단정하게 있었어.", "후훗, 반가워. 이리 와."] },
+        { "actionId": "answer_status", "variant": "faded", "lines": ["금빛이 흐려졌어. 살살 닦아 줄래?", "날개가 뿌예져서 속상해. 닦아 줘."] },
+        { "actionId": "answer_status", "variant": "recent_care", "lines": ["요전에 닦아 준 덕에 금빛이 고와.", "후훗, 지난번 손길 덕에 아직 반짝여."] },
+        { "actionId": "answer_status", "variant": "default", "lines": ["후훗, 나는 늘 단정해.", "별일 없어. 몸가짐은 그대로야."] },
+        { "actionId": "recall_talk", "variant": "", "lines": ["그때 일, 나도 기억하고 있어.", "후훗, 지난번 이야기 잊지 않았어."] },
+        { "actionId": "wander_greet", "variant": "", "lines": ["어머, 처음 보는 얼굴이네.", "후훗, 천천히 둘러봐."] },
+        { "actionId": "wander_recall", "variant": "", "lines": ["후훗, 또 왔구나.", "또 와 줬네. 반가워."] },
+        { "actionId": "thank_calm", "variant": "", "lines": ["후훗, 고마워. 한결 단정해졌어.", "덕분에 금빛이 고와졌어. 고마워.", "손길이 섬세하네. 고마워.", "깃이 반듯해졌어. 고마워.", "비취가 맑게 빛나. 고마워."] },
+        { "actionId": "thank_joyful", "variant": "", "lines": ["후훗, 날개가 반짝반짝 빛나! 고마워!", "어머, 이렇게 고와지다니! 고마워!", "볏이 반짝반짝해! 고마워!", "후훗, 내가 제일 고운 것 같아! 고마워!", "날개를 활짝 펴고 싶어! 고마워!"] },
+        { "actionId": "thank_calm", "variant": "partial", "lines": ["후훗, 아직 덜 곱지만 고마워.", "한결 나아졌어. 고마워.", "고마워. 날개도 마저 닦아 줘."] },
+        { "actionId": "thank_joyful", "variant": "partial", "lines": ["어머, 금빛이 조금 돌아왔어! 고마워!", "후훗, 한결 고와졌어! 고마워!", "조금만 더 하면 고와지겠어! 고마워!"] },
+        { "actionId": "thank_awaken", "variant": "", "lines": ["후훗, 눈을 떴어. 깨워 줘서 고마워.", "처음 보는 얼굴이네. 고마워.", "어머, 단장도 못 했는데. 고마워!"] },
+        { "actionId": "like_name", "variant": "first", "lines": ["후훗, 이름이 생겼네. 고마워.", "고운 이름이야. 마음에 들어.", "후훗, 나한테 어울리는 이름이야."] },
+        { "actionId": "like_name", "variant": "rename", "lines": ["새 이름도 곱네. 고마워.", "후훗, 새 이름이 마음에 들어.", "새 이름, 소중히 간직할게."] },
+        { "actionId": "like_name", "variant": "restore", "lines": ["원래 이름도 고와.", "후훗, 원래 이름도 좋아. 고마워.", "익숙한 이름이 편안해."] },
+        { "actionId": "like_name", "variant": "owner", "lines": ["후훗, 네 이름이 담겨 있네.", "우리가 이어진 이름이야. 고마워."] },
+        { "actionId": "like_name", "variant": "echo", "lines": ["나랑 꼭 닮은 고운 이름이야.", "후훗, 내 모습이 떠오르는 이름이네."] },
+        { "actionId": "like_name", "variant": "rhythm", "lines": ["부를 때마다 노래 같아.", "후훗, 소리가 참 곱다."] },
+        { "actionId": "like_name", "variant": "short", "lines": ["짧고 단정한 이름이야.", "후훗, 부르기 편하겠어."] },
+        { "actionId": "like_name", "variant": "long", "lines": ["길고 우아한 이름이야. 고마워.", "후훗, 천천히 불러 볼게."] }
       ]
     }
   ],

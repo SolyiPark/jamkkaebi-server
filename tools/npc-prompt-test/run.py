@@ -41,8 +41,9 @@ VARIANTS = {
     "facts_sentence": "single과 같되 상황을 문장으로",
     "no_examples": "single에서 예시 대사를 뺌",
     "no_memory": "single에서 대화 기억을 뺌",
-    "two_step": "행동 선택과 대사 생성을 두 번에 나눠 호출",
 }
+# 2026-12-01: 'two_step'(행동 선택과 대사 생성을 두 번에 나눠 호출)은 뺐다. 게임은 한 번에 만들고(PromptAssembler 에 두 단계가 없다),
+# 모델을 두 번 불러 응답이 single 의 2배를 넘었다(prompt_test_20261201_200349: 중앙값 3766ms / 1754ms)
 
 # 'localhost' 가 아니라 127.0.0.1 로 붙는다. Windows 에서 localhost 는 IPv6(::1)부터 풀리는데 두 서버는 IPv4 에서만 듣고,
 # Windows 는 거절된 연결을 약 2초 붙잡다가 IPv4 로 넘어간다. 그 2초가 모든 요청의 응답ms 에 더해졌다
@@ -105,7 +106,6 @@ SILENT_ACTIONS = {"struggle_protest", "struggle_play"}
 # 형식 설명은 형식 제약(--no-format 이 아닐 때의 JSON 스키마, 기기의 GBNF)이 없을 때만 싣는다.
 # 제약이 없으면 행동 칸에 설명이나 선택지 이름("안부 묻기")을 적는 일이 있어 '영문 ID'라고 못 박는다.
 FORMAT_SINGLE = '출력 형식: {"action": "후보의 행동 ID(영문)", "target": "대상 ID(영문)", "line": "대사"}'
-FORMAT_CHOICE = '출력 형식: {"action": "후보의 행동 ID(영문)", "target": "대상 ID(영문)"}'
 FORMAT_LINE = '출력 형식: {"line": "대사"}'
 # 응답 시간은 거의 출력 토큰 수에 비례한다(Kanana 2B 는 초당 6토큰 안팎, 2026-11-12 시험 중앙값 7.4초). 대상이 하나뿐이면 target 칸을,
 # 행동도 하나뿐이면 action 칸까지 빼서 JSON 틀이 차지하는 토큰(약 20개)을 줄인다. 빠진 칸은 읽을 때 후보로 채운다(evaluate).
@@ -345,7 +345,28 @@ STARTERS = {
     "visit": ("안녕", "반가워", "와", "환영해", "마음껏 둘러봐", "천천히 둘러봐"),   # "구경하러"는 "구경하러 온 친구를 반가이 맞아."처럼 상대를 남 얘기하듯 옮겼다 (2026-11-17 18:21 시험 S05 #4)
     "recall": ("자주", "이번에도", "또", "다시", "반가워", "어서"),   # 단골에게는 "오랜만"을 부르는 말을 피한다
 }
+# 도깨비별 첫 낱말 (2026-12-01). 공통 목록만 쓰면 대사 앞부분이 모든 도깨비에 같아 말씨가 갈리지 않았고(새 4종 시험: 거북이·봉이가 둘 다
+# "왔구나, …찾아와줘서 고마워"), (번호 + 유물 번호) % 6 으로 고르니 1·7번, 3·9번, 2·8번이 늘 같은 낱말을 받았다.
+# 목록마다 그 도깨비의 감탄사 둘(emotionStyle 의 말)과 위 공통 목록에서 고른 넷을 둔다. 감탄사는 '감정 표현' 줄로 실으면 말 가운데에 끼웠지만
+# (2026-11-17), 첫 낱말은 대사 맨 앞에 온다. 순서는 어느 번호에서도 아홉 도깨비가 서로 다른 낱말을 받게 짰다 — Verify 가 지킨다.
+# 흐려진 안부·이름 짓기는 부탁·이름으로 이어지는 말머리라 공통 목록을 그대로 쓴다. C# PromptAssembler.PersonaStarters 와 같다
+PERSONA_STARTERS = {
+    8: {"tap": ("와", "이렇게", "어흠", "안녕", "왔구나", "에헴"), "visit": ("와", "환영해", "어흠", "안녕", "반가워", "에헴"), "recall": ("또", "다시", "어흠", "자주", "이번에도", "에헴"), "clear": ("몸이", "덕분에", "어흠", "깨끗하게", "훨씬", "에헴")},   # 말발굽
+    2: {"tap": ("어머", "어서", "안녕", "호호", "와", "왔구나"), "visit": ("어머", "마음껏 둘러봐", "안녕", "호호", "와", "반가워"), "recall": ("어머", "반가워", "자주", "호호", "또", "이번에도"), "clear": ("어머", "정말", "깨끗하게", "호호", "몸이", "훨씬")},   # 향산이
+    5: {"tap": ("와", "저기", "안녕", "어서", "음", "왔구나"), "visit": ("와", "저기", "안녕", "환영해", "음", "반가워"), "recall": ("또", "저기", "자주", "다시", "음", "이번에도"), "clear": ("몸이", "저기", "깨끗하게", "덕분에", "음", "훨씬")},   # 구름결
+    6: {"tap": ("아", "왔구나", "안녕", "흠", "이렇게", "드디어"), "visit": ("아", "반가워", "안녕", "흠", "천천히 둘러봐", "와"), "recall": ("아", "이번에도", "자주", "흠", "어서", "또"), "clear": ("아", "훨씬", "깨끗하게", "흠", "개운하게", "몸이")},   # 밤바다
+    9: {"tap": ("드디어", "히힛", "안녕", "와", "킁킁", "어서"), "visit": ("마음껏 둘러봐", "히힛", "천천히 둘러봐", "와", "킁킁", "환영해"), "recall": ("반가워", "히힛", "어서", "또", "킁킁", "다시"), "clear": ("정말", "히힛", "개운하게", "몸이", "킁킁", "덕분에")},   # 묘작이
+    1: {"tap": ("아이고", "어서", "드디어", "옳지", "이렇게", "안녕"), "visit": ("아이고", "환영해", "마음껏 둘러봐", "옳지", "천천히 둘러봐", "안녕"), "recall": ("아이고", "다시", "반가워", "옳지", "어서", "자주"), "clear": ("아이고", "덕분에", "정말", "옳지", "개운하게", "깨끗하게")},   # 거북이
+    3: {"tap": ("우와", "왔구나", "와", "야호", "이렇게", "드디어"), "visit": ("우와", "반가워", "안녕", "야호", "천천히 둘러봐", "마음껏 둘러봐"), "recall": ("우와", "이번에도", "자주", "야호", "어서", "반가워"), "clear": ("우와", "훨씬", "깨끗하게", "야호", "개운하게", "정말")},   # 개굴이
+    4: {"tap": ("이렇게", "어서", "짠", "왔구나", "드디어", "끼끼"), "visit": ("천천히 둘러봐", "환영해", "짠", "반가워", "마음껏 둘러봐", "끼끼"), "recall": ("어서", "다시", "짠", "이번에도", "반가워", "끼끼"), "clear": ("개운하게", "덕분에", "짠", "훨씬", "정말", "끼끼")},   # 석류동이
+    7: {"tap": ("어머나", "이렇게", "어서", "후훗", "와", "드디어"), "visit": ("어머나", "천천히 둘러봐", "환영해", "후훗", "와", "마음껏 둘러봐"), "recall": ("어머나", "어서", "다시", "후훗", "또", "반가워"), "clear": ("어머나", "개운하게", "덕분에", "후훗", "몸이", "정말")},   # 봉이
+}
 FLAVOR_KEYS = ("tap", "faded", "clear", "visit")
+
+
+def starter_list(relic_id, key):
+    """그 도깨비가 이 상황에 쓰는 첫 낱말 목록: 도깨비별 목록이 있으면 그것, 없으면 공통 목록. C# PromptAssembler.StartersFor 와 같다."""
+    return PERSONA_STARTERS.get(relic_id, {}).get(key) or STARTERS[key]
 
 
 # 2026-11-17 21:09 시험: "떠올린 것: 구름 무늬" 줄을 읽은 모델이 상황과 상관없는 거리로 말했다("이제 구름 무늬처럼 부드럽게 도윤 안부에 답해 줄게", "이제 구름 무늬를 떠올리니, 오랜만에…").
@@ -386,7 +407,7 @@ def starter_word(scene, variation):
         return None
     if key == "visit" and any(c["action"] == "wander_recall" for c in scene["candidates"]):
         key = "recall"
-    words = STARTERS[key]
+    words = starter_list(scene["relicId"], key)
     return words[(variation + scene["relicId"]) % len(words)]
 
 
@@ -811,7 +832,7 @@ def format_block(format_line, rule_choose=RULE_CHOOSE):
 
 
 def build_prompts(args, variant, scene, persona, content, variation=0):
-    """(시스템, 사용자, 스키마, 상황) 을 돌려준다. two_step 의 둘째 단계는 첫 결과가 있어야 만든다.
+    """(시스템, 사용자, 스키마, 상황) 을 돌려준다.
 
     시스템 메시지는 도깨비마다 고정이다(방식이 같으면 장면이 달라도 같다). 형식 설명은 형식 제약을 끈
     --no-format 일 때만 싣는다. 기기(GBNF)와 LM Studio(JSON 스키마)는 형식을 강제하므로 설명이 필요 없다.
@@ -828,10 +849,6 @@ def build_prompts(args, variant, scene, persona, content, variation=0):
                                             with_memory=with_memory, variation=variation)
                           + ([flavor] if flavor else [])
                           + ([f"{STARTER_LABEL}: {starter}"] if starter else []))
-    if variant == "two_step":
-        candidates = candidates_block(scene, content, describe)
-        user = f"{situation}\n\n{candidates}" + (format_block(FORMAT_CHOICE) if describe else "")
-        return system, user, schema_choice(scene, with_line=False), situation
     # 형식 제약(JSON 스키마·GBNF)이 있어도 모델이 적을 칸을 줄인다 — 응답 시간은 쓰는 토큰 수에 비례하고 `{"action": "greet", "target": "player", "line": "` 가
     # 약 17토큰, `{"line": "` 이 약 5토큰이다. 빠진 칸은 evaluate 가 후보로 채운다
     shape = output_shape(scene)
@@ -841,15 +858,6 @@ def build_prompts(args, variant, scene, persona, content, variation=0):
     user = (f"{situation}\n\n{candidates}\n{line_rule(args, scene, persona, with_memory, variation)}"
             + (fmt() if describe else ""))
     return system, user, schema_for_shape(scene, shape), situation
-
-
-def build_line_prompt(args, scene, persona, situation, action_meaning, label):
-    system = system_block(persona, True)
-    user = (f"{situation}\n\n너는 방금 이 행동을 하기로 했다: {action_meaning} (대상: {label})\n"
-            f"이 행동의 의미는 바꾸지 않고, 어울리는 대사를 한다.\n{line_rule(args, scene, persona)}")
-    if not getattr(args, "format", True):
-        user += f"\n\n{RULE_JSON}\n{FORMAT_LINE}"
-    return system, user
 
 
 # ---------- 모델 서버 ----------
@@ -3011,16 +3019,7 @@ def run_case(args, model, variant, scene, persona, content, seed, variation=0):
     raw, metrics = chat(args, model, system, user, schema, seed)
     obj, truncated = parse_json(raw)
     pure = is_pure_json(raw)
-    if variant != "two_step" or obj is None:
-        return obj, raw, metrics, pure, truncated
-
-    action = str(obj.get("action", ""))
-    label = target_label(str(obj.get("target", "")), scene, content["labels"])
-    system2, user2 = build_line_prompt(args, scene, persona, situation, meaning(content, action), label)
-    raw2, metrics2 = chat(args, model, system2, user2, SCHEMA_LINE, seed)
-    obj2, truncated2 = parse_json(raw2)
-    merged = dict(obj, line=(obj2 or {}).get("line", ""))
-    return merged, f"{raw} || {raw2}", add_metrics(metrics, metrics2), pure and is_pure_json(raw2), truncated2
+    return obj, raw, metrics, pure, truncated
 
 
 def warm_up(args, model):
@@ -3282,9 +3281,6 @@ def dry_run(args, content, scenes):
             print("[시스템]\n" + system + "\n\n[사용자]\n" + user)
             if args.format:
                 print("\n[형식 제약]\n" + json.dumps(schema, ensure_ascii=False))
-            if variant == "two_step":
-                system2, user2 = build_line_prompt(args, scene, persona, situation, "<고른 행동>", "<고른 대상>")
-                print("\n--- 둘째 단계 ---\n[시스템]\n" + system2 + "\n\n[사용자]\n" + user2)
             print()
 
 

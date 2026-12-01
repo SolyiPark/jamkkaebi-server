@@ -56,6 +56,39 @@ for scene in content["scenes"]:
 
 prompt_count = len(expected)
 
+# 자기 기분을 '-어하다'로 남이 보듯 말한 대사 (2026-12-01): 금칙어(설명문 묶음)가 거르는지 run.py 와 C# NpcLineFilter 가 같게 보는지 견준다.
+# blocked 가 True 면 걸러야 하는 말. 앞 넷은 실제 시험에서 통과한 대사다
+SELF_EMOTION_SAMPLES = [
+    ("덕분에 기뻐하며 고마워했어", True),                         # 2026-12-01 21:33 S43 봉이
+    ("훨씬 선명해진 모습에 조심스럽게 고마워해.", True),           # 2026-11-17 S09 향산이
+    ("개운해, 돌아온 고마워해.", True),                            # 2026-11-18 S09 향산이
+    ("네 안부에 반가워하며, 사흘 전 자개 얘기를 떠올렸어.", True),  # 2026-11-16 S14 밤바다 (끝은 '떠올렸어'로 바꿔 이 패턴만 본다)
+    ("정말 신나하면서 고마워했어!", True),
+    ("관리받아서 행복해했어.", True),
+    ("기뻐하고 있어, 고마워.", True),
+    ("나 석류 좋아해.", False),
+    ("네가 좋아해서 기뻐!", False),
+    ("네가 반가워해 줘서 고마워.", False),
+    ("다들 반가워했어.", False),
+    ("왔구나, 묘작도 속 참새도 반가워해!", False),   # 남(참새)의 감정 — Verify 의 다른 검사 예문
+    ("친구가 와서 반가워하며 웃었어.", False),
+    ("기뻐! 정말 고마워!", False),
+    ("행복했어, 고마워.", False),
+    ("미안해하지 마.", False),
+    ("궁금했어, 어떻게 지냈어?", False),
+    ("기뻐하는 모습 보니 좋다!", False),
+    ("덕분에 신나서 고마워!", False),
+]
+expected["_selfEmotion"] = [
+    {"line": line, "want": want, "python": bool(run.forbidden_hits(line, content["forbidden"]))} for line, want in SELF_EMOTION_SAMPLES
+]
+
+# 도깨비별 첫 낱말 표 (2026-12-01): C# PromptAssembler.StartersFor 와 목록·순서가 같은지 본다. 페르소나 없는 번호(0·10)는 공통 목록
+expected["_starters"] = {
+    str(relic): {key: list(run.starter_list(relic, key)) for key in ("tap", "visit", "recall", "faded", "clear")}
+    for relic in sorted(set(content["personas"]) | {0, 10})
+}
+
 # 말투 다듬기(normalize_speech)를 C# NpcLineChecks.NormalizeSpeech 와 비교할 예문. 2026-11-11 시험에서 어미 검사에 걸린 대사들이다.
 # 장면 ID 와 겹치지 않게 '_' 로 시작하는 키에 둔다
 SPEECH_SAMPLES = [
