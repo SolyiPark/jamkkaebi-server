@@ -5273,6 +5273,17 @@ public static class Program
         OutputCheck over = validator.Check(json(head + "꼭 " + fill + tail), bori);
         Check(!over.IsValid && over.Problem == OutputProblem.TooLong, "띄울 대사가 제한을 넘으면 여전히 TooLong ← " + over.Problem + " " + over.Line);
 
+        // ①-1 자르기도 띄울 대사로 한다: 긴 이름('하얀별빛나래구름이' 9자)을 가리면 대사가 짧아져, 화면에서는 잘려 나갈 둘째 문장("저리 가.")까지 남아
+        //      Forbidden 으로 거절됐다 — 첫 문장은 말풍선(45자)에 들어가는데 (CodeRabbit 리뷰, NormalizeSpeech 끔)
+        var plain = new NpcOutputValidator(filter, personas) { NormalizeSpeech = false };
+        ReactionRequest longName = builder.Build(Naming(8, "하얀별빛나래구름이", "하얀별빛나래")).Request;
+        string firstSentence = "하얀별빛나래구름이라는 이름이 정말 포근하고 예쁘고 아주 마음에 쏙 들어.";
+        int shownMax = plain.LimitFor(NpcInputs.Name) + NpcOutputValidator.LengthTolerance;
+        Check(firstSentence.Length <= shownMax && (firstSentence + " 저리 가.").Length > shownMax, "전제: 첫 문장만 말풍선에 들어감 (" + firstSentence.Length + "/" + shownMax + "자)");
+        OutputCheck cut = plain.Check(json(firstSentence + " 저리 가."), longName);
+        Check(cut.IsValid && cut.Line == firstSentence, "띄울 대사로 잘라 화면에 남는 첫 문장만 검사 ← " + cut.Problem + " " + cut.Detail + " / " + cut.Line);
+        Expect(plain, json("하얀별빛나래구름이, 저리 가."), longName, OutputProblem.Forbidden, "화면에 남는 해로운 말은 그대로 거름");
+
         // ② 이름 짓기 검사는 이름을 가린 대사로 본다 — 지은 이름이 할 일 옮김('설레는마음')·상대의 이름('네이름')으로 읽혔다. 이름 밖의 모델의 말은 그대로 거른다
         var strict = new NpcOutputValidator(filter, personas);
         foreach (string name in new[] { "설레는마음", "네이름" })

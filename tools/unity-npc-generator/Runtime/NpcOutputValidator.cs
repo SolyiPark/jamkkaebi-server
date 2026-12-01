@@ -352,6 +352,21 @@ namespace Jamkkaebi.Npc
             return text.Append('"').ToString();
         }
 
+        /// <summary>
+        /// 이름을 가린 대사(line)를 <b>띄울 대사의 길이로</b> 잘라, 자른 앞부분을 다시 가려 돌려준다(이름 짓기). 이름이 없으면 그대로 자른다. 첫 문장부터 넘치면 null.
+        /// 가린 대사로 자르면 길이가 이름 길이만큼 달라 — 짧은 이름('보리')은 화면에 들어가는 대사가 TooLong 으로, 긴 이름('하얀별빛나래구름이')은 화면에서 잘려 나갈
+        /// 둘째 문장까지 남아 그 문장의 금칙어로 거절됐다 (CodeRabbit 리뷰 두 건). 자른 앞부분은 다시 가려, 내용 검사는 예전처럼 이름 밖의 모델의 말만 본다.
+        /// </summary>
+        private static string FitShown(string line, int limit, bool truncated, string spoken)
+        {
+            if (spoken == null || string.IsNullOrEmpty(line))
+            {
+                return string.IsNullOrEmpty(line) ? line : FitSentences(line, limit, truncated);
+            }
+            string shown = FitSentences(line.Replace(NpcNaming.Placeholder, spoken), limit, truncated);
+            return shown == null ? null : NpcNaming.Masked(shown, spoken);
+        }
+
         // 반복 검사에 넣을 글: 길이에 맞춰 줄인 대사 (줄이지 못하면 그대로)
         private static string Comparable(string line, int limit, bool truncated)
         {
@@ -450,16 +465,11 @@ namespace Jamkkaebi.Npc
             string line = CleanLine(Text(json, "line"));
             // 이름 짓기: 대사 속 이름을 자리 표시로 (Check 가 되돌린다). 읽은 대사 값에서만 바꾼다 — 모델 출력 전체에서 바꾸면 이름이 JSON 키('line')나
             // 행동 ID('like_name')의 일부일 때('in'·'na' — 서버는 영문 이름도 받는다) 키·행동이 깨져 모든 대사가 거절됐다 (2026-12-01 점검)
+            // 길이에 맞춰 자르는 것은 띄울 대사(이름을 되돌린 대사)로 한다(FitShown) — 가린 대사의 길이는 이름 길이만큼 다르다
             string spoken = NpcNaming.SpokenName(request);
-            // 자리 표시가 이름보다 길면 가린 대사가 띄울 대사보다 그만큼 길다 — 길이 제한에 그만큼을 더해, 띄울 대사로 재는 것과 같게 한다.
-            // 더하지 않으면 '보리'(2자)처럼 짧은 이름은 화면에 들어가는 대사도 가린 대사로는 넘쳐 TooLong 으로 거절됐다 (CodeRabbit 리뷰).
-            // 되돌린 대사는 Check(Unmasked)가 원래 제한으로 다시 잰다. 이름이 더 길면 더하지 않는다 — 그때도 Unmasked 가 다시 잰다
-            int maskSlack = 0;
             if (spoken != null)
             {
-                int shown = line.Length;
                 line = NpcNaming.Masked(line, spoken);
-                maskSlack = Math.Max(0, line.Length - shown);
             }
             string rawLine = line; // 말투 다듬기 전 (탓하는 말을 '네가'를 지우기 전에도 본다)
             Persona persona = personas != null ? personas.Find(request.RelicId) : null;
@@ -473,14 +483,14 @@ namespace Jamkkaebi.Npc
                 string fixedLine = SpeechFixed(line, action, request, persona, noRecord, 0);
                 // 기록 없는 '오랜만'을 바꿔 넣은 말 때문에 최근 대사와 같아졌으면 다른 말을 넣는다 (늘 "반가워"면 다른 인사들이 같은 대사로 모인다, 2026-11-18 22:16 시험)
                 // 견주는 것은 길이에 맞춰 줄인 뒤의 대사(마지막 반복 검사와 같은 글)이고, 인사에 지어낸 사정이 남는 말은 건너뛴다 (CodeRabbit 리뷰)
-                int fitLimit = FitLimitFor(request) + maskSlack;
+                int fitLimit = FitLimitFor(request);
                 if (noRecord && NpcLineChecks.HasLongAbsenceWord(line) && request.RecentLines != null && request.RecentLines.Count > 0
-                        && NpcLineChecks.FindSimilar(AsShown(Comparable(fixedLine, fitLimit, truncated), rawLine, action, request, persona, fitLimit), request.RecentLines).HasValue)
+                        && NpcLineChecks.FindSimilar(AsShown(FitShown(fixedLine, fitLimit, truncated, spoken) ?? fixedLine, rawLine, action, request, persona, fitLimit), request.RecentLines).HasValue)
                 {
                     for (int variant = 1; variant < NpcLineChecks.NoRecordGreetings.Length; variant++)
                     {
                         string other = SpeechFixed(line, action, request, persona, true, variant);
-                        string otherFitted = string.IsNullOrEmpty(other) ? other : FitSentences(other, fitLimit, truncated);
+                        string otherFitted = string.IsNullOrEmpty(other) ? other : FitShown(other, fitLimit, truncated, spoken);
                         if (otherFitted == null)
                         {
                             continue; // 길이에 맞지 않는 말은 고르면 뒤에서 TooLong 으로 걸린다 (CodeRabbit 리뷰)
@@ -546,13 +556,14 @@ namespace Jamkkaebi.Npc
             {
                 return Fail(OutputProblem.Newline, "대사에 줄바꿈이 있다", action, target, line);
             }
-            int limit = FitLimitFor(request) + maskSlack;
-            string fitted = FitSentences(line, limit, truncated);
+            int limit = FitLimitFor(request);
+            string fitted = FitShown(line, limit, truncated, spoken);
             if (fitted == null)
             {
+                int shownLength = spoken == null ? line.Length : line.Replace(NpcNaming.Placeholder, spoken).Length;
                 string why = truncated
-                        ? "토큰 한도에서 끊겼고 " + limit + "자 안에 끝난 문장이 없다 (" + line.Length + "자까지 나옴)"
-                        : "첫 문장부터 제한을 넘는다 (" + line.Length + "자, 제한 " + limit + "자)";
+                        ? "토큰 한도에서 끊겼고 " + limit + "자 안에 끝난 문장이 없다 (" + shownLength + "자까지 나옴)"
+                        : "첫 문장부터 제한을 넘는다 (" + shownLength + "자, 제한 " + limit + "자)";
                 return new OutputCheck(OutputProblem.TooLong, why, action, target, line, line, truncated);
             }
             OutputCheck content = ContentCheck(fitted, rawLine, action, target, line, truncated, request, persona);
