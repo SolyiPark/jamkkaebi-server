@@ -1,5 +1,5 @@
 {
-  "contentVersion": "test-15",
+  "contentVersion": "test-16",
   "animations": ["Idle", "Walking", "Positive", "Struggle"],
   "animationNotes": {
     "Idle": "기본 대기, 반응 대기, 말풍선만 띄우는 조용한 대사",
@@ -27,7 +27,7 @@
     { "id": "wander_greet", "meaning": "친구에게 반가운 마음을 한 문장으로 말한다", "animation": "Walking", "inputs": ["visit"] },
     { "id": "wander_recall", "meaning": "여러 번 와 준 친구에게 또 와서 반갑다는 짧은 말을 한다", "animation": "Walking", "inputs": ["visit"],
       "condition": "손님의 방문 기록이 있을 때만 후보에 넣는다" },
-    { "id": "thank_joyful", "meaning": "들떠서 기뻐하며 고마워한다", "animation": "Positive", "inputs": ["care"] },
+    { "id": "thank_joyful", "meaning": "들뜬 기쁨으로 고마운 마음을 한 문장으로 말한다", "animation": "Positive", "inputs": ["care"] },
     { "id": "thank_calm", "meaning": "담담하지만 고마움은 분명히 전한다", "animation": "Idle", "inputs": ["care"] },
     { "id": "tell_story", "meaning": "자기 몸(문화재)에 얽힌 사실을 '나'의 이야기처럼 풀어 들려준다", "animation": "Idle", "inputs": ["listen_story"] },
     { "id": "struggle_protest", "meaning": "끌려가며 버둥거린다. 대사는 없다", "animation": "Struggle", "inputs": ["drag"] },

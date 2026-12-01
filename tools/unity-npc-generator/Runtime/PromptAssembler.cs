@@ -195,6 +195,60 @@ namespace Jamkkaebi.Npc
         // '소중히'는 "소중히 묘작이, …"처럼, '익숙한'은 "익숙한 묘작이는 …"처럼 뒤의 이름을 꾸며(여섯째·일곱째 판) 뺐다 — 꾸밈말·어찌씨는 이름 앞에 붙는다
         private static readonly string[] StartersNameRestore = { "원래", "정말", "고마워", "와", "이 이름도", "그래" }; // 2026-11-17 22:27 시험: "오늘도"는 "오늘도 정말 오래 만났네"(없는 일)·"오늘도 또 와줘서"(겹침)로 이어져 "어서"로 바꿨다
 
+        // 도깨비별 첫 낱말 (2026-12-01). 공통 목록만 쓰면 대사 앞부분이 모든 도깨비에 같아 말씨가 갈리지 않았고(새 4종 시험: 거북이·봉이가 둘 다
+        // "왔구나, …찾아와줘서 고마워"), (번호 + 유물 번호) % 6 으로 고르니 1·7번, 3·9번, 2·8번이 늘 같은 낱말을 받았다.
+        // 목록마다 그 도깨비의 감탄사 둘(emotionStyle 의 말)과 공통 목록에서 고른 넷을 둔다. 감탄사는 '감정 표현' 줄로 실으면 말 가운데에 끼웠지만
+        // (2026-11-17), 첫 낱말은 대사 맨 앞에 온다. 순서는 어느 번호에서도 아홉 도깨비가 서로 다른 낱말을 받게 짰다 — Verify 가 지킨다.
+        // 흐려진 안부·이름 짓기는 부탁·이름으로 이어지는 말머리라 공통 목록을 그대로 쓴다. 정적 표라 요청을 만들고 복사하는 곳마다 실어 나를 것이 없다.
+        // run.py 의 PERSONA_STARTERS 와 같다 (Verify 가 dump_expected_prompts 의 _starters 로 견준다)
+        private static readonly Dictionary<int, Dictionary<string, string[]>> PersonaStarters = new Dictionary<int, Dictionary<string, string[]>>
+        {
+            { 8, Lists(new[] { "와", "이렇게", "어흠", "안녕", "왔구나", "에헴" }, new[] { "와", "환영해", "어흠", "안녕", "반가워", "에헴" }, new[] { "또", "다시", "어흠", "자주", "이번에도", "에헴" }, new[] { "몸이", "덕분에", "어흠", "깨끗하게", "훨씬", "에헴" }) }, // 말발굽
+            { 2, Lists(new[] { "어머", "어서", "안녕", "호호", "와", "왔구나" }, new[] { "어머", "마음껏 둘러봐", "안녕", "호호", "와", "반가워" }, new[] { "어머", "반가워", "자주", "호호", "또", "이번에도" }, new[] { "어머", "정말", "깨끗하게", "호호", "몸이", "훨씬" }) }, // 향산이
+            { 5, Lists(new[] { "와", "저기", "안녕", "어서", "음", "왔구나" }, new[] { "와", "저기", "안녕", "환영해", "음", "반가워" }, new[] { "또", "저기", "자주", "다시", "음", "이번에도" }, new[] { "몸이", "저기", "깨끗하게", "덕분에", "음", "훨씬" }) }, // 구름결
+            { 6, Lists(new[] { "아", "왔구나", "안녕", "흠", "이렇게", "드디어" }, new[] { "아", "반가워", "안녕", "흠", "천천히 둘러봐", "와" }, new[] { "아", "이번에도", "자주", "흠", "어서", "또" }, new[] { "아", "훨씬", "깨끗하게", "흠", "개운하게", "몸이" }) }, // 밤바다
+            { 9, Lists(new[] { "드디어", "히힛", "안녕", "와", "킁킁", "어서" }, new[] { "마음껏 둘러봐", "히힛", "천천히 둘러봐", "와", "킁킁", "환영해" }, new[] { "반가워", "히힛", "어서", "또", "킁킁", "다시" }, new[] { "정말", "히힛", "개운하게", "몸이", "킁킁", "덕분에" }) }, // 묘작이
+            { 1, Lists(new[] { "아이고", "어서", "드디어", "옳지", "이렇게", "안녕" }, new[] { "아이고", "환영해", "마음껏 둘러봐", "옳지", "천천히 둘러봐", "안녕" }, new[] { "아이고", "다시", "반가워", "옳지", "어서", "자주" }, new[] { "아이고", "덕분에", "정말", "옳지", "개운하게", "깨끗하게" }) }, // 거북이
+            { 3, Lists(new[] { "우와", "왔구나", "와", "야호", "이렇게", "드디어" }, new[] { "우와", "반가워", "안녕", "야호", "천천히 둘러봐", "마음껏 둘러봐" }, new[] { "우와", "이번에도", "자주", "야호", "어서", "반가워" }, new[] { "우와", "훨씬", "깨끗하게", "야호", "개운하게", "정말" }) }, // 개굴이
+            { 4, Lists(new[] { "이렇게", "어서", "짠", "왔구나", "드디어", "끼끼" }, new[] { "천천히 둘러봐", "환영해", "짠", "반가워", "마음껏 둘러봐", "끼끼" }, new[] { "어서", "다시", "짠", "이번에도", "반가워", "끼끼" }, new[] { "개운하게", "덕분에", "짠", "훨씬", "정말", "끼끼" }) }, // 석류동이
+            { 7, Lists(new[] { "어머나", "이렇게", "어서", "후훗", "와", "드디어" }, new[] { "어머나", "천천히 둘러봐", "환영해", "후훗", "와", "마음껏 둘러봐" }, new[] { "어머나", "어서", "다시", "후훗", "또", "반가워" }, new[] { "어머나", "개운하게", "덕분에", "후훗", "몸이", "정말" }) }, // 봉이
+        };
+
+        private static Dictionary<string, string[]> Lists(string[] tap, string[] visit, string[] recall, string[] clear)
+        {
+            return new Dictionary<string, string[]> { { "tap", tap }, { "visit", visit }, { "recall", recall }, { "clear", clear } };
+        }
+
+        /// <summary>첫 낱말 목록의 이름(tap · visit · recall · faded · clear)별 공통 목록. 이름 짓기는 Starter 가 따로 고른다.</summary>
+        private static string[] CommonStarters(string listKey)
+        {
+            switch (listKey)
+            {
+                case "tap": return StartersTap;
+                case "visit": return StartersVisit;
+                case "recall": return StartersRecall;
+                case "faded": return StartersFaded;
+                case "clear": return StartersClear;
+                default: return null;
+            }
+        }
+
+        /// <summary>
+        /// 그 도깨비가 이 상황(tap · visit · recall · faded · clear)에 쓰는 첫 낱말 목록의 사본: 도깨비별 목록이 있으면 그것, 없으면 공통 목록. 모르는 이름이면 null.
+        /// run.py 의 starter_list 와 같다.
+        /// </summary>
+        public static string[] StartersFor(int relicId, string listKey)
+        {
+            Dictionary<string, string[]> own;
+            string[] list;
+            if (PersonaStarters.TryGetValue(relicId, out own) && own.TryGetValue(listKey ?? "", out list))
+            {
+                return (string[])list.Clone();
+            }
+            string[] common = CommonStarters(listKey);
+            return common != null ? (string[])common.Clone() : null;
+        }
+
         /// <summary>이번 요청의 첫 낱말. 곁들일 거리가 없는 요청(지난 대화 꺼내기)은 null. run.py 의 starter_word 와 같다.</summary>
         public static string Starter(ReactionRequest request)
         {
@@ -203,12 +257,20 @@ namespace Jamkkaebi.Npc
             {
                 return null;
             }
-            string[] list = key == "tap" ? StartersTap
-                    : key == "name" ? (NpcNaming.IsRestore(request) ? StartersNameRestore : StartersName)
-                    : key == "faded" ? StartersFaded
-                    : key == "clear" ? StartersClear
-                    : request.Candidates != null && request.Candidates.Any(c => c != null && c.ActionId == NpcActions.WanderRecall) ? StartersRecall
-                    : StartersVisit;
+            string[] list;
+            if (key == "name")
+            {
+                list = NpcNaming.IsRestore(request) ? StartersNameRestore : StartersName;
+            }
+            else
+            {
+                string listKey = key == "visit" && request.Candidates != null && request.Candidates.Any(c => c != null && c.ActionId == NpcActions.WanderRecall) ? "recall" : key;
+                Dictionary<string, string[]> own;
+                if (!PersonaStarters.TryGetValue(request.RelicId, out own) || !own.TryGetValue(listKey, out list))
+                {
+                    list = CommonStarters(listKey);
+                }
+            }
             return list[(((request.Variation + request.RelicId) % list.Length) + list.Length) % list.Length];
         }
 

@@ -28,7 +28,7 @@ final class ContentSeedData {
      * @param id                영구 유물 번호
      * @param spiritDefaultName 사용자가 이름을 지어주기 전까지 쓰는 도깨비 이름
      * @param realStory         실화 3개를 줄바꿈으로 이은 것. 클라이언트는 줄 단위로 나눠 쓴다.
-     *                          페르소나가 있는 도깨비(2, 5, 6, 8, 9)는
+     *                          아홉 도깨비 모두 페르소나가 있고(1~9),
      *                          tools/npc-prompt-test/data/personas.json 의 stories 와 같은 문장이다.
      */
     record RelicSeed(

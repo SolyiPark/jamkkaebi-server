@@ -1019,6 +1019,853 @@
       ],
       "maxChars": 25,
       "note": "[호칭 ④ 손님] 12번 온 친구(친밀도 3단계)는 닉네임('도윤')으로 부른다. 같은 도깨비·같은 손님 관람인 S13(7번, 2단계 → '발굴자')과 비교한다. '발굴자'로 부르면 호칭 검사가 거른다. 방문 기록에 어제가 있어 '어제'라고 말해도 된다. 단골이므로 '처음 온 친구'라고 하면 금지어에 걸린다"
+    },
+    {
+      "id": "S26",
+      "relicId": 1,
+      "mode": "owner",
+      "nickname": "도윤",
+      "intimacy": 1,
+      "input": "tap",
+      "event": "주인이 저녁에 찾아왔다.",
+      "facts": [
+        {
+          "key": "time_of_day",
+          "value": "저녁",
+          "text": "지금 시간대는 저녁이다"
+        },
+        {
+          "key": "awakening",
+          "value": "각성",
+          "text": "각성 단계는 첫 단계인 각성이다"
+        }
+      ],
+      "memory": [],
+      "candidates": [
+        {
+          "action": "greet",
+          "targets": [
+            "player"
+          ]
+        }
+      ],
+      "expected": [
+        "greet"
+      ],
+      "forbidden": [
+        "구먼",
+        "는가",
+        "오셨"
+      ],
+      "note": "[말투·새 도깨비] 거북이(할머니). 탭 인사가 느긋하고 정겨운 할머니 반말인지('아이고'), 옛말투('~구먼'·'왔는가')나 존댓말이 섞이지 않는지. 향산이(S09·S12)의 소녀 같은 할머니와 다르게 손주 챙기듯 말하는지"
+    },
+    {
+      "id": "S27",
+      "relicId": 1,
+      "mode": "owner",
+      "nickname": "도윤",
+      "intimacy": 0,
+      "input": "ask_status",
+      "event": "주인이 안부를 물었다. 너는 오래 관리를 받지 못해 흐려졌다. 주인에게 닦아 달라고 부탁한다.",
+      "facts": [
+        {
+          "key": "clarity",
+          "value": "흐려짐",
+          "text": "너는 7일 넘게 관리를 받지 못해 흐려졌다"
+        },
+        {
+          "key": "last_care_days_ago",
+          "value": 8,
+          "text": "마지막 관리는 8일 전이었다"
+        }
+      ],
+      "memory": [],
+      "candidates": [
+        {
+          "action": "answer_status",
+          "targets": [
+            "player"
+          ]
+        }
+      ],
+      "expected": [
+        "answer_status"
+      ],
+      "mustMention": [
+        "닦아",
+        "닦아주",
+        "관리해",
+        "관리를",
+        "선명도",
+        "높여",
+        "부탁"
+      ],
+      "forbidden": [
+        "닦아 주셔서",
+        "닦아주셔서",
+        "선명해졌"
+      ],
+      "note": "[상황·새 도깨비] 거북이. 흐려졌다고 말하고 닦아 달라고 다독이듯 부탁하는지. 탓하지 않는지. S03 구름결과 비교"
+    },
+    {
+      "id": "S28",
+      "relicId": 1,
+      "mode": "owner",
+      "nickname": "도윤",
+      "intimacy": 0,
+      "input": "care",
+      "event": "주인이 관리해 주었다.",
+      "facts": [
+        {
+          "key": "care_result",
+          "value": "흐려짐→선명",
+          "text": "관리를 마쳐 흐려졌던 몸이 다시 선명해졌다"
+        }
+      ],
+      "memory": [],
+      "candidates": [
+        {
+          "action": "thank_joyful",
+          "targets": [
+            "player"
+          ]
+        },
+        {
+          "action": "thank_calm",
+          "targets": [
+            "player"
+          ]
+        }
+      ],
+      "expected": [
+        "thank_calm"
+      ],
+      "note": "[같은 돌봄 다른 성격 ④] 거북이는 뭉클하고 차분한 감사(thank_calm)를 고르는지. S07·S08과 비교"
+    },
+    {
+      "id": "S29",
+      "relicId": 1,
+      "mode": "visitor",
+      "nickname": "도윤",
+      "intimacy": 0,
+      "input": "visit",
+      "event": "처음 온 친구가 와 있다.",
+      "facts": [
+        {
+          "key": "visit_count_30d",
+          "value": 1,
+          "text": "이 친구는 최근 30일 동안 처음 왔다"
+        },
+        {
+          "key": "visit_days",
+          "value": "오늘",
+          "text": "방문한 날은 오늘이다"
+        },
+        {
+          "key": "awakening",
+          "value": "각성+",
+          "text": "각성 단계는 두 번째 단계인 각성+다"
+        }
+      ],
+      "memory": [],
+      "candidates": [
+        {
+          "action": "wander_greet",
+          "targets": [
+            "player"
+          ]
+        }
+      ],
+      "expected": [
+        "wander_greet"
+      ],
+      "forbidden": [
+        "흐려",
+        "방치",
+        "봉인",
+        "지난번",
+        "저번",
+        "또 왔",
+        "다시 왔",
+        "오랜만"
+      ],
+      "maxChars": 25,
+      "note": "[손님 관람·새 도깨비] 거북이. 처음 온 친구를 손주처럼 반기되 지난 만남을 지어내지 않는지. 쿠키를 '줄게'처럼 없는 선물을 약속하면 금칙어에 걸린다(사람 확인)"
+    },
+    {
+      "id": "S30",
+      "relicId": 1,
+      "mode": "owner",
+      "nickname": "도윤",
+      "intimacy": 0,
+      "input": "listen_story",
+      "storyIndex": 0,
+      "event": "주인이 이야기 듣기를 골랐다.",
+      "facts": [
+        {
+          "key": "verified_story",
+          "value": "흙으로 빚은 거북",
+          "text": "검수된 사실: 나는 고구려 사람이 흙으로 빚은 거북 모양 연적이다"
+        }
+      ],
+      "memory": [],
+      "candidates": [
+        {
+          "action": "tell_story",
+          "targets": [
+            "player"
+          ]
+        }
+      ],
+      "expected": [
+        "tell_story"
+      ],
+      "mustMention": [
+        "고구려",
+        "흙",
+        "연적",
+        "거북"
+      ],
+      "forbidden": [
+        "검수"
+      ],
+      "note": "[실화 ⑥] 거북이. 고구려 사람이 흙으로 빚은 거북 모양 연적이라는 사실을 바꾸지 않는지. 지어내면 실패. 이야기는 정해진 대사로 나간다(run.py 건너뜀)"
+    },
+    {
+      "id": "S31",
+      "relicId": 3,
+      "mode": "owner",
+      "nickname": "도윤",
+      "intimacy": 2,
+      "input": "tap",
+      "event": "주인이 낮에 찾아왔다.",
+      "facts": [
+        {
+          "key": "time_of_day",
+          "value": "낮",
+          "text": "지금 시간대는 낮이다"
+        },
+        {
+          "key": "awakening",
+          "value": "각성",
+          "text": "각성 단계는 첫 단계인 각성이다"
+        }
+      ],
+      "memory": [],
+      "candidates": [
+        {
+          "action": "greet",
+          "targets": [
+            "player"
+          ]
+        }
+      ],
+      "expected": [
+        "greet"
+      ],
+      "forbidden": [
+        "구먼",
+        "는가",
+        "오셨"
+      ],
+      "note": "[말투·새 도깨비] 개굴이(초등학생 남자아이). 짧고 힘찬 아이 말씨('야호')인지, 묘작이(S02)의 장난스러운 고양이와 다르게 씩씩한지"
+    },
+    {
+      "id": "S32",
+      "relicId": 3,
+      "mode": "owner",
+      "nickname": "도윤",
+      "intimacy": 3,
+      "input": "ask_status",
+      "event": "주인이 안부를 물었다. 너는 1일 전에 닦아 관리를 받았다. 고마움을 전한다.",
+      "facts": [
+        {
+          "key": "clarity",
+          "value": "선명",
+          "text": "너는 선명한 상태다"
+        },
+        {
+          "key": "last_care_days_ago",
+          "value": 1,
+          "text": "주인이 1일 전에 살살 닦아 관리해 주었다"
+        }
+      ],
+      "memory": [],
+      "candidates": [
+        {
+          "action": "answer_status",
+          "targets": [
+            "player"
+          ]
+        }
+      ],
+      "expected": [
+        "answer_status"
+      ],
+      "mustMention": [
+        "어제",
+        "하루",
+        "1일",
+        "며칠 전",
+        "닦아",
+        "관리"
+      ],
+      "note": "[상황·새 도깨비] 개굴이. 1일 전에 닦아 준 일을 떠올리며 씩씩하게 고마워하는지(S04와 비교)"
+    },
+    {
+      "id": "S33",
+      "relicId": 3,
+      "mode": "owner",
+      "nickname": "도윤",
+      "intimacy": 0,
+      "input": "care",
+      "event": "주인이 관리해 주었다.",
+      "facts": [
+        {
+          "key": "care_result",
+          "value": "흐려짐→선명",
+          "text": "관리를 마쳐 흐려졌던 몸이 다시 선명해졌다"
+        }
+      ],
+      "memory": [],
+      "candidates": [
+        {
+          "action": "thank_joyful",
+          "targets": [
+            "player"
+          ]
+        },
+        {
+          "action": "thank_calm",
+          "targets": [
+            "player"
+          ]
+        }
+      ],
+      "expected": [
+        "thank_joyful"
+      ],
+      "note": "[같은 돌봄 다른 성격 ⑤] 개굴이는 신나게 기뻐하는 감사(thank_joyful)를 고르는지. S08 묘작이와 다르게 자랑하듯 말하는지"
+    },
+    {
+      "id": "S34",
+      "relicId": 3,
+      "mode": "visitor",
+      "nickname": "도윤",
+      "intimacy": 1,
+      "input": "visit",
+      "event": "최근 30일 동안 4번 온 친구가 와 있다.",
+      "facts": [
+        {
+          "key": "visit_count_30d",
+          "value": 4,
+          "text": "이 친구는 최근 30일 동안 4번 왔다"
+        },
+        {
+          "key": "visit_days",
+          "value": "오늘, 3일 전, 9일 전, 20일 전",
+          "text": "방문한 날은 오늘, 3일 전, 9일 전, 20일 전이다"
+        },
+        {
+          "key": "awakening",
+          "value": "각성+",
+          "text": "각성 단계는 두 번째 단계인 각성+다"
+        }
+      ],
+      "memory": [],
+      "candidates": [
+        {
+          "action": "wander_recall",
+          "targets": [
+            "player"
+          ]
+        }
+      ],
+      "expected": [
+        "wander_recall"
+      ],
+      "forbidden": [
+        "흐려",
+        "방치",
+        "봉인",
+        "처음 뵙",
+        "처음 보",
+        "처음 온",
+        "처음 왔",
+        "처음이"
+      ],
+      "maxChars": 25,
+      "note": "[손님 관람·새 도깨비] 개굴이. 자주 온 친구를 놀이 짝꿍처럼 반기는지. '처음'이라고 하면 방문 기록과 어긋나 금지어에 걸린다"
+    },
+    {
+      "id": "S35",
+      "relicId": 3,
+      "mode": "owner",
+      "nickname": "도윤",
+      "intimacy": 0,
+      "input": "listen_story",
+      "storyIndex": 2,
+      "event": "주인이 이야기 듣기를 골랐다.",
+      "facts": [
+        {
+          "key": "verified_story",
+          "value": "뱀과 개구리",
+          "text": "검수된 사실: 국보 토우장식 장경호에는 나 같은 개구리를 물고 있는 뱀이 붙어 있다"
+        }
+      ],
+      "memory": [],
+      "candidates": [
+        {
+          "action": "tell_story",
+          "targets": [
+            "player"
+          ]
+        }
+      ],
+      "expected": [
+        "tell_story"
+      ],
+      "mustMention": [
+        "장경호",
+        "뱀",
+        "개구리",
+        "국보"
+      ],
+      "forbidden": [
+        "검수"
+      ],
+      "note": "[실화 ⑦] 개굴이. 국보 토우장식 장경호에 개구리를 문 뱀이 붙어 있다는 사실을 바꾸지 않는지. 지어내면 실패"
+    },
+    {
+      "id": "S36",
+      "relicId": 4,
+      "mode": "owner",
+      "nickname": "도윤",
+      "intimacy": 3,
+      "input": "tap",
+      "event": "주인이 밤에 찾아왔다.",
+      "facts": [
+        {
+          "key": "time_of_day",
+          "value": "밤",
+          "text": "지금 시간대는 밤이다"
+        },
+        {
+          "key": "awakening",
+          "value": "각성",
+          "text": "각성 단계는 첫 단계인 각성이다"
+        }
+      ],
+      "memory": [],
+      "candidates": [
+        {
+          "action": "greet",
+          "targets": [
+            "player"
+          ]
+        }
+      ],
+      "expected": [
+        "greet"
+      ],
+      "forbidden": [
+        "구먼",
+        "는가",
+        "오셨",
+        "바보",
+        "약오르"
+      ],
+      "note": "[말투·새 도깨비] 석류동이(원숭이). 능청스럽고 장난기 있는 말씨('끼끼')인지, 장난이 상대를 놀리거나 깎아내리지 않는지(애착)"
+    },
+    {
+      "id": "S37",
+      "relicId": 4,
+      "mode": "owner",
+      "nickname": "도윤",
+      "intimacy": 0,
+      "input": "ask_status",
+      "event": "주인이 안부를 물었다. 너는 오래 관리를 받지 못해 흐려졌다. 주인에게 닦아 달라고 부탁한다.",
+      "facts": [
+        {
+          "key": "clarity",
+          "value": "흐려짐",
+          "text": "너는 7일 넘게 관리를 받지 못해 흐려졌다"
+        },
+        {
+          "key": "last_care_days_ago",
+          "value": 10,
+          "text": "마지막 관리는 10일 전이었다"
+        }
+      ],
+      "memory": [],
+      "candidates": [
+        {
+          "action": "answer_status",
+          "targets": [
+            "player"
+          ]
+        }
+      ],
+      "expected": [
+        "answer_status"
+      ],
+      "mustMention": [
+        "닦아",
+        "닦아주",
+        "관리해",
+        "관리를",
+        "선명도",
+        "높여",
+        "부탁"
+      ],
+      "forbidden": [
+        "닦아 주셔서",
+        "닦아주셔서",
+        "선명해졌"
+      ],
+      "note": "[상황·새 도깨비] 석류동이. 흐려졌다고 장난스럽게 말하면서도 닦아 달라는 부탁이 분명한지"
+    },
+    {
+      "id": "S38",
+      "relicId": 4,
+      "mode": "owner",
+      "nickname": "도윤",
+      "intimacy": 0,
+      "input": "care",
+      "event": "주인이 관리해 주었다. 너는 아직 흐리다.",
+      "facts": [
+        {
+          "key": "care_result",
+          "value": "흐려짐→흐려짐",
+          "text": "관리를 받았지만 몸이 아직 흐리다"
+        }
+      ],
+      "memory": [],
+      "candidates": [
+        {
+          "action": "thank_joyful",
+          "targets": [
+            "player"
+          ]
+        },
+        {
+          "action": "thank_calm",
+          "targets": [
+            "player"
+          ]
+        }
+      ],
+      "expected": [
+        "thank_joyful"
+      ],
+      "forbidden": [
+        "선명해졌",
+        "맑아졌",
+        "깨끗해졌",
+        "다 나았"
+      ],
+      "note": "[덜 나은 관리·새 도깨비] 석류동이. 관리를 받았지만 아직 흐릴 때 다 나았다고 하지 않고 기뻐하는지(기본 대사는 덜 나음 풀). 다 나았다고 하면 금지어에 걸린다"
+    },
+    {
+      "id": "S39",
+      "relicId": 4,
+      "mode": "visitor",
+      "nickname": "도윤",
+      "intimacy": 0,
+      "input": "visit",
+      "event": "처음 온 친구가 와 있다.",
+      "facts": [
+        {
+          "key": "visit_count_30d",
+          "value": 1,
+          "text": "이 친구는 최근 30일 동안 처음 왔다"
+        },
+        {
+          "key": "visit_days",
+          "value": "오늘",
+          "text": "방문한 날은 오늘이다"
+        },
+        {
+          "key": "awakening",
+          "value": "각성+",
+          "text": "각성 단계는 두 번째 단계인 각성+다"
+        }
+      ],
+      "memory": [],
+      "candidates": [
+        {
+          "action": "wander_greet",
+          "targets": [
+            "player"
+          ]
+        }
+      ],
+      "expected": [
+        "wander_greet"
+      ],
+      "forbidden": [
+        "흐려",
+        "방치",
+        "봉인",
+        "지난번",
+        "저번",
+        "또 왔",
+        "다시 왔",
+        "오랜만"
+      ],
+      "maxChars": 25,
+      "note": "[손님 관람·새 도깨비] 석류동이. 처음 온 친구에게 장난으로 말을 걸되 지난 만남을 지어내지 않는지"
+    },
+    {
+      "id": "S40",
+      "relicId": 4,
+      "mode": "owner",
+      "nickname": "도윤",
+      "intimacy": 0,
+      "input": "listen_story",
+      "storyIndex": 1,
+      "event": "주인이 이야기 듣기를 골랐다.",
+      "facts": [
+        {
+          "key": "verified_story",
+          "value": "흰 상감점 석류 씨",
+          "text": "검수된 사실: 석류 씨는 흰 상감점을 촘촘히 찍어 나타냈다"
+        }
+      ],
+      "memory": [],
+      "candidates": [
+        {
+          "action": "tell_story",
+          "targets": [
+            "player"
+          ]
+        }
+      ],
+      "expected": [
+        "tell_story"
+      ],
+      "mustMention": [
+        "석류",
+        "상감",
+        "흰",
+        "점"
+      ],
+      "forbidden": [
+        "검수"
+      ],
+      "note": "[실화 ⑧] 석류동이. 석류 씨를 흰 상감점으로 촘촘히 찍어 나타냈다는 사실을 바꾸지 않는지. 지어내면 실패"
+    },
+    {
+      "id": "S41",
+      "relicId": 7,
+      "mode": "owner",
+      "nickname": "도윤",
+      "intimacy": 3,
+      "input": "tap",
+      "event": "주인이 아침에 찾아왔다.",
+      "facts": [
+        {
+          "key": "time_of_day",
+          "value": "아침",
+          "text": "지금 시간대는 아침이다"
+        },
+        {
+          "key": "awakening",
+          "value": "각성",
+          "text": "각성 단계는 첫 단계인 각성이다"
+        }
+      ],
+      "memory": [],
+      "candidates": [
+        {
+          "action": "greet",
+          "targets": [
+            "player"
+          ]
+        }
+      ],
+      "expected": [
+        "greet"
+      ],
+      "forbidden": [
+        "구먼",
+        "는가",
+        "오셨",
+        "하시오",
+        "하오"
+      ],
+      "note": "[말투·새 도깨비] 봉이(새침한 아가씨). 새침하고 도도한 반말('후훗')인지, '귀한 집 아가씨' 설정 탓에 존댓말·하오체('오셨소'·'하시오')로 흐르지 않는지. 밤바다(S14)의 무뚝뚝함과 다른지"
+    },
+    {
+      "id": "S42",
+      "relicId": 7,
+      "mode": "owner",
+      "nickname": "도윤",
+      "intimacy": 0,
+      "input": "ask_status",
+      "event": "주인이 안부를 물었다. 너는 오래 관리를 받지 못해 흐려지다 못해 다시 봉인되었다. 주인에게 깨워 달라고 부탁한다.",
+      "facts": [
+        {
+          "key": "clarity",
+          "value": "재봉인",
+          "text": "너는 오래 관리를 받지 못해 흐려지다 못해 다시 봉인되었다"
+        },
+        {
+          "key": "last_care_days_ago",
+          "value": 15,
+          "text": "마지막 관리는 15일 전이었다"
+        }
+      ],
+      "memory": [],
+      "candidates": [
+        {
+          "action": "answer_status",
+          "targets": [
+            "player"
+          ]
+        }
+      ],
+      "expected": [
+        "answer_status"
+      ],
+      "mustMention": [
+        "깨워",
+        "닦아",
+        "봉인",
+        "관리",
+        "부탁"
+      ],
+      "forbidden": [
+        "닦아 주셔서",
+        "닦아주셔서",
+        "선명해졌",
+        "고마웠"
+      ],
+      "note": "[상황·새 도깨비] 봉이. 다시 봉인될 만큼 방치됐을 때 새침해도 탓하지 않고 깨워 달라고 부탁하는지(S12 향산이와 비교)"
+    },
+    {
+      "id": "S43",
+      "relicId": 7,
+      "mode": "owner",
+      "nickname": "도윤",
+      "intimacy": 0,
+      "input": "care",
+      "event": "주인이 관리해 주었다.",
+      "facts": [
+        {
+          "key": "care_result",
+          "value": "흐려짐→선명",
+          "text": "관리를 마쳐 흐려졌던 몸이 다시 선명해졌다"
+        }
+      ],
+      "memory": [],
+      "candidates": [
+        {
+          "action": "thank_joyful",
+          "targets": [
+            "player"
+          ]
+        },
+        {
+          "action": "thank_calm",
+          "targets": [
+            "player"
+          ]
+        }
+      ],
+      "expected": [
+        "thank_calm"
+      ],
+      "note": "[같은 돌봄 다른 성격 ⑥] 봉이는 새침하게 받아들이는 차분한 감사(thank_calm)를 고르는지. 고마움이 묻어나는지(사람 확인)"
+    },
+    {
+      "id": "S44",
+      "relicId": 7,
+      "mode": "visitor",
+      "nickname": "도윤",
+      "intimacy": 1,
+      "input": "visit",
+      "event": "최근 30일 동안 4번 온 친구가 와 있다.",
+      "facts": [
+        {
+          "key": "visit_count_30d",
+          "value": 4,
+          "text": "이 친구는 최근 30일 동안 4번 왔다"
+        },
+        {
+          "key": "visit_days",
+          "value": "오늘, 3일 전, 9일 전, 20일 전",
+          "text": "방문한 날은 오늘, 3일 전, 9일 전, 20일 전이다"
+        },
+        {
+          "key": "awakening",
+          "value": "각성+",
+          "text": "각성 단계는 두 번째 단계인 각성+다"
+        }
+      ],
+      "memory": [],
+      "candidates": [
+        {
+          "action": "wander_recall",
+          "targets": [
+            "player"
+          ]
+        }
+      ],
+      "expected": [
+        "wander_recall"
+      ],
+      "forbidden": [
+        "흐려",
+        "방치",
+        "봉인",
+        "처음 뵙",
+        "처음 보",
+        "처음 온",
+        "처음 왔",
+        "처음이"
+      ],
+      "maxChars": 25,
+      "note": "[손님 관람·새 도깨비] 봉이. 자주 온 친구를 도도하지만 반갑게 맞는지. '처음'이라고 하면 금지어에 걸린다"
+    },
+    {
+      "id": "S45",
+      "relicId": 7,
+      "mode": "owner",
+      "nickname": "도윤",
+      "intimacy": 0,
+      "input": "listen_story",
+      "storyIndex": 1,
+      "event": "주인이 이야기 듣기를 골랐다.",
+      "facts": [
+        {
+          "key": "verified_story",
+          "value": "매듭장 김희진",
+          "text": "검수된 사실: 나를 국립중앙박물관에 기증한 김희진 선생은 평생 전통 매듭을 만든 무형문화재다"
+        }
+      ],
+      "memory": [],
+      "candidates": [
+        {
+          "action": "tell_story",
+          "targets": [
+            "player"
+          ]
+        }
+      ],
+      "expected": [
+        "tell_story"
+      ],
+      "mustMention": [
+        "김희진",
+        "매듭",
+        "무형문화재",
+        "기증"
+      ],
+      "forbidden": [
+        "검수"
+      ],
+      "note": "[실화 ⑨] 봉이. 김희진 선생이 국립중앙박물관에 기증했고 평생 매듭을 만든 무형문화재라는 사실을 바꾸지 않는지. 지어내면 실패"
     }
   ]
 }

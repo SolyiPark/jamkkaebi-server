@@ -35,6 +35,9 @@ using Jamkkaebi.Npc;
 public static class Program
 {
     private const int StoryCount = 3;
+    // 페르소나가 있는 도깨비 아홉 (유물 1~9 모두). 9종이 다 페르소나를 가진 뒤로는 '페르소나 없는 도깨비' 검사에 서버에 없는 번호를 쓴다
+    private static readonly int[] PersonaRelics = { 8, 2, 5, 6, 9, 1, 3, 4, 7 };
+    private const int NoPersonaRelic = 10;   // 서버 시드 실화 나누기 검사는 이야기 돌리기 기록이 겹치지 않게 NoPersonaRelic + 1 을 쓴다
     private static int failures;
     private static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
 
@@ -101,6 +104,8 @@ public static class Program
         CheckNamingCodeRabbit(forbidden, personas);
         CheckNamingCopilot(forbidden, personas);
         CheckAwaken(forbidden, personas, actions, lines);
+        CheckPersonaStarters(forbidden, personas, lines, expectedPath);
+        CheckSelfEmotion(forbidden, personas, actions, expectedPath);
         if (args.Length > 3 && args[3] == "--live-store")
         {
             int liveRepeat;
@@ -122,6 +127,128 @@ public static class Program
 
         Console.WriteLine(failures == 0 ? "모두 통과" : "실패 " + failures + "건");
         return failures == 0 ? 0 : 1;
+    }
+
+    // ---------- 2026-12-01 도깨비별 첫 낱말 ----------
+    // 새 4종 시험(prompt_test_20261201_200349): 첫 낱말을 아홉 도깨비가 같은 공통 목록에서 (번호 + 유물 번호) % 6 으로 받아, 거북이(1)·봉이(7)가 같은 번호에서 늘 같은 낱말("왔구나")로
+    // 시작해 "왔구나, …찾아와줘서 고마워"로 같아졌다(3·9번, 2·8번도 같다). 대사가 15~20자라 첫 낱말이 말씨의 대부분을 정한다.
+    // 고침: 탭 인사·손님 관람·단골·관리 감사에 도깨비별 목록(감탄사 둘 + 공통 넷)을 두고, 어느 번호에서도 아홉이 서로 다른 낱말을 받게 짰다.
+    // 아래 ②·③은 도깨비별 목록을 끄면(공통 목록으로 되돌리면) 실패한다
+    private static void CheckPersonaStarters(ForbiddenCatalog forbidden, PersonaCatalog personas, DefaultLineCatalog lines, string expectedPath)
+    {
+        Console.WriteLine("=== 도깨비별 첫 낱말 ===");
+        string[] keys = { "tap", "visit", "recall", "clear" };
+        Func<int, string, ReactionRequest> requestOf = (relicId, key) =>
+        {
+            switch (key)
+            {
+                case "tap": return Tap(relicId);
+                case "visit": return Request(relicId, InteractionMode.Visitor, NpcInputs.Visit, NpcActions.WanderGreet);
+                case "recall": return Request(relicId, InteractionMode.Visitor, NpcInputs.Visit, NpcActions.WanderRecall);
+                case "clear": return Request(relicId, InteractionMode.Owner, NpcInputs.Care, NpcActions.ThankJoyful, NpcActions.ThankCalm);
+                default:
+                    ReactionRequest faded = Request(relicId, InteractionMode.Owner, NpcInputs.AskStatus, NpcActions.AnswerStatus);
+                    faded.Facts.Add(new Fact(NpcFactKeys.Clarity, "흐려짐"));
+                    return faded;
+            }
+        };
+
+        // ① run.py 의 PERSONA_STARTERS·STARTERS 와 목록·순서가 같다 (페르소나 없는 번호는 공통 목록)
+        var expected = (Dictionary<string, object>)Json.DeserializeObject(ReadText(expectedPath));
+        var table = (Dictionary<string, object>)expected["_starters"];
+        foreach (KeyValuePair<string, object> relic in table)
+        {
+            foreach (KeyValuePair<string, object> list in (Dictionary<string, object>)relic.Value)
+            {
+                string[] want = ((IEnumerable)list.Value).Cast<object>().Select(o => (string)o).ToArray();
+                string[] got = PromptAssembler.StartersFor(int.Parse(relic.Key), list.Key);
+                Check(got != null && got.SequenceEqual(want), relic.Key + "번 " + list.Key + " 첫 낱말이 run.py 와 같음 ← " + (got == null ? "(없음)" : string.Join("/", got)) + " / " + string.Join("/", want));
+            }
+        }
+
+        // ② 어느 번호에서도 아홉 도깨비가 서로 다른 첫 낱말을 받는다 (요청에서 실제로 고르는 Starter 로 본다)
+        int[] relics = PersonaRelics;
+        foreach (string key in keys)
+        {
+            for (int v = 0; v < 12; v++)
+            {
+                string[] got = relics.Select(r => PromptAssembler.StarterAt(requestOf(r, key), v)).ToArray();
+                Check(got.Distinct().Count() == relics.Length, key + " 번호 " + v + ": 아홉 도깨비의 첫 낱말이 모두 다름 ← " + string.Join("/", got));
+            }
+        }
+
+        // ③ 도깨비마다 그 도깨비만 쓰는 첫 낱말(감탄사)이 둘 이상이고, 번호를 돌리면 실제로 나온다
+        var filter = new NpcLineFilter(forbidden);
+        int recentCount = new NpcRequestManager(null, new RuleBasedReactionGenerator(lines)).RecentLineCount;
+        foreach (int relicId in relics)
+        {
+            Persona persona = personas.Find(relicId);
+            foreach (string key in keys)
+            {
+                string[] own = PromptAssembler.StartersFor(relicId, key);
+                string[] common = PromptAssembler.StartersFor(NoPersonaRelic, key);
+                var others = new HashSet<string>(relics.Where(r => r != relicId).SelectMany(r => PromptAssembler.StartersFor(r, key)));
+                string[] signature = own.Where(w => !common.Contains(w) && !others.Contains(w)).ToArray();
+                var given = new HashSet<string>(Enumerable.Range(0, own.Length).Select(v => PromptAssembler.StarterAt(requestOf(relicId, key), v)));
+                Check(signature.Length >= 2 && signature.All(given.Contains),
+                        persona.name + " " + key + ": 자기만의 첫 낱말 둘 이상이 번호를 돌리면 나옴 ← " + string.Join("/", signature));
+                // 최근 대사 기준보다 많아야 다섯 번 띄운 뒤에도 피할 첫 낱말이 남는다 (ver9 S24 #3)
+                Check(own.Distinct().Count() == own.Length && given.Count == own.Length && own.Length > recentCount,
+                        persona.name + " " + key + ": 첫 낱말 " + own.Length + "개가 서로 다르고 최근 대사 기준 " + recentCount + "개보다 많음");
+                foreach (string word in own)
+                {
+                    Check(filter.IsAllowed(word) && NpcLineChecks.Typo(word) == null && !NpcLineChecks.ContainsSelfName(word, persona.name),
+                            persona.name + " 첫 낱말 '" + word + "' 은 금칙어·오타·자기 이름이 아님");
+                }
+            }
+            // 첫 방문 손님에게 다시 만난 말, 단골에게 처음 하는 인사로 시작하지 않는다 (공통 목록의 규칙 그대로)
+            string[] visit = PromptAssembler.StartersFor(relicId, "visit");
+            string[] recall = PromptAssembler.StartersFor(relicId, "recall");
+            Check(!visit.Any(w => w == "또" || w == "자주" || w == "이번에도" || w == "다시") && !recall.Contains("안녕") && !recall.Contains("환영해"),
+                    persona.name + " 첫 방문은 '또·자주·이번에도·다시' 없이, 단골은 '안녕·환영해' 없이");
+            // 흐려진 안부는 부탁으로 이어지는 말머리라 공통 목록 그대로
+            Check(PromptAssembler.StartersFor(relicId, "faded").SequenceEqual(PromptAssembler.StartersFor(NoPersonaRelic, "faded")),
+                    persona.name + " 흐려진 안부 첫 낱말은 공통 목록");
+        }
+
+        // ④ 페르소나 없는 도깨비는 공통 목록
+        Check(PromptAssembler.StarterAt(Tap(NoPersonaRelic), 0) == PromptAssembler.StartersFor(NoPersonaRelic, "tap")[NoPersonaRelic % 6],
+                "페르소나 없는 도깨비는 공통 탭 첫 낱말");
+    }
+
+    // ---------- 2026-12-01 자기 기분을 남이 보듯 말하기 ('-어하다') ----------
+    // prompt_test_20261201_213342 S43 봉이: 관리 감사 행동 뜻 "들떠서 기뻐하며 고마워한다"를 옮긴 첫 대사는 '고마워한다'로 걸렸지만, 다시 만든 "덕분에 기뻐하며 고마워했어"는
+    // 금칙어가 현재형만 봐서 통과했다. 행동 뜻을 "들뜬 기쁨으로 고마운 마음을 한 문장으로 말한다"로 바꾸고(옮길 '-어하다'를 없앤다),
+    // 설명문 묶음에 감정 낱말 + '-하며·-했어·-해(끝)…' 패턴을 더했다. ①·②는 패턴을 빼면 실패한다
+    private static void CheckSelfEmotion(ForbiddenCatalog forbidden, PersonaCatalog personas, ActionCatalog actions, string expectedPath)
+    {
+        Console.WriteLine("=== 자기 기분을 남이 보듯 말하기 ===");
+        var filter = new NpcLineFilter(forbidden);
+        var expected = (Dictionary<string, object>)Json.DeserializeObject(ReadText(expectedPath));
+        // ① 걸러야 할 말은 걸리고, 제 말·남의 감정은 통과 — run.py 와 C# 가 같게 본다
+        foreach (Dictionary<string, object> sample in ((IEnumerable)expected["_selfEmotion"]).Cast<Dictionary<string, object>>())
+        {
+            string line = (string)sample["line"];
+            bool want = (bool)sample["want"];
+            bool python = (bool)sample["python"];
+            bool blocked = !filter.IsAllowed(line);
+            Check(blocked == want && python == want,
+                    (want ? "걸림" : "통과") + ": " + line + " ← C# " + (blocked ? "걸림 " + filter.Find(line) : "통과") + " / run.py " + (python ? "걸림" : "통과"));
+        }
+        // ② 출력 검사를 거쳐도 버린다 (관리 감사 요청, 모델 출력 그대로)
+        var validator = new NpcOutputValidator(filter, personas);
+        ReactionRequest care = Request(7, InteractionMode.Owner, NpcInputs.Care, NpcActions.ThankJoyful, NpcActions.ThankCalm);
+        care.Situation = "발굴자가 관리해 주었다.";
+        OutputCheck check = validator.Check("{\"action\":\"thank_joyful\",\"line\":\"덕분에 기뻐하며 고마워했어\"}", care);
+        Check(!check.IsValid, "관리 감사 '덕분에 기뻐하며 고마워했어'는 출력 검사가 버림 ← " + check.Problem + " " + check.Detail);
+        OutputCheck fine = validator.Check("{\"action\":\"thank_joyful\",\"line\":\"덕분에 정말 기뻐, 고마워!\"}", care);
+        Check(fine.IsValid, "제 기분으로 말한 '덕분에 정말 기뻐, 고마워!'는 통과 ← " + fine.Problem + " " + fine.Detail);
+        // ③ 프롬프트에 실리는 행동 뜻에 옮길 '-어하다'가 없다 (모델이 그대로 옮긴다)
+        foreach (ActionDefinition action in actions.actions)
+        {
+            string hit = new[] { "고마워하", "기뻐하", "반가워하", "즐거워하", "신나하", "행복해하" }.FirstOrDefault(w => (action.meaning ?? "").Contains(w));
+            Check(hit == null, "행동 '" + action.id + "' 뜻에 옮길 '-어하다'가 없음 ← " + action.meaning);
+        }
     }
 
     // ---------- 2026-11-26 기기 시험(ver8): 탭 인사(S01·S22·S23·S24) 실패 줄이기 ----------
@@ -583,7 +710,7 @@ public static class Program
         }
     }
 
-    // 관리 감사·선명한 안부의 첫 낱말 (PromptAssembler.StartersClear 와 같아야 한다)
+    // 관리 감사·선명한 안부의 공통 첫 낱말 (PromptAssembler.StartersClear 와 같아야 한다). 페르소나 도깨비는 도깨비별 목록을 쓴다(2026-12-01, CheckPersonaStarters)
     private static readonly string[] ClearStarters = { "깨끗하게", "훨씬", "몸이", "덕분에", "정말", "개운하게" };
 
     private static void CheckVer8Rules(ForbiddenCatalog forbidden, PersonaCatalog personas, ActionCatalog actions, DefaultLineCatalog lines)
@@ -612,8 +739,9 @@ public static class Program
         }
         bool noImmediateRepeat = Enumerable.Range(1, picked.Count - 1).All(i => picked[i] != picked[i - 1]);
         bool notRotation = Enumerable.Range(2, picked.Count - 2).Any(i => picked[i] == picked[i - 2]);
-        Check(picked.All(w => ClearStarters.Contains(w)) && picked.Distinct().Count() == ClearStarters.Length && noImmediateRepeat && notRotation,
-                "관리 감사 첫 낱말: 여섯 가운데 무작위(바로 앞과 같은 것만 피함) ← " + string.Join("/", picked.ToArray()));
+        string[] horseClear = PromptAssembler.StartersFor(8, "clear");
+        Check(picked.All(w => horseClear.Contains(w)) && picked.Distinct().Count() == horseClear.Length && noImmediateRepeat && notRotation,
+                "관리 감사 첫 낱말: 그 도깨비의 여섯 가운데 무작위(바로 앞과 같은 것만 피함) ← " + string.Join("/", picked.ToArray()));
         Check(!PromptAssembler.PicksStarterAtRandom(Tap(8)) && PromptAssembler.PicksStarterAtRandom(Care(8)), "무작위 첫 낱말은 관리 감사·선명한 안부만 (탭 인사는 예전처럼 차례로)");
 
         // 2) 문법이 대사를 그 첫 낱말로 시작하게 한다 (한 문장 대사·두 문장 대사·문장 문법을 끈 대사)
@@ -841,7 +969,7 @@ public static class Program
     private static void CheckGenerator(DefaultLineCatalog catalog, List<Dictionary<string, object>> scenes)
     {
         Console.WriteLine("=== 규칙 기반 생성기: 장면 ===");
-        Check(catalog.spirits.Count == 5 && catalog.fallback != null, "기본 대사 읽기 (도깨비 5 + 기본)");
+        Check(catalog.spirits.Count == PersonaRelics.Length && catalog.fallback != null, "기본 대사 읽기 (도깨비 " + PersonaRelics.Length + " + 기본)");
         var generator = new RuleBasedReactionGenerator(catalog, new Random(7));
 
         foreach (Dictionary<string, object> scene in scenes)
@@ -909,7 +1037,7 @@ public static class Program
                 {
                     Check(!restored.IsMatch(line), spirit.name + " 덜 나은 감사에 다 나았다는 말이 없음: " + line);
                 }
-                int relicId = spirit == catalog.fallback ? 1 : spirit.relicId;
+                int relicId = spirit == catalog.fallback ? NoPersonaRelic : spirit.relicId;
                 foreach (string result in new[] { "재봉인→흐려짐", "재봉인→재봉인", "흐려짐" })
                 {
                     for (int i = 0; i < 6; i++)
@@ -927,7 +1055,7 @@ public static class Program
             }
         }
 
-        Check(Line(generator, Request(1, InteractionMode.Owner, NpcInputs.Tap, NpcActions.Greet)).Length > 0, "페르소나 없는 도깨비(1번)도 인사");
+        Check(Line(generator, Request(NoPersonaRelic, InteractionMode.Owner, NpcInputs.Tap, NpcActions.Greet)).Length > 0, "페르소나 없는 도깨비(" + NoPersonaRelic + "번)도 인사");
 
         Check(generator.Generate(null, CancellationToken.None).FailReason == FailReason.Error, "요청이 없으면 Error");
         Check(generator.Generate(Request(8, InteractionMode.Owner, NpcInputs.Tap), CancellationToken.None).FailReason
@@ -971,11 +1099,11 @@ public static class Program
 
         // 페르소나 없는 도깨비는 기본 대사 풀 그대로 — 자료 문장을 바꾸지 않고 싣는다
         const string fact = "1921년 경주 시가지 공사 중 우연히 발견됐다";
-        var plain = Request(3, InteractionMode.Owner, NpcInputs.ListenStory, NpcActions.TellStory);
+        var plain = Request(NoPersonaRelic, InteractionMode.Owner, NpcInputs.ListenStory, NpcActions.TellStory);
         plain.Facts.Add(new Fact(NpcFactKeys.VerifiedStory, fact));
         string plainLine = Line(generator, plain);
         Check(plainLine == fact + "." + catalog.fallback.storyTail, "페르소나 없는 도깨비는 자료 문장 + 기본 말투 ← " + plainLine);
-        Check(Line(generator, Request(3, InteractionMode.Owner, NpcInputs.ListenStory, NpcActions.TellStory))
+        Check(Line(generator, Request(NoPersonaRelic, InteractionMode.Owner, NpcInputs.ListenStory, NpcActions.TellStory))
                 == catalog.fallback.FindLines(NpcActions.TellStory, "")[0], "자료도 없으면 기본 이야기 대사");
 
         // 돌리기 기록
@@ -1289,8 +1417,8 @@ public static class Program
         }
 
         // 페르소나가 없는 도깨비, 후보가 없는 요청, 이야기는 만들지 않는다 → 규칙 기반 생성기로 대신
-        Check(assembler.Build(Request(1, InteractionMode.Owner, NpcInputs.Tap, NpcActions.Greet)) == null, "페르소나 없는 도깨비는 null");
-        Check(assembler.SystemFor(1) == null, "페르소나 없는 도깨비는 시스템 메시지도 null");
+        Check(assembler.Build(Request(NoPersonaRelic, InteractionMode.Owner, NpcInputs.Tap, NpcActions.Greet)) == null, "페르소나 없는 도깨비는 null");
+        Check(assembler.SystemFor(NoPersonaRelic) == null, "페르소나 없는 도깨비는 시스템 메시지도 null");
         Check(assembler.Build(Request(8, InteractionMode.Owner, NpcInputs.Tap)) == null, "후보가 없으면 null");
         Check(assembler.Build(Request(8, InteractionMode.Owner, NpcInputs.ListenStory, NpcActions.TellStory)) == null, "이야기는 null");
 
@@ -1452,7 +1580,7 @@ public static class Program
         Check(fallback.IsSuccess && fallback.Source == ReactionSource.Rule, "실패하면 규칙 기반이 같은 요청으로 대신 ← " + fallback.Line);
 
         int calls = backend.Calls;
-        Check(Run(slm, Request(1, InteractionMode.Owner, NpcInputs.Tap, NpcActions.Greet)).FailReason == FailReason.Unsupported
+        Check(Run(slm, Request(NoPersonaRelic, InteractionMode.Owner, NpcInputs.Tap, NpcActions.Greet)).FailReason == FailReason.Unsupported
                 && backend.Calls == calls, "페르소나 없는 도깨비는 Unsupported, 모델을 부르지 않음");
         ReactionResult storyAttempt = Run(slm, Request(8, InteractionMode.Owner, NpcInputs.ListenStory, NpcActions.TellStory));
         Check(storyAttempt.FailReason == FailReason.Unsupported && (storyAttempt.FailDetail ?? "").Contains("정해진 대사") && backend.Calls == calls,
@@ -2122,7 +2250,7 @@ public static class Program
         {
             Check(!spirit.pools.Any(pool => NpcActions.IsSilent(pool.actionId)), spirit.name + " 기본 대사에 끌려갈 때 대사가 없음");
         }
-        ReactionResult noPersona = rule.Generate(Request(1, InteractionMode.Owner, NpcInputs.Drag, NpcActions.StruggleProtest, NpcActions.StrugglePlay),
+        ReactionResult noPersona = rule.Generate(Request(NoPersonaRelic, InteractionMode.Owner, NpcInputs.Drag, NpcActions.StruggleProtest, NpcActions.StrugglePlay),
                 CancellationToken.None);
         Check(noPersona.IsSuccess && noPersona.Line == "", "페르소나 없는 도깨비도 끌려갈 때는 대사 없음");
         var mixed = new List<ActionCandidate>
@@ -3047,8 +3175,9 @@ public static class Program
                 prompts.Add(assembler.Build(care).User);
             }
             // 2026-11-26: 관리 감사의 첫 낱말은 여섯이다 (요청 관리자가 무작위로 고른다)
-            Check(starters.Distinct().Count() == ClearStarters.Length && prompts.Count == ClearStarters.Length && starters.All(w => ClearStarters.Contains(w)),
-                    persona.name + " 관리 감사: 번호 여섯이면 첫 낱말(깨끗하게·훨씬·몸이·덕분에·정말·개운하게)·프롬프트가 모두 다름 ← " + string.Join("/", starters.ToArray()));
+            string[] ownClear = PromptAssembler.StartersFor(persona.relicId, "clear");
+            Check(starters.Distinct().Count() == ClearStarters.Length && prompts.Count == ClearStarters.Length && starters.All(w => ownClear.Contains(w)),
+                    persona.name + " 관리 감사: 번호 여섯이면 그 도깨비의 첫 낱말 여섯·프롬프트가 모두 다름 ← " + string.Join("/", starters.ToArray()));
             care.Variation = 2;
             string user = assembler.Build(care).User;
             Check(user.Contains(PromptAssembler.StarterLabel + ": " + PromptAssembler.Starter(care) + "\n") || user.Contains(PromptAssembler.StarterLabel + ": " + PromptAssembler.Starter(care) + "\n\n"),
@@ -4687,7 +4816,7 @@ public static class Program
         Check(r.UsedFallback && r.SlmAttempt.FailReason == FailReason.InvalidOutput && r.Note.Contains("Forbidden"),
                 "출력 검사에 걸리면 기본 대사 ← " + r.Note);
         backend.Reply = hello;
-        r = Ask(manager, Tap(1));
+        r = Ask(manager, Tap(NoPersonaRelic));
         Check(r.UsedFallback && r.SlmAttempt.FailReason == FailReason.Unsupported
                 && lines.fallback.FindLines(NpcActions.Greet, "").Contains(r.Reaction.Line),
                 "페르소나 없는 도깨비는 기본(fallback) 대사 ← " + r.Reaction.Line);
@@ -4793,7 +4922,7 @@ public static class Program
                 "PrepareAsync: 그 도깨비의 시스템 메시지를 모델에 미리 읽힘");
         Ask(manager, Tap(8));
         Check(backend.LastPrompt.System == horseSystem, "이어지는 요청의 시스템 메시지가 미리 읽힌 것과 글자 하나까지 같음");
-        Check(manager.PrepareAsync(1).Wait(1000) && backend.Prepared.Count == 1, "페르소나 없는 도깨비는 미리 읽지 않음");
+        Check(manager.PrepareAsync(NoPersonaRelic).Wait(1000) && backend.Prepared.Count == 1, "페르소나 없는 도깨비는 미리 읽지 않음");
         manager.SlmEnabled = false;
         Task<NpcPrepareOutcome> offPrepare = manager.PrepareAsync(8);
         Check(offPrepare.Wait(1000) && backend.Prepared.Count == 1 && offPrepare.Result == NpcPrepareOutcome.Skipped, "SLM 을 끈 기기는 미리 읽지 않음 (Skipped)");
@@ -5121,7 +5250,7 @@ public static class Program
 
         // 미리 만들 요청: 이름 짓기 화면을 열 때 — 상황별 하나 (견본 수는 CheckNamingRound5 가 본다)
         var builder = new NpcContextBuilder(personas) { NameFilter = filter };
-        NpcContextInput noPersona = Owner(1, NpcInputs.Tap, "CLEAR", 2);
+        NpcContextInput noPersona = Owner(NoPersonaRelic, NpcInputs.Tap, "CLEAR", 2);
         noPersona.PreviousSpiritName = "금동이";
         Check(builder.PrefetchNamingTemplates(noPersona).Count == 0, "페르소나 없는 도깨비는 미리 만들지 않음 (늘 기본 대사)");
 
@@ -5410,8 +5539,8 @@ public static class Program
         var builder = new NpcContextBuilder(personas);
         var generator = new RuleBasedReactionGenerator(lines, new Random(3));
 
-        // ① 입력 awaken → 후보는 thank_awaken 하나, 모델을 부르지 않는 정해진 대사, 대화 기억에 남기지 않음. 페르소나 도깨비 다섯과 자료 없는 도깨비(3)
-        foreach (int relicId in new[] { 2, 5, 6, 8, 9, 3 })
+        // ① 입력 awaken → 후보는 thank_awaken 하나, 모델을 부르지 않는 정해진 대사, 대화 기억에 남기지 않음. 페르소나 도깨비 아홉과 자료 없는 도깨비(NoPersonaRelic)
+        foreach (int relicId in PersonaRelics.Concat(new[] { NoPersonaRelic }))
         {
             NpcContextInput input = Owner(relicId, NpcInputs.Awaken, "CLEAR", 0);
             NpcContext context = builder.Build(input);
@@ -5582,7 +5711,7 @@ public static class Program
         }
 
         // ② 견본은 상황별로 하나: 처음은 보통·닉네임·닮음, 바꾸기는 거기에 되돌림. 짧음·긺·되풀이는 보통에 합친다(프롬프트에 거리 문장을 싣지 않는다)
-        foreach (int relicId in new[] { 8, 2, 5, 6, 9 })
+        foreach (int relicId in PersonaRelics)
         {
             NpcContextInput firstScreen = Owner(relicId, NpcInputs.Tap, "CLEAR", 2);
             firstScreen.PreviousSpiritName = personas.Find(relicId).name;
@@ -7783,7 +7912,7 @@ public static class Program
         string[][] names = { new[] { "구름이", "구름결" }, new[] { "보리", "구름이" }, new[] { "몽몽이", "나비" }, new[] { "하얀별빛나래", null }, new[] { "하늘이", null }, new[] { "바보", null }, new[] { "소나기", null } };
         foreach (SpiritLines spirit in lines.spirits.Concat(new[] { lines.fallback }))
         {
-            int relicId = spirit == lines.fallback ? 1 : spirit.relicId;
+            int relicId = spirit == lines.fallback ? NoPersonaRelic : spirit.relicId;
             Persona persona = personas.Find(relicId);
             foreach (string[] pair in names)
             {
@@ -7891,7 +8020,7 @@ public static class Program
             Check(tasks.Count >= (built == insult ? 3 : 4), built.KeyFact + " 할 일이 요청마다 갈림 (" + tasks.Count + "가지): " + string.Join(" / ", tasks.ToArray()));
         }
         var sameDay = new HashSet<string>();
-        foreach (int relicId in new[] { 8, 2, 5, 6, 9 })
+        foreach (int relicId in PersonaRelics)
         {
             ReactionRequest r = builder.Build(Naming(relicId, "보리", personas.Find(relicId).name)).Request;
             r.Variation = 100;
@@ -8008,14 +8137,14 @@ public static class Program
         Check(string.Join(",", picked.ToArray()) == "0,1,2,0", "실화를 0 → 1 → 2 → 0 으로 돌림 ← " + string.Join(",", picked.ToArray()));
         NpcContext plainStory = storyBuilder.Build(new NpcContextInput
         {
-            RelicId = 3, Mode = InteractionMode.Owner, Input = NpcInputs.ListenStory, Today = Today,
+            RelicId = NoPersonaRelic, Mode = InteractionMode.Owner, Input = NpcInputs.ListenStory, Today = Today,
             RealStory = "1921년 경주 시가지 공사 중 우연히 발견됐다. 무덤 이름 자체가 \"금관이 나온 무덤\"으로 붙여질 만큼 상징적인 발견이었다."
         });
         Check(plainStory.Request.FindFact(NpcFactKeys.VerifiedStory) == "1921년 경주 시가지 공사 중 우연히 발견됐다",
                 "페르소나 없는 도깨비는 realStory 를 문장으로 나눠 첫 문장부터 (마침표 없이)");
         Check(storyBuilder.Build(new NpcContextInput
         {
-            RelicId = 3, Mode = InteractionMode.Owner, Input = NpcInputs.ListenStory, Today = Today,
+            RelicId = NoPersonaRelic, Mode = InteractionMode.Owner, Input = NpcInputs.ListenStory, Today = Today,
             RealStory = "1921년 경주 시가지 공사 중 우연히 발견됐다. 무덤 이름 자체가 \"금관이 나온 무덤\"으로 붙여질 만큼 상징적인 발견이었다."
         }).Request.FindFact(NpcFactKeys.VerifiedStory).StartsWith("무덤 이름"), "다음에는 둘째 문장");
 
@@ -8028,7 +8157,7 @@ public static class Program
         {
             seedPicked.Add(storyBuilder.Build(new NpcContextInput
             {
-                RelicId = 1, Mode = InteractionMode.Owner, Input = NpcInputs.ListenStory, Today = Today, RealStory = seedStory
+                RelicId = NoPersonaRelic + 1, Mode = InteractionMode.Owner, Input = NpcInputs.ListenStory, Today = Today, RealStory = seedStory
             }).Request.FindFact(NpcFactKeys.VerifiedStory));
         }
         Check(seedPicked[0] == "나는 고구려 사람이 흙으로 빚은 거북 모양 연적이다"
