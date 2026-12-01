@@ -235,7 +235,7 @@ namespace Jamkkaebi.Npc
             {
                 return null;
             }
-            string masked = Clean(name) != null ? line.Replace(Clean(name), Placeholder) : line;
+            string masked = Masked(line, name);
             string core = NpcLineFilter.Normalize(masked);
             Match match;
             if (Clean(name) != null && (match = NameAsCompanion.Match(core)).Success)
@@ -263,7 +263,8 @@ namespace Jamkkaebi.Npc
                 problem = OutputProblem.WrongSubject;
                 return "이름을 받는 쪽을 뒤바꿈 '" + match.Value + "' (받는 쪽은 나다)";
             }
-            if (!ownerHook && (match = YourName.Match(line)).Success)
+            // 이름을 가린 대사로 본다 — 지은 이름 '네이름'을 "네 이름"으로 읽었다 (CodeRabbit 리뷰)
+            if (!ownerHook && (match = YourName.Match(masked)).Success)
             {
                 problem = OutputProblem.WrongSubject;
                 return "내 이름을 상대의 이름이라고 함 '" + match.Value.Trim() + "'";
@@ -276,11 +277,22 @@ namespace Jamkkaebi.Npc
             return null;
         }
 
-        /// <summary>이름 짓기 대사의 어색한 곳 전부를 한 번에 (기본 대사 검사용): 불러 준 일 · 할 일 옮김 · 이름 잘못 씀. 없으면 null.</summary>
+        /// <summary>이름 짓기 대사의 어색한 곳 전부를 한 번에 (기본 대사 검사용): 불러 준 일 · 할 일 옮김 · 이름 잘못 씀. 없으면 null. 이름은 가리고 본다(Masked).</summary>
         public static string AwkwardIn(string line, string name, bool ownerHook)
         {
             OutputProblem ignored;
-            return MisreadIn(line) ?? NarrationIn(line) ?? NameMisuseIn(line, name, ownerHook, out ignored);
+            string masked = Masked(line, name);
+            return MisreadIn(masked) ?? NarrationIn(masked) ?? NameMisuseIn(line, name, ownerHook, out ignored);
+        }
+
+        /// <summary>
+        /// 대사 속 이름을 자리 표시(<see cref="Placeholder"/>)로 가린 글. 이름은 사용자가 지은 것이라 대사를 보는 검사에 넣지 않는다 — 이름 밖의 모델의 말은 그대로 본다.
+        /// 이름이 없으면(null·빈 글) 그대로.
+        /// </summary>
+        public static string Masked(string line, string name)
+        {
+            string clean = Clean(name);
+            return string.IsNullOrEmpty(line) || clean == null ? line : line.Replace(clean, Placeholder);
         }
 
         /// <summary>이미 불러 준 것처럼 말한 곳. 없으면 null.</summary>

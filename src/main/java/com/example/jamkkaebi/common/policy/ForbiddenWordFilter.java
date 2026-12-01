@@ -79,8 +79,9 @@ public class ForbiddenWordFilter {
      * {@code a-d-m-i-n} 처럼 사이를 벌린 값이 그대로 통과한다. 부분 일치까지 막는 이유는
      * {@code 관리자입니다} 같은 형태를 잡기 위해서다.
      *
-     * <p>공통 금칙어는 도깨비 쪽 필터(NpcLineFilter)와 같은 꼴(공백만 지움)로 보고, 특수문자까지 지운 꼴로도 한 번 더 본다
-     * ({@code 바.보}). 그래서 도깨비 쪽 필터가 이 묶음으로 거르는 이름은 모두 여기서도 걸린다.
+     * <p>공통 금칙어는 도깨비 쪽 필터(NpcLineFilter)와 같은 꼴(공백만 지움)로 보고, 글자 사이에 끼운 부호를 지운 꼴
+     * ({@code ㅅ.ㅂ}, 끝 부호가 있어야 하는 {@code 미.쳤냐!} — 끝 부호는 남는다)과 특수문자까지 지운 꼴({@code 바.보}, 전각 글자)로도 본다.
+     * 그래서 도깨비 쪽 필터가 이 묶음으로 거르는 이름은 모두 여기서도 걸린다.
      */
     public boolean containsForbiddenWord(String text) {
         if (text == null || text.isBlank()) {
@@ -90,7 +91,8 @@ public class ForbiddenWordFilter {
         if (FORBIDDEN_WORDS.stream().anyMatch(normalized::contains)) {
             return true;
         }
-        for (String form : List.of(removeWhitespace(text), letters(text))) {
+        String compact = removeWhitespace(text);
+        for (String form : List.of(compact, joinLetters(compact), letters(text))) {
             if (form.isEmpty()) {
                 continue;
             }
@@ -125,7 +127,15 @@ public class ForbiddenWordFilter {
         return kept.toString();
     }
 
-    // 글자만 남긴 꼴: 사이에 끼운 부호로 빠져나가지 못하게 한다 (자음·모음만 쓴 'ㅅㅂ' 도 남긴다)
+    // 글자 사이에 끼운 부호만 지운 꼴 ('ㅅ.ㅂ' → 'ㅅㅂ', '미.쳤냐!' → '미쳤냐!'). 정규화하지 않는다 — NFKC 는 자음·모음 글자('ㅅ')를 첫소리 글자로 바꿔
+    // 아래 글자만 남긴 꼴에서 지워졌고, 그 꼴은 끝 부호까지 지워 끝 부호가 있어야 하는 꼴('미쳤(냐|니)[?!…]')을 놓쳤다 (CodeRabbit 리뷰)
+    private static String joinLetters(String text) {
+        return INNER_MARKS.matcher(text).replaceAll("");
+    }
+
+    private static final Pattern INNER_MARKS = Pattern.compile("(?<=[\\p{L}\\p{N}])[^\\p{L}\\p{N}]+(?=[\\p{L}\\p{N}])");
+
+    // 글자만 남긴 꼴: 사이에 끼운 부호로 빠져나가지 못하게 한다. NFKC 로 전각 글자('ｓｙｓｔｅｍ')를 맞춘다
     private static String letters(String text) {
         String decomposed = Normalizer.normalize(text, Normalizer.Form.NFKC);
         return decomposed.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9가-힣ㄱ-ㅎㅏ-ㅣ]", "");

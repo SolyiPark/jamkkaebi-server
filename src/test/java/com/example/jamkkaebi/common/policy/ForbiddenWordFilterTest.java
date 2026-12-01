@@ -68,6 +68,18 @@ class ForbiddenWordFilterTest {
     }
 
     @Test
+    @DisplayName("글자 사이에 부호를 끼워도 걸린다 — 자음·모음만 쓴 말(ㅅ.ㅂ)도, 끝 부호가 있어야 하는 꼴(미.쳤냐!)도 (CodeRabbit 리뷰)")
+    void catchesPunctuationInsideWords() {
+        // ㅅ.ㅂ: 글자만 남기는 꼴은 NFKC 가 자음을 첫소리 글자로 바꿔 지웠다. 미.쳤냐!: 공백만 지운 꼴엔 점이 남고, 글자만 남기는 꼴엔 끝의 '!'가 없다
+        for (String name : new String[]{"ㅅ.ㅂ", "ㅅ-ㅂ이", "미.쳤냐!", "미-쳤니?"}) {
+            assertThat(filter.containsForbiddenWord(name)).as(name).isTrue();
+        }
+        for (String name : new String[]{"하.늘이", "콩-이", "미소!"}) {
+            assertThat(filter.containsForbiddenWord(name)).as(name).isFalse();
+        }
+    }
+
+    @Test
     @DisplayName("대사 품질용 묶음(날씨·작별·설명문 등)과 비슷한 꼴의 보통 이름은 걸리지 않는다")
     void allowsHarmlessNames() {
         for (String name : new String[]{"소나기", "마중이", "잘가람", "화면이", "몽실이", "향로지기", "시발점", "Luna", "콩이2", "등신불", "성가람", "성가은"}) {

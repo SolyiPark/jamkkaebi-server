@@ -135,13 +135,26 @@ namespace Jamkkaebi.Npc
             {
                 return null;
             }
+            if (HasProtectMark(line))
+            {
+                return null;   // 아래에서 만든 칸을 가리는 글자(사용자 영역)가 대사에 있다 — 되돌릴 때 섞인다
+            }
             // 이름(이름 짓기): 견본 이름과 뒤의 조사를 칸으로 — 다른 칸보다 먼저 (원래 이름 '밤바다'의 '밤'을 시간대로 읽지 않게)
-            string text = SlotifyName(line, sample.SpiritName, sample.EchoThing);
+            string text = SlotifyName(line, sample.SpiritName);
             if (text == null)
             {
                 return null;
             }
             text = SlotifyThing(text, sample.EchoThing);
+            // 견본 이름의 조각이 칸 밖에 남으면 못 쓴다 — 닮은 것을 칸으로 바꾼 뒤에 본다. 닮은 것 전체("구름 무늬")만 칸이 되므로, 조각만 쓴 말("구름 같은 이름")은
+            // 다른 것을 닮은 이름('날개별')에 채워도 '구름'이 남는다 (CodeRabbit 리뷰 — 예전에는 닮은 것의 낱말이면 조각이어도 통과시켰다)
+            if (LeavesNameFragment(text, sample.SpiritName))
+            {
+                return null;
+            }
+            // 만든 칸은 아래의 칸 만들기가 건드리지 않게 가려 둔다 — 닉네임 '이름'이 "{이름}" 칸 속의 '이름'을 호칭으로 바꿔 "{{호칭}}"이 됐다 (CodeRabbit 리뷰)
+            var made = new List<string>();
+            text = Protect(text, made);
             // 0) 마지막 관리 날 수: 마지막 관리를 말하는 꼴에서만 견본 숫자를 칸으로 — 코드가 붙인 앞 문장("마지막 관리가 9일 전이었어"·"관리받은 지 9일이 지났어")과
             //    관리를 말하는 "9일 만에 닦아 줘서". "9일 만에 다시 만나서"·"9일 만이야"(만남의 간격)나 "9일 전에도 왔지?"(방문)는 숫자가 같아도 칸으로 만들지 않는다 —
             //    다른 날 수로 채우면
@@ -219,6 +232,40 @@ namespace Jamkkaebi.Npc
             if (sample.VisitCount.HasValue)
             {
                 text = NpcLineChecks.Cached("(?<![0-9])" + sample.VisitCount.Value + "(?= ?번)").Replace(text, CountSlot);
+            }
+            return Unprotect(text, made);
+        }
+
+        // 만든 칸을 가리는 글자: 유니코드 사용자 영역(U+E000~). 대사에 나올 일이 없고, 한글·숫자 규칙에 닿지 않는다
+        private const int ProtectMarkBase = 0xE000;
+        private const int ProtectMarkLast = 0xF8FF;
+
+        private static bool HasProtectMark(string line)
+        {
+            foreach (char c in line)
+            {
+                if (c >= ProtectMarkBase && c <= ProtectMarkLast)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static string Protect(string text, List<string> made)
+        {
+            return SlotToken.Replace(text, match =>
+            {
+                made.Add(match.Value);
+                return ((char)(ProtectMarkBase + made.Count - 1)).ToString();
+            });
+        }
+
+        private static string Unprotect(string text, List<string> made)
+        {
+            for (int i = 0; i < made.Count; i++)
+            {
+                text = text.Replace(((char)(ProtectMarkBase + i)).ToString(), made[i]);
             }
             return text;
         }
@@ -354,10 +401,9 @@ namespace Jamkkaebi.Npc
             return text.ToString();
         }
 
-        // 견본 이름과 뒤의 조사를 칸으로. 이름이 없으면 그대로. 칸으로 만들 수 없으면 null:
-        // 이름이 다른 낱말에 붙음("새누리봄"·"누리봄스럽게"·모르는 조사), 이름의 일부만 남음("누리 정말 좋아" — 채우면 견본의 조각이 남는다).
-        // echoThing: 닮음 견본이 닮은 것("구름 무늬") — 그 낱말('구름')은 견본 이름('구름솜')의 조각이 아니라 닮은 것을 말한 것이라 남아도 된다
-        private static string SlotifyName(string line, string sampleName, string echoThing)
+        // 견본 이름과 뒤의 조사를 칸으로. 이름이 없으면 그대로. 이름이 다른 낱말에 붙었으면("새누리봄"·"누리봄스럽게"·모르는 조사) null.
+        // 이름의 일부만 남은 말("누리 정말 좋아")은 닮은 것까지 칸으로 바꾼 뒤 LeavesNameFragment 가 본다
+        private static string SlotifyName(string line, string sampleName)
         {
             string name = sampleName == null ? null : sampleName.Trim();
             if (string.IsNullOrEmpty(name))
@@ -412,18 +458,26 @@ namespace Jamkkaebi.Npc
                 from = end;
             }
             text.Append(line, from, line.Length - from);
-            string slotted = text.ToString();
-            string outside = slotted.Replace(NameSlot, "");
-            string thing = echoThing == null ? "" : echoThing.Replace(" ", "");
+            return text.ToString();
+        }
+
+        // 칸 밖에 견본 이름의 두 글자 조각이 남았는지 ("누리 정말 좋아" — 채우면 견본의 조각이 남는다)
+        private static bool LeavesNameFragment(string text, string sampleName)
+        {
+            string name = sampleName == null ? null : sampleName.Trim();
+            if (string.IsNullOrEmpty(name))
+            {
+                return false;
+            }
+            string outside = SlotToken.Replace(text, "");
             for (int i = 0; i + 1 < name.Length; i++)
             {
-                string piece = name.Substring(i, 2);
-                if (IsHangul(name[i]) && IsHangul(name[i + 1]) && outside.Contains(piece) && !thing.Contains(piece))
+                if (IsHangul(name[i]) && IsHangul(name[i + 1]) && outside.Contains(name.Substring(i, 2)))
                 {
-                    return null;
+                    return true;
                 }
             }
-            return slotted;
+            return false;
         }
 
         // 이름 끝 글자의 받침: 0 = 없음, 1 = 있음, 2 = ㄹ. 숫자는 읽는 소리로(1 일·3 삼·6 육·7 칠·8 팔·0 영), 영문 등은 받침 없음으로 본다
