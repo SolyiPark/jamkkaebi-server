@@ -84,7 +84,7 @@ namespace Jamkkaebi.Npc
     public sealed class NpcRequestManager
     {
         /// <summary>정해진 대사(이야기)를 띄웠을 때의 Note. SLM 을 부르지 않았다.</summary>
-        public const string FixedLinesNote = "이야기는 정해진 대사";
+        public const string FixedLinesNote = "정해진 대사 (이야기·처음 깨어남)";
 
         /// <summary>대사 없이 몸짓만 한 경우(끌려갈 때)의 Note. SLM 을 부르지 않았고 Reaction.Line 은 빈 글이다 — 말풍선을 띄우지 않는다.</summary>
         public const string SilentNote = "끌려갈 때는 대사 없음";

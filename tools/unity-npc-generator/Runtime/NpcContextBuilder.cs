@@ -311,6 +311,14 @@ namespace Jamkkaebi.Npc
                 case NpcInputs.Name:
                     Name(input, context);
                     break;
+                case NpcInputs.Awaken:
+                    // 처음 깨어남 (S-9, 2026-12-01): 최초 정화를 마친 도깨비를 전시관에서 처음 탭했을 때. 관리 감사(care)는 "오랜만에 관리해 주었다"는 상황이라
+                    // 처음 만난 사이에 맞지 않아 따로 둔다. 정해진 대사(thank_awaken 풀)만 써서 이 상황 문장은 프롬프트에 실리지 않는다.
+                    // 대화 기억에 남기지 않는다(관리 감사와 같다) — 안부에서 "처음 깨어났을 때"를 지난 대화로 꺼내지 않는다
+                    request.Situation = "주인이 정화해 준 덕에 처음 깨어났다.";
+                    context.KeyFact = "awaken";
+                    Candidates(request, NpcActions.ThankAwaken);
+                    break;
                 default:
                     request.Situation = "";
                     break;
@@ -458,26 +466,36 @@ namespace Jamkkaebi.Npc
             string current = string.IsNullOrEmpty(state.PreviousSpiritName) || state.PreviousSpiritName.Trim().Length == 0 ? defaultName : state.PreviousSpiritName.Trim();
             // 상황별 하나 (2026-11-30): 보통(짧음·긺·되풀이도 같은 열쇠) · 닉네임이 듦 · 닮음(무엇을 닮았든 한 견본 — 닮은 것은 칸). 바꾸는 화면이면 되돌림 하나 더.
             // 예전에는 거리마다, 닮은 것마다 만들어 도깨비마다 10개 안팎이었다(PC 시험에서도 미리 만들기 5분 넘음). 쓰면 쓴 상황 하나만 다시 만든다(RefillAfterUse)
+            // 견본 이름이 지금 이름과 같으면 같은 거리의 다음 견본 이름을 쓴다 — 같은 이름은 '그대로'(반응 없음)라 그 상황의 견본이 빠졌다 (CodeRabbit 리뷰).
+            // 실제로 같은 이름을 다시 저장하면 반응하지 않는 것은 그대로다(NpcNaming.Change)
             foreach (string[] sample in NamingSamples)
             {
-                NpcContext built = Build(NamingCopy(state, sample[0], current, defaultName, false, sample.Length > 2 ? sample[2] : null));
-                if (built.Request.Candidates.Count > 0 && (built.Request.FindFact(NpcFactKeys.NameHook) ?? "") == sample[1])
+                for (int i = 2; i < sample.Length; i++)
                 {
-                    requests.Add(built.Request);
+                    ReactionRequest made = NamingSample(state, sample[i], current, defaultName, sample[1], sample[0]);
+                    if (made != null)
+                    {
+                        requests.Add(made);
+                        break;
+                    }
                 }
             }
-            // 닮음: 그 도깨비의 것 가운데 견본 이름이 닮음으로 잡히는 첫 것 하나로 만든다 (대사의 닮은 것은 {닮은것} 칸이 되어 실제로 닮은 것으로 채운다)
+            // 닮음: 그 도깨비의 것 가운데 견본 이름이 닮음으로 잡히는 첫 것 하나로 만든다 (대사의 닮은 것은 {닮은것} 칸이 되어 실제로 닮은 것으로 채운다).
+            // 견본 이름이 지금 이름과 같으면 다른 끝 글자로
+            ReactionRequest echo = null;
             foreach (string own in persona.ownThings ?? new List<string>())
             {
-                string sampleName = EchoSampleName(own);
-                if (sampleName == null)
+                foreach (string suffix in EchoSampleSuffixes)
                 {
-                    continue;
+                    echo = NamingSample(state, EchoSampleName(own, suffix), current, defaultName, null, NpcNaming.HookEcho);
+                    if (echo != null)
+                    {
+                        break;
+                    }
                 }
-                NpcContext built = Build(NamingCopy(state, sampleName, current, defaultName, false, null));
-                if (built.Request.Candidates.Count > 0 && built.Request.FindFact(NpcFactKeys.NameHook) == NpcNaming.HookEcho)
+                if (echo != null)
                 {
-                    requests.Add(built.Request);
+                    requests.Add(echo);
                     break;
                 }
             }
@@ -492,15 +510,32 @@ namespace Jamkkaebi.Npc
             return requests;
         }
 
-        // 미리 만들 견본 이름과 그 거리(와 닉네임이 든 이름의 견본 닉네임): 거리 없음 · 짧음 · 긺 · 되풀이 · 닉네임이 듦.
+        // 미리 만들 견본: { 거리("" = 보통), 견본 닉네임(없으면 null), 견본 이름… }. 이름은 지금 이름과 같으면 다음 것을 쓴다.
         // 받침이 있고(조사를 받침 있는 꼴로 읽는다) 다섯 도깨비의 것을 닮지 않는 드문 이름이다
         private static readonly string[][] NamingSamples =
         {
-            new[] { "누리봄", "" }, new[] { "다온별", NpcNaming.HookOwner, "다온" }
+            new[] { "", null, "누리봄", "하람솔" },
+            new[] { NpcNaming.HookOwner, "다온", "다온별", "다온솔" }
         };
 
-        // 닮음 견본 이름: 그 것의 두 글자 이상 낱말(한 글자로 된 것이면 그 글자) + '솜' — 받침이 있어 조사를 받침 있는 꼴로 읽는다. 낱말이 없으면 null
-        private static string EchoSampleName(string own)
+        // 닮음 견본 이름의 끝 글자 (지금 이름과 같으면 다음 것)
+        private static readonly string[] EchoSampleSuffixes = { "솜", "별" };
+
+        // 견본 이름 하나로 만든 이름 짓기 요청. 지금 이름과 같거나, 원래 이름으로 되돌린 것이 되거나, 거리(hook, "" = 없음)가 다르면 null
+        private ReactionRequest NamingSample(NpcContextInput state, string name, string current, string defaultName, string nickname, string hook)
+        {
+            if (name == null || name == current)
+            {
+                return null;
+            }
+            ReactionRequest request = Build(NamingCopy(state, name, current, defaultName, false, nickname)).Request;
+            bool fits = request.Candidates.Count > 0 && request.FindFact(NpcFactKeys.NameChange) != NpcNaming.Restore
+                    && (request.FindFact(NpcFactKeys.NameHook) ?? "") == hook;
+            return fits ? request : null;
+        }
+
+        // 닮음 견본 이름: 그 것의 두 글자 이상 낱말(한 글자로 된 것이면 그 글자) + 끝 글자('솜', 지금 이름과 같으면 '별') — 받침이 있어 조사를 받침 있는 꼴로 읽는다. 낱말이 없으면 null
+        private static string EchoSampleName(string own, string suffix)
         {
             string whole = own == null ? "" : own.Trim();
             if (whole.Length == 0)
@@ -509,13 +544,13 @@ namespace Jamkkaebi.Npc
             }
             if (whole.Length == 1)
             {
-                return whole + "솜";
+                return whole + suffix;
             }
             foreach (string part in whole.Split(' '))
             {
                 if (part.Length >= 2)
                 {
-                    return part + "솜";
+                    return part + suffix;
                 }
             }
             return null;
