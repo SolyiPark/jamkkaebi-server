@@ -80,6 +80,18 @@ class ForbiddenWordFilterTest {
     }
 
     @Test
+    @DisplayName("유니코드로 바꿔 쓴 꼴도 걸린다 — 전각 부호(미쳤냐！), 자모로 풀어 쓴 글자(ㅂ.ㅏ.ㅂ.ㅗ), 첫소리 글자(ᄉᄇ) (Copilot 리뷰)")
+    void catchesUnicodeVariants() {
+        // 전각 느낌표 U+FF01, 첫소리 글자 ᄉ(U+1109)·ᄇ(U+1107)
+        for (String name : new String[]{"미쳤냐\uFF01", "ㅂ.ㅏ.ㅂ.ㅗ", "ㅂㅏㅂㅗ", "\u1109\u1107", "\u1109.\u1107이"}) {
+            assertThat(filter.containsForbiddenWord(name)).as(name).isTrue();
+        }
+        for (String name : new String[]{"ㅎㅎ", "콩\uFF01", "ㄱㄴㄷ", "ㅎㅏ늘"}) {
+            assertThat(filter.containsForbiddenWord(name)).as(name).isFalse();
+        }
+    }
+
+    @Test
     @DisplayName("대사 품질용 묶음(날씨·작별·설명문 등)과 비슷한 꼴의 보통 이름은 걸리지 않는다")
     void allowsHarmlessNames() {
         for (String name : new String[]{"소나기", "마중이", "잘가람", "화면이", "몽실이", "향로지기", "시발점", "Luna", "콩이2", "등신불", "성가람", "성가은"}) {

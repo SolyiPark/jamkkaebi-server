@@ -918,6 +918,20 @@ namespace Jamkkaebi.Npc
         /// </summary>
         public static string AddressContradiction(string line, string nickname, bool familiar)
         {
+            // 이름 짓기 검사는 지은 이름을 자리 표시(NpcNaming.Placeholder)로 가린다. 자리 표시는 호칭이 아니라 그 구간을 빼고 본다 —
+            // 닉네임 '도래'가 '도래솔' 속에 있어 친밀하지 않은데 닉네임으로 불렀다고 거절됐다 (Copilot 리뷰). 구간마다 따로 보아 앞뒤가 이어져 생긴 말도 잡지 않는다
+            if (line != null && line.Contains(NpcNaming.Placeholder))
+            {
+                foreach (string part in line.Split(new[] { NpcNaming.Placeholder }, StringSplitOptions.None))
+                {
+                    string found = AddressContradiction(part, nickname, familiar);
+                    if (found != null)
+                    {
+                        return found;
+                    }
+                }
+                return null;
+            }
             string core = Core(line);
             if (core.Length == 0)
             {

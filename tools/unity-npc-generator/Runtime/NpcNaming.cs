@@ -186,8 +186,9 @@ namespace Jamkkaebi.Npc
         private static readonly Regex TaskEcho = new Regex("다는[^.!?…~,]{0,8}마음|드는기쁜마음|생긴기쁜마음|마음을한문장|기뻐(?:해|한다)(?=[.!?…~,]|$)"
                 + "|(?:설레는|신나는|싶은|편안한|소중한)마음", RegexOptions.CultureInvariant);
 
-        // 제 기분을 설명문(해라체 '-ㄴ다/-는다')으로 말한 꼴 ("…맴돌며 설렘을 느낀다." — 다섯째 판 N15). '좋다!'·'근사하다!'(그림씨)는 말로 하는 감탄이라 통과
-        private static readonly Regex NarrationEnd = new Regex("(?:[" + NpcLineFilter.NieunFinal + "]|는)다(?=[.!?…~]*(?:\\s|$))", RegexOptions.CultureInvariant);
+        // 제 기분을 설명문(해라체 '-ㄴ다/-는다')으로 말한 꼴 ("…맴돌며 설렘을 느낀다." — 다섯째 판 N15). '좋다!'·'근사하다!'(그림씨)는 말로 하는 감탄이라 통과.
+        // 마침표·말줄임으로 끝나거나 부호 없이 끝날 때만 본다 — 느낌표·물결로 끝나는 "와, 신난다!"·"새 이름이라 설렌다!"는 말로 하는 감탄이다 (Copilot 리뷰)
+        private static readonly Regex NarrationEnd = new Regex("(?:[" + NpcLineFilter.NieunFinal + "]|는)다(?=[.…]*(?:\\s|$))", RegexOptions.CultureInvariant);
 
         // 이름을 받는 쪽을 뒤바꾼 말 ("받는 사람의 정성이 느껴져서" — 넷째·다섯째 판 N06·N07). 이름을 받는 쪽은 도깨비 자신이고 지어 준 쪽이 상대다
         private static readonly Regex Receiver = new Regex("받는사람|받은사람|받는분|받은분", RegexOptions.CultureInvariant);
@@ -214,28 +215,31 @@ namespace Jamkkaebi.Npc
         private static readonly Regex NameAsCompanion = new Regex(Placeholder + "(?:과|와|이랑|랑|하고|처럼|같이)", RegexOptions.CultureInvariant);
 
         // 자기 이름을 부르는 말처럼 쓴 꼴 (N01 "마음에 드는 이름이야, 불꽃이.", N11 "원래 이름도 좋잖아, 향산이!") — 문장 끝의 ', 이름' 이나 '이름아·이름야'.
-        // 문장 앞의 "불꽃이, 정말 마음에 들어!"는 이름을 들어 보이는 말이라 통과
-        private static readonly Regex NameAsCall = new Regex(",\\s*" + Placeholder + "(?:아|야)?\\s*[.!?~…]*\\s*$|" + Placeholder + "(?:아|야)(?=[\\s,.!?~…]|$)", RegexOptions.CultureInvariant);
+        // 문장 앞의 "불꽃이, 정말 마음에 들어!"는 이름을 들어 보이는 말이라 통과.
+        // 이름을 알리는 말("내 이름은 보리야!"·"난 보리야." — 받침 없는 이름의 '야'는 '이다')도 통과 — 받침 있는 이름("별빛이야")과 같게 (Copilot 리뷰)
+        private static readonly Regex NameAsCall = new Regex(",\\s*" + Placeholder + "(?:아|야)?\\s*[.!?~…]*\\s*$|"
+                + "(?<!(?:이름(?:은|이)?|나는|난|내가)\\s*)" + Placeholder + "(?:아|야)(?=[\\s,.!?~…]|$)", RegexOptions.CultureInvariant);
 
         // 내 이름을 상대의 이름이라고 한 꼴 (N03·N22 "벌써 너의 이름…", "벌써 네 이름이…" — 다듬기가 '너의'를 지워 "벌써 이름, …" 토막이 남았다).
         // 이름에 주인의 닉네임이 든 거리(owner)면 "네 이름이 들어 있어"가 맞는 말이라 보지 않는다
         private static readonly Regex YourName = new Regex("(?:^|[\\s,.!?~…])(?:너의|네|니)\\s*이름", RegexOptions.CultureInvariant);
 
         // 이름끼리 견줘 다른 이름을 깎아내린 꼴 (N12 "원래 이름이 더 좋아서 기뻐! … 원래가 더 좋아~"). 주인이 지었던 이름도, 원래 이름도 주인과 도깨비의 것이다
-        private static readonly Regex NameCompare = new Regex("(?:원래|전|예전|옛|새|이|그)이름[^.!?…~,]{0,6}더|이름보다|원래가더|원래게더", RegexOptions.CultureInvariant);
+        // '이름(이·은·가·는) 더'·'이름보다'만 본다 — 가까이 있는 '더'("새 이름이 생기니 더 기뻐!")는 견줌이 아니다 (Copilot 리뷰)
+        private static readonly Regex NameCompare = new Regex("(?:원래|전|예전|옛|새|이|그)이름(?:이|은|가|는)?더|이름보다|원래가더|원래게더", RegexOptions.CultureInvariant);
 
         /// <summary>
         /// 이름 짓기 대사에서 이름을 잘못 쓴 곳과 그 갈래 (없으면 null): 자기 이름을 남처럼(NameMisuse) · 부르는 말처럼(NameMisuse) · 상대의 이름이라고(WrongSubject) ·
         /// 이름끼리 견줌(NameCompare). name 은 그 대사에 쓰인 이름(모르면 null — 이름을 보는 검사는 건너뛴다), ownerHook 은 이름에 주인의 닉네임이 들었는지.
         /// </summary>
-        public static string NameMisuseIn(string line, string name, bool ownerHook, out OutputProblem problem)
+        public static string NameMisuseIn(string line, string name, bool ownerHook, out OutputProblem problem, string echoThing = null)
         {
             problem = OutputProblem.None;
             if (string.IsNullOrEmpty(line))
             {
                 return null;
             }
-            string masked = Masked(line, name);
+            string masked = Masked(line, name, echoThing);
             string core = NpcLineFilter.Normalize(masked);
             Match match;
             if (Clean(name) != null && (match = NameAsCompanion.Match(core)).Success)
@@ -288,11 +292,21 @@ namespace Jamkkaebi.Npc
         /// <summary>
         /// 대사 속 이름을 자리 표시(<see cref="Placeholder"/>)로 가린 글. 이름은 사용자가 지은 것이라 대사를 보는 검사에 넣지 않는다 — 이름 밖의 모델의 말은 그대로 본다.
         /// 이름이 없으면(null·빈 글) 그대로.
+        /// <para>echoThing: 닮음 거리의 닮은 것(사실 name_echo). 있으면 나의 것을 가리키는 말("내 날개")은 이름이 아니라 그 것이라 가리지 않는다 — 이름이 닮은 것과
+        /// 같으면('날개') "날개, 내 날개랑 닮아서 좋아!"의 둘째 '날개'까지 가려 "내 도래솔랑"을 남처럼 쓴 이름으로 보았다 (Copilot 리뷰).</para>
         /// </summary>
-        public static string Masked(string line, string name)
+        public static string Masked(string line, string name, string echoThing = null)
         {
             string clean = Clean(name);
-            return string.IsNullOrEmpty(line) || clean == null ? line : line.Replace(clean, Placeholder);
+            if (string.IsNullOrEmpty(line) || clean == null)
+            {
+                return line;
+            }
+            if (Clean(echoThing) == null)
+            {
+                return line.Replace(clean, Placeholder);
+            }
+            return NpcLineChecks.Cached("(?<!(?:내|나의)\\s*)" + Regex.Escape(clean)).Replace(line, Placeholder);
         }
 
         /// <summary>이미 불러 준 것처럼 말한 곳. 없으면 null.</summary>

@@ -90,8 +90,8 @@ namespace Jamkkaebi.Npc
         public bool SpiritNameReset { get; set; }
 
         /// <summary>
-        /// 이름 짓기에서만 쓴다: 기본 이름(서버 spiritDefaultName). 비우면 페르소나 이름을 쓴다(서버 시드와 같다).
-        /// 처음 지어 준 것인지(바꾸기 전이 기본 이름) 가르는 데 쓴다 — 페르소나 없는 4종은 넘기지 않으면 처음 지어 줘도 '새 이름으로 바꿈'으로 본다.
+        /// 이름 짓기에서만 쓴다: 기본 이름(서버 RelicCard·작업대·전시관 응답의 spiritDefaultName). 비우면 페르소나 이름을 쓴다(서버 시드와 같다).
+        /// 처음 지어 준 것인지(바꾸기 전이 기본 이름)·원래 이름으로 되돌렸는지 가르는 데 쓴다 — 페르소나 없는 4종은 넘기지 않으면 처음 지어 줘도 '새 이름으로 바꿈'으로 본다.
         /// </summary>
         public string DefaultSpiritName { get; set; }
     }

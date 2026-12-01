@@ -146,6 +146,12 @@ namespace Jamkkaebi.Npc
                 return null;
             }
             text = SlotifyThing(text, sample.EchoThing);
+            // 닮은 것 칸은 '닮았다'는 말로만 쓴다 — 닮음 견본은 무엇을 닮았든 한 열쇠라, 그 것에 기대는 꾸밈("내 털처럼 보송한")은 '발톱'을 닮은 이름에 채우면
+            // "내 발톱처럼 보송한"이 된다 (Copilot 리뷰). 닮은 것 뒤 가까이에 '닮'이 없으면 보관하지 않는다
+            if (!ThingOnlyResembles(text))
+            {
+                return null;
+            }
             // 견본 이름의 조각이 칸 밖에 남으면 못 쓴다 — 닮은 것을 칸으로 바꾼 뒤에 본다. 닮은 것 전체("구름 무늬")만 칸이 되므로, 조각만 쓴 말("구름 같은 이름")은
             // 다른 것을 닮은 이름('날개별')에 채워도 '구름'이 남는다 (CodeRabbit 리뷰 — 예전에는 닮은 것의 낱말이면 조각이어도 통과시켰다)
             if (LeavesNameFragment(text, sample.SpiritName))
@@ -234,6 +240,19 @@ namespace Jamkkaebi.Npc
                 text = NpcLineChecks.Cached("(?<![0-9])" + sample.VisitCount.Value + "(?= ?번)").Replace(text, CountSlot);
             }
             return Unprotect(text, made);
+        }
+
+        // 닮은 것 칸("{닮은것}" + 조사)마다 뒤 여섯 글자 안(문장·다른 칸을 넘지 않음)에 '닮'이 있는지 ("내 {닮은것}{것조사:이랑} 꼭 닮았어")
+        private static readonly Regex ThingResembles = new Regex(Regex.Escape(ThingSlot) + "(?:\\{것조사:[^{}]+\\}|처럼|같이|하고)?[^.!?…~{}]{0,6}?닮", RegexOptions.CultureInvariant);
+
+        private static bool ThingOnlyResembles(string text)
+        {
+            int slots = 0;
+            for (int at = text.IndexOf(ThingSlot, StringComparison.Ordinal); at >= 0; at = text.IndexOf(ThingSlot, at + ThingSlot.Length, StringComparison.Ordinal))
+            {
+                slots++;
+            }
+            return slots == 0 || ThingResembles.Matches(text).Count == slots;
         }
 
         // 만든 칸을 가리는 글자: 유니코드 사용자 영역(U+E000~). 대사에 나올 일이 없고, 한글·숫자 규칙에 닿지 않는다

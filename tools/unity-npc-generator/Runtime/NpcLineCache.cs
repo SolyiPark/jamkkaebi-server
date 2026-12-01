@@ -386,7 +386,7 @@ namespace Jamkkaebi.Npc
             // 이름 짓기: 이름은 사용자가 지은 것이라 규칙 검사에 넣지 않는다 (출력 검사와 같다 — NpcNaming.Placeholder). 닉네임이 든 이름('도윤이별')을 친밀하지 않은 상대에게
             // 띄울 때, 이름 속 닉네임을 '친밀하지 않은데 닉네임으로 부름'으로 보아 미리 만든 대사를 버렸다 (2026-11-30)
             string name = string.IsNullOrEmpty(actual.SpiritName) ? null : actual.SpiritName.Trim();
-            string checkedText = string.IsNullOrEmpty(name) ? filled : filled.Replace(name, NpcNaming.Placeholder);
+            string checkedText = string.IsNullOrEmpty(name) ? filled : NpcNaming.Masked(filled, name, actual.EchoThing);
             if (NpcLineChecks.TimeContradiction(checkedText, actual.TimeWord) != null
                     || NpcLineChecks.AddressContradiction(checkedText, request.Nickname, request.Familiar) != null
                     || NpcOutputValidator.RecordConflict(checkedText, request) != null)

@@ -99,6 +99,7 @@ public static class Program
         CheckNamingRound5(forbidden, personas, actions, lines);
         CheckNamingReview(forbidden, personas);
         CheckNamingCodeRabbit(forbidden, personas);
+        CheckNamingCopilot(forbidden, personas);
         CheckAwaken(forbidden, personas, actions, lines);
         if (args.Length > 3 && args[3] == "--live-store")
         {
@@ -5326,6 +5327,80 @@ public static class Program
         }
     }
 
+    // Copilot 리뷰 (2026-12-01, 이름 짓기 PR): 닮음 견본은 어떤 것에도 맞는 말만 · 자리 표시는 호칭 검사에서 뺌 · 말로 하는 감탄('신난다!')·이름 알리기('보리야!')·
+    // 가까운 '더'는 통과 · 닮은 것을 가리키는 말은 이름이 아님 · 버린 문장은 보지 않음 · 부호 든 이름을 자르지 않음
+    private static void CheckNamingCopilot(ForbiddenCatalog forbidden, PersonaCatalog personas)
+    {
+        Console.WriteLine("=== 이름 짓기 반응: Copilot 리뷰 ===");
+        var filter = new NpcLineFilter(forbidden);
+        var builder = new NpcContextBuilder(personas) { NameFilter = filter };
+        var validator = new NpcOutputValidator(filter, personas);
+        Func<string, string> json = line => "{\"line\":\"" + line + "\"}";
+        OutputProblem ignored;
+
+        // ① 닮음 견본은 닮은 것이 무엇이든 맞는 말만 보관한다: "내 털처럼 보송한 이름이야"는 '발톱'을 닮은 이름에 채우면 "내 발톱처럼 보송한"이 된다
+        var furSample = new SlotValues { SpiritName = "털솜", EchoThing = "털" };
+        Check(NpcLineSlots.Slotify("털솜, 내 털처럼 보송한 이름이야.", furSample) == null, "닮은 것에 기대는 꾸밈('털처럼 보송한')은 보관하지 않음");
+        string resemble = NpcLineSlots.Slotify("털솜, 내 털이랑 꼭 닮았어.", furSample);
+        Check(resemble == "{이름}, 내 {닮은것}{것조사:이랑} 꼭 닮았어.", "닮았다는 말은 어떤 것에도 맞아 보관 ← " + resemble);
+
+        // ② 자리 표시('도래솔')는 호칭 검사에서 뺀다 — 닉네임 '도래'가 자리 표시 속에 있어 친밀하지 않은데 닉네임으로 불렀다고 거절됐다. 자리 표시 밖의 닉네임은 그대로 거른다
+        NpcContextInput dorae = Naming(5, "보리", "구름결");
+        dorae.Nickname = "도래";
+        ReactionRequest doraeRequest = builder.Build(dorae).Request;
+        Check(!doraeRequest.Familiar, "전제: 친밀하지 않은 상대");
+        OutputCheck doraeCheck = validator.Check(json("보리라는 이름, 정말 마음에 들어."), doraeRequest);
+        Check(doraeCheck.IsValid, "닉네임 '도래'와 자리 표시가 겹쳐도 통과 ← " + doraeCheck.Problem + " " + doraeCheck.Detail);
+        Check(NpcLineChecks.AddressContradiction(NpcNaming.Placeholder + "라는 이름이야.", "도래", false) == null
+                && NpcLineChecks.AddressContradiction(NpcNaming.Placeholder + "라는 이름이야, 도래.", "도래", false) != null, "자리 표시 밖의 닉네임은 그대로 거름");
+
+        // ③ 말로 하는 감탄(해라체 + 느낌표)은 설명문이 아니다. 마침표로 끝나는 설명("설렘을 느낀다.")은 그대로 거른다
+        foreach (string spoken in new[] { "와, 신난다!", "새 이름이라 설렌다!" })
+        {
+            Check(NpcNaming.NarrationIn(spoken) == null, "말로 하는 감탄은 통과: " + spoken);
+        }
+        Check(NpcNaming.NarrationIn("맴돌며 설렘을 느낀다.") != null && NpcNaming.NarrationIn("이 이름 정말 좋아한다.") != null, "설명문은 그대로 거름");
+
+        // ④ 이름을 알리는 말("내 이름은 보리야!" — '야'는 이다)은 부르는 말이 아니다. 받침 있는 이름("별빛이야")과 같게. 자기를 부르는 말은 그대로 거른다
+        foreach (string announce in new[] { "내 이름은 보리야!", "이제 나는 보리야.", "난 보리야!" })
+        {
+            Check(NpcNaming.NameMisuseIn(announce, "보리", false, out ignored) == null, "이름을 알리는 말은 통과: " + announce);
+        }
+        foreach (string call in new[] { "고마워, 보리야!", "보리야, 고마워." })
+        {
+            Check(NpcNaming.NameMisuseIn(call, "보리", false, out ignored) != null, "자기를 부르는 말은 거름: " + call);
+        }
+
+        // ⑤ 이름끼리 견주는 것은 '이름이 더'·'이름보다'만 — 가까이 있는 '더'("새 이름이 생기니 더 기뻐!")는 견줌이 아니다
+        foreach (string fine in new[] { "새 이름이 생기니 더 기뻐!", "그 이름을 들으니 더 설레!" })
+        {
+            Check(NpcNaming.NameMisuseIn(fine, "보리", false, out ignored) == null, "가까운 '더'는 통과: " + fine);
+        }
+        Check(NpcNaming.NameMisuseIn("원래 이름이 더 좋아.", "보리", false, out ignored) != null && ignored == OutputProblem.NameCompare, "이름이 더 좋다는 견줌은 거름");
+
+        // ⑥ 닮은 것을 가리키는 말("내 날개")은 이름이 아니다 — 이름이 닮은 것과 같으면('날개') 둘 다 가려 "내 도래솔랑"을 남처럼 쓴 이름으로 보았다
+        ReactionRequest wing = builder.Build(Naming(5, "날개", "구름결")).Request;
+        Check(wing.FindFact(NpcFactKeys.NameHook) == NpcNaming.HookEcho, "전제: '날개'는 구름결의 날개를 닮은 이름 ← " + wing.FindFact(NpcFactKeys.NameHook));
+        OutputCheck wingCheck = validator.Check(json("날개, 내 날개랑 닮아서 좋아!"), wing);
+        Check(wingCheck.IsValid && wingCheck.Line.StartsWith("날개"), "닮은 것을 가리키는 말은 이름 잘못 씀이 아님 ← " + wingCheck.Problem + " " + wingCheck.Detail);
+        Expect(validator, json("날개와 함께라면 좋겠어."), wing, OutputProblem.NameMisuse, "이름을 남처럼 쓴 말은 그대로 거름");
+
+        // ⑦ 다듬기 전 대사로 이름 잘못 씀을 볼 때도 띄우는 문장만 본다 — 한 문장만 남기며 버린 문장("보리와 함께라면 좋겠어.")에 걸려 첫 문장까지 거절됐다
+        ReactionRequest bori = builder.Build(Naming(5, "보리", "구름결")).Request;
+        OutputCheck kept = validator.Check(json("보리라는 이름, 정말 마음에 들어! 보리와 함께라면 좋겠어."), bori);
+        Check(kept.IsValid && kept.Line == "보리라는 이름, 정말 마음에 들어!", "버린 문장은 보지 않음 ← " + kept.Problem + " " + kept.Detail + " / " + kept.Line);
+
+        // ⑧ 부호와 띄어쓰기가 든 이름('해! 달' — 서버는 받는다)을 문장 끝으로 잘라 이름 조각("해!")만 띄우지 않는다 — 문장은 가린 대사에서 나누고 띄울 길이로 잰다
+        ReactionRequest sunMoon = builder.Build(Naming(5, "해! 달", "구름결")).Request;
+        Check(NpcNaming.SpokenName(sunMoon) == "해! 달", "전제: '해! 달'도 부르는 이름");
+        string longOne = "해! 달이라는 이름이 하늘에 뜬 해와 달처럼 환하게 빛나서 정말 마음에 쏙 드는 이름이야.";
+        Check(longOne.Length > validator.LimitFor(NpcInputs.Name) + NpcOutputValidator.LengthTolerance, "전제: 한 문장이 말풍선보다 김");
+        OutputCheck sun = validator.Check(json(longOne), sunMoon);
+        Check(!sun.IsValid || sun.Line.Contains("해! 달"), "이름 조각만 띄우지 않음 ← " + sun.Problem + " / " + sun.Line);
+        OutputCheck sunFits = validator.Check(json("해! 달이라는 이름, 정말 마음에 들어. 하늘처럼 맑고 환한 이름이라 더욱 좋아, 진짜로 좋아."), sunMoon);
+        Check(sunFits.IsValid && sunFits.Line == "해! 달이라는 이름, 정말 마음에 들어.", "부호 든 이름도 문장 단위로 ← " + sunFits.Problem + " / " + sunFits.Line);
+    }
+
     // ---------- 처음 깨어남 (S-9, 2026-12-01) ----------
     // 클라이언트 연결 기획 K-24·K-38: 최초 정화를 마친 도깨비를 전시관에서 처음 탭하면 "처음 깨어남" 감사를 띄운다. 관리 감사(care)는 "오랜만에 관리해 주었다"는
     // 상황이라 처음 만난 사이에 맞지 않아 입력(awaken)과 행동(thank_awaken)을 따로 둔다. 도깨비마다 한 번뿐인 장면이라 검수한 기본 대사만 쓴다 — 모델·미리 만들기 없음
@@ -5547,8 +5622,9 @@ public static class Program
                 && NpcLineSlots.Fill(slotted, new SlotValues { Address = NpcAddress.Stranger, SpiritName = "날개별", EchoThing = "날개" }) == "날개별이라는 이름, 내 날개랑 꼭 닮았어."
                 && NpcLineSlots.Fill(slotted, new SlotValues { Address = NpcAddress.Stranger, SpiritName = "향기", EchoThing = "향" }) == "향기라는 이름, 내 향이랑 꼭 닮았어.",
                 "닮은 것 칸: 실제로 닮은 것과 받침에 맞는 조사 ('랑'/'이랑') ← " + slotted);
-        Check(NpcLineSlots.Fill(NpcLineSlots.Slotify("내 털처럼 보송한 이름이야.", new SlotValues { Address = NpcAddress.Stranger, SpiritName = "털솜", EchoThing = "털" }),
-                new SlotValues { Address = NpcAddress.Stranger, SpiritName = "꼬리별", EchoThing = "꼬리" }) == "내 꼬리처럼 보송한 이름이야.", "받침과 상관없는 조사('처럼')는 그대로");
+        // 닮은 것에 기대는 꾸밈("내 털처럼 보송한")은 보관하지 않는다(Copilot 리뷰 — CheckNamingCopilot). 닮았다는 말로 '처럼'을 본다
+        Check(NpcLineSlots.Fill(NpcLineSlots.Slotify("내 털처럼 꼭 닮은 이름이야.", new SlotValues { Address = NpcAddress.Stranger, SpiritName = "털솜", EchoThing = "털" }),
+                new SlotValues { Address = NpcAddress.Stranger, SpiritName = "꼬리별", EchoThing = "꼬리" }) == "내 꼬리처럼 꼭 닮은 이름이야.", "받침과 상관없는 조사('처럼')는 그대로");
         Check(NpcLineSlots.Slotify("털어놓자면 정말 좋아.", new SlotValues { Address = NpcAddress.Stranger, SpiritName = "털솜", EchoThing = "털" }) == "털어놓자면 정말 좋아.",
                 "닮은 것이 다른 낱말의 일부('털어놓자면')면 칸으로 만들지 않고 그대로 둔다");
 

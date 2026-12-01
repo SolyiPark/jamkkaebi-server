@@ -270,7 +270,8 @@ namespace Jamkkaebi.Npc
         private OutputCheck NameCheck(OutputCheck check, string spoken, ReactionRequest request)
         {
             // ①~④는 이름을 가린 대사로 본다 — 이름은 사용자가 지은 것이라 모델의 말이 아니다. 이름 '설레는마음'이 할 일 옮김(TaskCopy)에 걸렸다 (CodeRabbit 리뷰)
-            string masked = NpcNaming.Masked(check.Line, spoken);
+            string echoThing = request.FindFact(NpcFactKeys.NameEcho);
+            string masked = NpcNaming.Masked(check.Line, spoken, echoThing);
             Func<string, string> shown = text => spoken == null ? text : text.Replace(NpcNaming.Placeholder, spoken);
             string greeting = NpcNaming.IsRestore(request) ? NpcNaming.GreetingIn(masked) : null;
             if (greeting != null)
@@ -294,10 +295,12 @@ namespace Jamkkaebi.Npc
             }
             // ⑤ 이름을 잘못 씀: 남처럼 · 부르는 말처럼 · 상대의 이름이라고 · 이름끼리 견줌. 다듬기 전 대사도 본다 — 다듬기가 "너의 이름"의 '너의'를 지우면 토막만 남아 보이지 않는다
             bool ownerHook = request.FindFact(NpcFactKeys.NameHook) == NpcNaming.HookOwner;
-            foreach (string text in new[] { check.Line, check.LineBeforeSpeechFix })
+            // 다듬기 전 대사는 띄우는 문장 수만큼만 본다 — 한 문장만 남기며 버린 문장("보리와 함께라면 좋겠어.")에 걸려 첫 문장까지 거절됐다 (Copilot 리뷰)
+            string beforeFix = FirstSentences(check.LineBeforeSpeechFix, NpcLineChecks.Sentences(check.Line).Count);
+            foreach (string text in new[] { check.Line, beforeFix })
             {
                 OutputProblem misuse;
-                string misused = NpcNaming.NameMisuseIn(text, spoken, ownerHook, out misuse);
+                string misused = NpcNaming.NameMisuseIn(text, spoken, ownerHook, out misuse, echoThing);
                 if (misused != null)
                 {
                     return new OutputCheck(misuse, misused, check.ActionId, check.TargetId, check.Line, check.FullLine, check.Truncated);
@@ -322,6 +325,17 @@ namespace Jamkkaebi.Npc
                         check.ActionId, check.TargetId, check.Line, check.FullLine, check.Truncated);
             }
             return check;
+        }
+
+        // 앞의 count 문장 (문장 끝은 NpcLineChecks.Sentences 와 같다). 글이 없으면 null
+        private static string FirstSentences(string text, int count)
+        {
+            if (string.IsNullOrEmpty(text) || count <= 0)
+            {
+                return null;
+            }
+            List<string> sentences = NpcLineChecks.Sentences(text);
+            return sentences.Count <= count ? text : string.Join(" ", sentences.GetRange(0, count).ToArray());
         }
 
         // 흐려진 안부의 부탁 문장 하나를 모델이 쓴 것처럼 검사에 넣을 JSON (앞 문장은 검사기가 다시 붙인다).
@@ -353,18 +367,37 @@ namespace Jamkkaebi.Npc
         }
 
         /// <summary>
-        /// 이름을 가린 대사(line)를 <b>띄울 대사의 길이로</b> 잘라, 자른 앞부분을 다시 가려 돌려준다(이름 짓기). 이름이 없으면 그대로 자른다. 첫 문장부터 넘치면 null.
-        /// 가린 대사로 자르면 길이가 이름 길이만큼 달라 — 짧은 이름('보리')은 화면에 들어가는 대사가 TooLong 으로, 긴 이름('하얀별빛나래구름이')은 화면에서 잘려 나갈
-        /// 둘째 문장까지 남아 그 문장의 금칙어로 거절됐다 (CodeRabbit 리뷰 두 건). 자른 앞부분은 다시 가려, 내용 검사는 예전처럼 이름 밖의 모델의 말만 본다.
+        /// 이름을 가린 대사(line)를 <b>띄울 대사의 길이로</b> 자른다(이름 짓기). 이름이 없으면 그대로 자른다. 첫 문장부터 넘치면 null.
+        /// 가린 대사로 길이를 재면 이름 길이만큼 달라 — 짧은 이름('보리')은 화면에 들어가는 대사가 TooLong 으로, 긴 이름('하얀별빛나래구름이')은 화면에서 잘려 나갈
+        /// 둘째 문장까지 남아 그 문장의 금칙어로 거절됐다 (CodeRabbit 리뷰 두 건).
+        /// 문장은 가린 대사에서 나눈다 — 이름을 되돌린 뒤 나누면 이름 속 부호('해! 달')를 문장 끝으로 보아 이름 조각("해!")만 남았다 (Copilot 리뷰).
+        /// 그래서 가린 대사의 문장 끝 가운데, 되돌린 길이가 제한 안에 드는 가장 긴 앞부분을 고른다.
         /// </summary>
         private static string FitShown(string line, int limit, bool truncated, string spoken)
         {
-            if (spoken == null || string.IsNullOrEmpty(line))
+            if (string.IsNullOrEmpty(line))
             {
-                return string.IsNullOrEmpty(line) ? line : FitSentences(line, limit, truncated);
+                return line;
             }
-            string shown = FitSentences(line.Replace(NpcNaming.Placeholder, spoken), limit, truncated);
-            return shown == null ? null : NpcNaming.Masked(shown, spoken);
+            if (spoken == null)
+            {
+                return FitSentences(line, limit, truncated);
+            }
+            int candidate = line.Length;
+            while (candidate > 0)
+            {
+                string fitted = FitSentences(line, candidate, truncated);
+                if (fitted == null)
+                {
+                    return null;
+                }
+                if (fitted.Replace(NpcNaming.Placeholder, spoken).Length <= limit)
+                {
+                    return fitted;
+                }
+                candidate = fitted.Length - 1;
+            }
+            return null;
         }
 
         // 반복 검사에 넣을 글: 길이에 맞춰 줄인 대사 (줄이지 못하면 그대로)
@@ -469,7 +502,7 @@ namespace Jamkkaebi.Npc
             string spoken = NpcNaming.SpokenName(request);
             if (spoken != null)
             {
-                line = NpcNaming.Masked(line, spoken);
+                line = NpcNaming.Masked(line, spoken, request.FindFact(NpcFactKeys.NameEcho));
             }
             string rawLine = line; // 말투 다듬기 전 (탓하는 말을 '네가'를 지우기 전에도 본다)
             Persona persona = personas != null ? personas.Find(request.RelicId) : null;

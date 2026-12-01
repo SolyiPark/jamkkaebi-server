@@ -81,6 +81,7 @@ public class ForbiddenWordFilter {
      *
      * <p>공통 금칙어는 도깨비 쪽 필터(NpcLineFilter)와 같은 꼴(공백만 지움)로 보고, 글자 사이에 끼운 부호를 지운 꼴
      * ({@code ㅅ.ㅂ}, 끝 부호가 있어야 하는 {@code 미.쳤냐!} — 끝 부호는 남는다)과 특수문자까지 지운 꼴({@code 바.보}, 전각 글자)로도 본다.
+     * 유니코드로 바꿔 쓴 꼴도 맞춘 꼴로 한 번 더 본다: 전각 부호({@code 미쳤냐！}), 첫소리 글자({@code ᄉᄇ}), 자모로 풀어 쓴 글자({@code ㅂ.ㅏ.ㅂ.ㅗ}).
      * 그래서 도깨비 쪽 필터가 이 묶음으로 거르는 이름은 모두 여기서도 걸린다.
      */
     public boolean containsForbiddenWord(String text) {
@@ -92,7 +93,7 @@ public class ForbiddenWordFilter {
             return true;
         }
         String compact = removeWhitespace(text);
-        for (String form : List.of(compact, joinLetters(compact), letters(text))) {
+        for (String form : List.of(compact, joinLetters(compact), letters(text), unified(text))) {
             if (form.isEmpty()) {
                 continue;
             }
@@ -134,6 +135,61 @@ public class ForbiddenWordFilter {
     }
 
     private static final Pattern INNER_MARKS = Pattern.compile("(?<=[\\p{L}\\p{N}])[^\\p{L}\\p{N}]+(?=[\\p{L}\\p{N}])");
+
+    // 유니코드로 바꿔 쓴 꼴을 맞춘 꼴 (Copilot 리뷰): NFKC 로 전각 글자·부호를 맞추고('미쳤냐！' → '미쳤냐!' — 끝 부호는 남긴다), 첫소리·가운뎃소리·끝소리 글자
+    // (U+1100~, NFKC 가 자모 글자 'ㅅ'도 이것으로 바꾼다)를 자모 글자로 되돌리고('ᄉᄇ' → 'ㅅㅂ'), 글자 사이 부호를 지운 뒤, 자모로 풀어 쓴 글자를 모아 쓴다('ㅂㅏㅂㅗ' → '바보')
+    private static String unified(String text) {
+        String nfkc = Normalizer.normalize(text, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT);
+        return composeJamo(joinLetters(compatibilityJamo(removeWhitespace(nfkc))));
+    }
+
+    private static final String CHOSEONG = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ";
+    private static final String JUNGSEONG = "ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ";
+    // 0번은 받침 없음 — 자리만 채운다
+    private static final String JONGSEONG = "\u0000ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ";
+
+    // 첫소리(U+1100~1112)·가운뎃소리(U+1161~1175)·끝소리(U+11A8~11C2) 글자를 자모 글자(ㄱ·ㅏ·ㄱ)로
+    private static String compatibilityJamo(String text) {
+        StringBuilder out = new StringBuilder(text.length());
+        for (char c : text.toCharArray()) {
+            if (c >= 0x1100 && c <= 0x1112) {
+                out.append(CHOSEONG.charAt(c - 0x1100));
+            } else if (c >= 0x1161 && c <= 0x1175) {
+                out.append(JUNGSEONG.charAt(c - 0x1161));
+            } else if (c >= 0x11A8 && c <= 0x11C2) {
+                out.append(JONGSEONG.charAt(c - 0x11A8 + 1));
+            } else {
+                out.append(c);
+            }
+        }
+        return out.toString();
+    }
+
+    // 자모 글자로 풀어 쓴 것을 한 글자로 모은다: 자음 + 모음 (+ 뒤에 모음이 오지 않는 자음이면 받침). 모을 수 없는 자모('ㅅㅂ')는 그대로 둔다
+    private static String composeJamo(String text) {
+        StringBuilder out = new StringBuilder(text.length());
+        int i = 0;
+        while (i < text.length()) {
+            int lead = CHOSEONG.indexOf(text.charAt(i));
+            int vowel = i + 1 < text.length() ? JUNGSEONG.indexOf(text.charAt(i + 1)) : -1;
+            if (lead < 0 || vowel < 0) {
+                out.append(text.charAt(i));
+                i++;
+                continue;
+            }
+            int tail = 0;
+            if (i + 2 < text.length()) {
+                int candidate = JONGSEONG.indexOf(text.charAt(i + 2));
+                boolean vowelAfter = i + 3 < text.length() && JUNGSEONG.indexOf(text.charAt(i + 3)) >= 0;
+                if (candidate > 0 && !vowelAfter) {
+                    tail = candidate;
+                }
+            }
+            out.append((char) (0xAC00 + (lead * 21 + vowel) * 28 + tail));
+            i += tail > 0 ? 3 : 2;
+        }
+        return out.toString();
+    }
 
     // 글자만 남긴 꼴: 사이에 끼운 부호로 빠져나가지 못하게 한다. NFKC 로 전각 글자('ｓｙｓｔｅｍ')를 맞춘다
     private static String letters(String text) {
