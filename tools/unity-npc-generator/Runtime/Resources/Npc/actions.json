@@ -1,5 +1,5 @@
 {
-  "contentVersion": "test-12",
+  "contentVersion": "test-14",
   "animations": ["Idle", "Walking", "Positive", "Struggle"],
   "animationNotes": {
     "Idle": "기본 대기, 반응 대기, 말풍선만 띄우는 조용한 대사",
@@ -31,6 +31,8 @@
     { "id": "thank_calm", "meaning": "담담하지만 고마움은 분명히 전한다", "animation": "Idle", "inputs": ["care"] },
     { "id": "tell_story", "meaning": "자기 몸(문화재)에 얽힌 사실을 '나'의 이야기처럼 풀어 들려준다", "animation": "Idle", "inputs": ["listen_story"] },
     { "id": "struggle_protest", "meaning": "끌려가며 버둥거린다. 대사는 없다", "animation": "Struggle", "inputs": ["drag"] },
-    { "id": "struggle_play", "meaning": "끌려가는 것을 놀이처럼 즐기며 버둥거린다. 대사는 없다", "animation": "Struggle", "inputs": ["drag"] }
+    { "id": "struggle_play", "meaning": "끌려가는 것을 놀이처럼 즐기며 버둥거린다. 대사는 없다", "animation": "Struggle", "inputs": ["drag"] },
+    { "id": "like_name", "meaning": "받은 이름이 마음에 들어 기쁜 마음을 한 문장으로 말한다", "animation": "Positive", "inputs": ["name"],
+      "condition": "주인이 지어 준 이름을 서버가 저장한 뒤에만 후보에 넣는다. 이름은 사실 칸(받은 이름)으로 주고 모델이 제 말로 부른다(NpcNaming)" }
   ]
 }

@@ -202,6 +202,11 @@ namespace Jamkkaebi.Npc
                 }
             }
 
+            if (actionId == NpcActions.LikeName)
+            {
+                return NameLine(request, spirit);
+            }
+
             string variant = actionId == NpcActions.AnswerStatus ? StatusVariant(request) : CareVariant(request, actionId);
             List<string> lines = variant == PartialCareVariant
                     // 덜 나았을 때는 일반 감사 풀("약속대로 깨끗해졌네")로 내려가지 않는다 — 다 나은 것처럼 말하게 된다
@@ -215,6 +220,32 @@ namespace Jamkkaebi.Npc
                 return null;
             }
             return Pick(request.RelicId + ":" + actionId + ":" + variant, lines, request.RecentLines);
+        }
+
+        /// <summary>
+        /// 이름 짓기: 그 이름에서 기뻐할 거리(name_hook)의 풀을 먼저, 없으면 바뀐 꼴(name_change: first · rename · restore)의 풀을 쓴다.
+        /// 풀의 대사는 이름을 담지 않는다 — 조사가 이름의 받침에 따라 달라지고, 부를 수 없는 이름에도 그대로 쓴다.
+        /// </summary>
+        private string NameLine(ReactionRequest request, SpiritLines spirit)
+        {
+            string change = request.FindFact(NpcFactKeys.NameChange);
+            if (Array.IndexOf(NpcNaming.Changes, change) < 0)
+            {
+                change = NpcNaming.First;
+            }
+            string hook = request.FindFact(NpcFactKeys.NameHook);
+            string variant = hook != null && Array.IndexOf(NpcNaming.Hooks, hook) >= 0
+                    && (spirit.FindLines(NpcActions.LikeName, hook) ?? catalog.fallback.FindLines(NpcActions.LikeName, hook)) != null ? hook : change;
+            List<string> lines = spirit.FindLines(NpcActions.LikeName, variant)
+                    ?? spirit.FindLines(NpcActions.LikeName, change)
+                    ?? catalog.fallback.FindLines(NpcActions.LikeName, variant)
+                    ?? catalog.fallback.FindLines(NpcActions.LikeName, change)
+                    ?? catalog.fallback.FindLines(NpcActions.LikeName, NpcNaming.First);
+            if (lines == null)
+            {
+                return null;
+            }
+            return Pick(request.RelicId + ":" + NpcActions.LikeName + ":" + variant, lines, request.RecentLines);
         }
 
         private string StoryLine(ReactionRequest request, SpiritLines spirit)

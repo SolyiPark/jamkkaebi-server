@@ -170,7 +170,7 @@ namespace Jamkkaebi.Npc
         private bool closed;   // CloseStore 뒤 — 새 미리 만들기를 받지 않는다
 
         // 쓴 만큼 다시 만드는 선택지 (NpcContextBuilder.PrefetchTemplates 가 미리 만드는 것과 같다)
-        private static readonly string[] RefillInputs = { NpcInputs.Tap, NpcInputs.AskStatus, NpcInputs.Care, NpcInputs.Visit };
+        private static readonly string[] RefillInputs = { NpcInputs.Tap, NpcInputs.AskStatus, NpcInputs.Care, NpcInputs.Visit, NpcInputs.Name };
 
         // 진행 중인 시스템 프롬프트 미리 읽기. 모델은 하나라 한 번에 하나만 둔다
         private Session preparing;

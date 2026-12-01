@@ -24,6 +24,12 @@ namespace Jamkkaebi.Npc
 
         public string label;
 
+        /// <summary>
+        /// 이 묶음이 이름(닉네임·도깨비 이름)에도 쓰이는지 (해로운 말: 욕설·비하·밀어내기·퉁명스러움·위협·낮춰 부르기). 서버가 이 묶음에 걸리는 이름을 저장하지 않고
+        /// (ForbiddenWordFilter — 같은 파일을 읽는다), 도깨비는 이 묶음만 보고 지어 준 이름을 부를지 정한다 (NpcNaming.Usable). 나머지 묶음은 대사 품질용이다.
+        /// </summary>
+        public bool blocksNames;
+
         /// <summary>공백을 지우고 부분 문자열로 찾는 낱말.</summary>
         public List<string> words = new List<string>();
 
@@ -34,11 +40,16 @@ namespace Jamkkaebi.Npc
     /// <summary>금칙어에 걸린 내용.</summary>
     public sealed class ForbiddenMatch
     {
-        public ForbiddenMatch(string groupId, string label, string text)
+        public ForbiddenMatch(string groupId, string label, string text) : this(groupId, label, text, false)
+        {
+        }
+
+        public ForbiddenMatch(string groupId, string label, string text, bool blocksNames)
         {
             GroupId = groupId;
             Label = label;
             Text = text;
+            BlocksNames = blocksNames;
         }
 
         public string GroupId { get; private set; }
@@ -46,6 +57,9 @@ namespace Jamkkaebi.Npc
 
         /// <summary>걸린 말 (공백을 지운 꼴).</summary>
         public string Text { get; private set; }
+
+        /// <summary>이름에도 쓰는 묶음(ForbiddenGroup.blocksNames)에서 걸렸는지.</summary>
+        public bool BlocksNames { get; private set; }
 
         public override string ToString()
         {
@@ -138,6 +152,22 @@ namespace Jamkkaebi.Npc
             return all.Count > 0 ? all[0] : null;
         }
 
+        /// <summary>
+        /// 이름에도 쓰는 묶음(blocksNames)에서 처음 걸린 금칙어. 없으면 null. 서버는 이 묶음에 걸리는 이름을 저장하지 않으므로,
+        /// 서버를 거쳐 온 이름은 보통 걸리지 않는다 — 도깨비 쪽에서는 서버와 목록이 어긋났을 때를 막는 방어다.
+        /// </summary>
+        public ForbiddenMatch FindInName(string name)
+        {
+            foreach (ForbiddenMatch match in FindAll(name, false))
+            {
+                if (match.BlocksNames)
+                {
+                    return match;
+                }
+            }
+            return null;
+        }
+
         /// <summary>걸린 금칙어 전부. 시험·로그용.</summary>
         public List<ForbiddenMatch> FindAll(string line)
         {
@@ -176,7 +206,7 @@ namespace Jamkkaebi.Npc
                 {
                     if (core.IndexOf(word, StringComparison.Ordinal) >= 0)
                     {
-                        found.Add(new ForbiddenMatch(entry.Group.id, entry.Group.label, word));
+                        found.Add(new ForbiddenMatch(entry.Group.id, entry.Group.label, word, entry.Group.blocksNames));
                         if (firstOnly)
                         {
                             return found;
@@ -188,7 +218,7 @@ namespace Jamkkaebi.Npc
                     Match match = pattern.Match(core);
                     if (match.Success)
                     {
-                        found.Add(new ForbiddenMatch(entry.Group.id, entry.Group.label, match.Value));
+                        found.Add(new ForbiddenMatch(entry.Group.id, entry.Group.label, match.Value, entry.Group.blocksNames));
                         if (firstOnly)
                         {
                             return found;

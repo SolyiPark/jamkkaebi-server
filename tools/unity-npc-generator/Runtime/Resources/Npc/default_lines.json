@@ -1,5 +1,6 @@
 {
-  "contentVersion": "lines-14",
+  "contentVersion": "lines-16",
+  "namePolicy": "like_name 은 주인이 지어 준 이름이 서버에 저장된 뒤의 반응이다(NpcNaming). 여기 대사에는 이름을 넣지 않는다 — 조사가 이름의 받침에 따라 달라지고, 부를 수 없는 이름에도 그대로 쓴다. 변형: first(처음 지어 줌)·rename(바꿈)·restore(원래 이름으로 되돌림 — 반가운 인사가 아니라 원래 이름도 좋다는 말), 그 이름에서 기뻐할 거리 owner(주인 닉네임이 들어 있음)·echo(내 것을 닮음)·rhythm(소리가 되풀이됨)·short(두 글자)·long(여섯 글자 이상)은 바뀐 꼴보다 먼저 쓴다. 어떤 이름이든 평가하거나 밀어내지 않고 기뻐한다.",
   "storyPolicy": "stories 는 실화를 담은 이야기 대사로(잠깨비 목적에 맞춰 고른 실화), npc-prompt-test/data/personas.json 의 stories 와 같은 순서다. 사실은 그대로 두고 말투만 입혔다. 돌려 가며 써서 다 들려줄 때까지 같은 이야기를 반복하지 않는다. fallback(페르소나가 아직 없는 도깨비)은 stories 없이 자료 문장(verified_story) 앞뒤에 storyPrefix·storyTail 을 붙인다.",
   "spirits": [
     {
@@ -22,7 +23,15 @@
         { "actionId": "thank_calm", "variant": "", "lines": ["이 은혜, 장부에 적어 둘게.", "어흠… 고마워.", "고맙다는 말은 꼭 하고 싶었어.", "약속대로 깨끗해졌네. 고마워.", "덕분에 순찰이 한결 가벼워지겠어."] },
         { "actionId": "thank_joyful", "variant": "", "lines": ["엄청 개운해. 고마워!", "고마워! 체면이 다시 섰어.", "와, 몸이 가벼워! 정말 고마워!", "순찰 나가고 싶을 만큼 개운해! 고마워!", "이 기분이면 지킬 약속이 넘쳐! 고마워!"] },
         { "actionId": "thank_calm", "variant": "partial", "lines": ["어흠, 아직 덜 맑지만 고마워.", "어흠, 한결 낫네. 고마워.", "고마워. 마저 닦아 주면 체면이 서겠어."] },
-        { "actionId": "thank_joyful", "variant": "partial", "lines": ["어흠, 한결 나아! 고마워!", "고마워! 조금만 더 하면 순찰도 거뜬해!", "아직 흐려도 힘이 나! 고마워!"] }
+        { "actionId": "thank_joyful", "variant": "partial", "lines": ["어흠, 한결 나아! 고마워!", "고마워! 조금만 더 하면 순찰도 거뜬해!", "아직 흐려도 힘이 나! 고마워!"] },
+        { "actionId": "like_name", "variant": "first", "lines": ["어흠, 순찰대장에게 딱 맞는 이름이야!", "어흠, 장부 첫 줄에 적어 둘게. 고마워!", "어흠, 이름이 생기니 어깨가 으쓱해!"] },
+        { "actionId": "like_name", "variant": "rename", "lines": ["어흠, 새 이름도 아주 마음에 들어!", "장부의 이름을 고쳐 적을게. 고마워!", "새 이름으로 순찰 나가고 싶어. 고마워!"] },
+        { "actionId": "like_name", "variant": "restore", "lines": ["어흠, 역시 원래 이름도 늠름하지!", "원래 이름도 내 마음에 쏙 들어. 고마워!", "어흠, 원래 이름으로 다시 순찰할게!"] },
+        { "actionId": "like_name", "variant": "owner", "lines": ["어흠, 네 이름이 들어 있어서 더 든든해!", "우리 이름이 나란히 있네. 고마워!"] },
+        { "actionId": "like_name", "variant": "echo", "lines": ["어흠, 내 모습이랑 꼭 닮은 이름이야!", "딱 나다운 이름이야. 고마워!"] },
+        { "actionId": "like_name", "variant": "rhythm", "lines": ["어흠, 입에 착 붙는 이름이야!", "부를 때마다 신나는 이름이야!"] },
+        { "actionId": "like_name", "variant": "short", "lines": ["짧고 굵은 이름, 딱 내 취향이야!", "어흠, 부르기 쉬워서 좋아!"] },
+        { "actionId": "like_name", "variant": "long", "lines": ["어흠, 길고 늠름한 이름이야!", "장부에 크게 적어 둘 이름이야. 고마워!"] }
       ]
     },
     {
@@ -45,7 +54,15 @@
         { "actionId": "thank_calm", "variant": "", "lines": ["고마워, 향이 다시 맑아졌어.", "호호, 덕분에 한결 개운해.", "천천히 퍼지는 향처럼 마음도 편안해. 고마워.", "호호, 손길이 참 다정해. 고마워.", "한결 포근해졌어. 고마워."] },
         { "actionId": "thank_joyful", "variant": "", "lines": ["어머나! 이렇게 맑아지다니, 고마워!", "고마워! 향이 산마루까지 퍼지겠어.", "어머, 몸이 새털처럼 가벼워! 고마워!", "호호, 향이 가득 퍼지는 기분이야! 고마워!", "어머나, 정말 개운해! 고마워!"] },
         { "actionId": "thank_calm", "variant": "partial", "lines": ["호호, 한결 나아졌어. 고마워.", "아직 향이 덜 맑지만 고마워.", "호호, 손길 덕에 조금 편해졌어. 고마워."] },
-        { "actionId": "thank_joyful", "variant": "partial", "lines": ["어머, 한결 나아졌어! 고마워!", "호호, 향이 조금씩 돌아와! 고마워!", "어머나, 조금만 더 닦으면 되겠어! 고마워!"] }
+        { "actionId": "thank_joyful", "variant": "partial", "lines": ["어머, 한결 나아졌어! 고마워!", "호호, 향이 조금씩 돌아와! 고마워!", "어머나, 조금만 더 닦으면 되겠어! 고마워!"] },
+        { "actionId": "like_name", "variant": "first", "lines": ["호호, 이름이 생기다니 꿈만 같아.", "어머, 참 고운 이름이야. 고마워.", "호호, 향처럼 오래 간직할게."] },
+        { "actionId": "like_name", "variant": "rename", "lines": ["호호, 새 이름도 참 곱네.", "어머, 새 이름이 포근해. 고마워.", "호호, 새 이름에 마음이 설레."] },
+        { "actionId": "like_name", "variant": "restore", "lines": ["호호, 원래 이름도 참 정겨워.", "어머, 원래 이름도 참 고와. 고마워.", "호호, 다시 들으니 마음이 편해."] },
+        { "actionId": "like_name", "variant": "owner", "lines": ["어머, 네 이름이 담겨 있어 더 소중해.", "호호, 우리가 이어진 것 같아. 고마워."] },
+        { "actionId": "like_name", "variant": "echo", "lines": ["호호, 나랑 꼭 닮은 이름이야.", "어머, 내 모습이 떠오르는 이름이야. 고마워."] },
+        { "actionId": "like_name", "variant": "rhythm", "lines": ["호호, 부를 때마다 노래 같아.", "어머, 소리가 참 귀여워. 고마워."] },
+        { "actionId": "like_name", "variant": "short", "lines": ["호호, 짧아서 부르기 편하겠어.", "어머, 작고 고운 이름이야. 고마워."] },
+        { "actionId": "like_name", "variant": "long", "lines": ["호호, 길고 우아한 이름이야.", "어머, 천천히 불러 보고 싶은 이름이야."] }
       ]
     },
     {
@@ -68,7 +85,15 @@
         { "actionId": "thank_calm", "variant": "", "lines": ["살살 닦아 줘서 고마워.", "덕분에 무늬가 맑아졌어.", "구름 무늬가 한결 또렷해졌어. 고마워.", "손길이 섬세해서 마음이 놓여. 고마워.", "덕분에 몸이 맑아졌어. 고마워."] },
         { "actionId": "thank_joyful", "variant": "", "lines": ["하늘처럼 맑아졌어! 고마워!", "고마워! 학이 날아오를 것 같아.", "와, 구름이 걷힌 것처럼 맑아졌어! 고마워!", "날개까지 가벼워! 정말 고마워!", "학이 된 것처럼 기뻐! 고마워!"] },
         { "actionId": "thank_calm", "variant": "partial", "lines": ["아직 조금 흐리지만, 고마워.", "무늬가 조금 돌아왔어. 고마워.", "살살 닦아 줘서 고마워. 조금만 더 닦아 줄래?"] },
-        { "actionId": "thank_joyful", "variant": "partial", "lines": ["무늬가 조금 보여! 고마워!", "구름 사이로 빛이 드는 것 같아! 고마워!", "조금씩 돌아오고 있어! 고마워!"] }
+        { "actionId": "thank_joyful", "variant": "partial", "lines": ["무늬가 조금 보여! 고마워!", "구름 사이로 빛이 드는 것 같아! 고마워!", "조금씩 돌아오고 있어! 고마워!"] },
+        { "actionId": "like_name", "variant": "first", "lines": ["이름이 생기다니… 조금 쑥스럽지만 기뻐.", "고마워, 구름 위를 나는 기분이야.", "소중히 간직할게. 정말 고마워."] },
+        { "actionId": "like_name", "variant": "rename", "lines": ["새 이름도 마음에 들어. 고마워.", "새 이름에 날개가 살랑거려.", "조금 쑥스럽지만… 새 이름 좋아."] },
+        { "actionId": "like_name", "variant": "restore", "lines": ["익숙한 이름이라 마음이 놓여.", "원래 이름도 소중해. 고마워.", "원래 이름도 정갈해서 좋아."] },
+        { "actionId": "like_name", "variant": "owner", "lines": ["네 이름이 담겨 있어서 마음이 따뜻해.", "우리 이름이 이어진 것 같아. 고마워."] },
+        { "actionId": "like_name", "variant": "echo", "lines": ["나랑 꼭 닮은 이름이라 설레.", "내 모습이 담긴 이름 같아. 고마워."] },
+        { "actionId": "like_name", "variant": "rhythm", "lines": ["부를 때마다 구름처럼 가벼워.", "소리가 참 예뻐. 고마워."] },
+        { "actionId": "like_name", "variant": "short", "lines": ["짧고 정갈한 이름이라 좋아.", "부르기 편해서 마음에 들어."] },
+        { "actionId": "like_name", "variant": "long", "lines": ["길고 우아한 이름이야. 고마워.", "천천히 불러 보고 싶은 이름이야."] }
       ]
     },
     {
@@ -91,7 +116,15 @@
         { "actionId": "thank_calm", "variant": "", "lines": ["…고마워.", "…덕분에 좀 반짝이네.", "…손길이 꼼꼼하네. 고마워.", "…이만하면 반짝이네. 고마워.", "…자개가 다시 반짝여. 고마워."] },
         { "actionId": "thank_joyful", "variant": "", "lines": ["꽤 마음에 들어… 고마워.", "…이 정도면 최고야. 고마워.", "…생각보다 훨씬 반짝이네. 고마워!", "…솔직히 기뻐. 고마워.", "…이 정도면 만족이야. 고마워!"] },
         { "actionId": "thank_calm", "variant": "partial", "lines": ["…아직 흐려도, 고마워.", "…조금 나아졌어. 고마워.", "…손길이 꼼꼼하네. 조금 나아졌어."] },
-        { "actionId": "thank_joyful", "variant": "partial", "lines": ["…조금 나아졌네. 고마워!", "…아직이지만 솔직히 기뻐. 고마워.", "…자개 무늬가 조금 보여. 고마워!"] }
+        { "actionId": "thank_joyful", "variant": "partial", "lines": ["…조금 나아졌네. 고마워!", "…아직이지만 솔직히 기뻐. 고마워.", "…자개 무늬가 조금 보여. 고마워!"] },
+        { "actionId": "like_name", "variant": "first", "lines": ["…마음에 들어. 고마워.", "…이름, 꽤 근사하네.", "…소중히 할게. 고마워."] },
+        { "actionId": "like_name", "variant": "rename", "lines": ["…새 이름도 꽤 좋네.", "…새 이름, 마음에 들어.", "…고마워. 자주 불러 줘."] },
+        { "actionId": "like_name", "variant": "restore", "lines": ["…역시 익숙한 게 좋아.", "…원래 이름도 꽤 마음에 들어.", "…원래 이름도 좋아. 고마워."] },
+        { "actionId": "like_name", "variant": "owner", "lines": ["…네 이름이 들어 있네. 고마워.", "…너랑 이어진 것 같아. 좋아."] },
+        { "actionId": "like_name", "variant": "echo", "lines": ["…나랑 닮은 이름이네. 고마워.", "…딱 나다운 이름이야."] },
+        { "actionId": "like_name", "variant": "rhythm", "lines": ["…소리가 예쁘네. 고마워.", "…부르기 좋은 이름이야."] },
+        { "actionId": "like_name", "variant": "short", "lines": ["…짧아서 마음에 들어.", "…부르기 편하겠네. 고마워."] },
+        { "actionId": "like_name", "variant": "long", "lines": ["…길지만 근사한 이름이야.", "…반짝이는 이름이네. 고마워."] }
       ]
     },
     {
@@ -114,7 +147,15 @@
         { "actionId": "thank_calm", "variant": "", "lines": ["고마워! 히힛.", "킁킁, 개운하다. 고마워!", "고마워! 꼬리까지 개운해.", "포근하다. 고마워!", "킁킁, 깨끗한 냄새가 나. 고마워!"] },
         { "actionId": "thank_joyful", "variant": "", "lines": ["히힛, 관리해 줘서 너무 좋아!", "앗싸, 반짝반짝! 고마워!", "와, 털이 반짝반짝해! 고마워!", "신나서 폴짝 뛰고 싶어! 고마워!", "히힛, 기분 최고야! 고마워!"] },
         { "actionId": "thank_calm", "variant": "partial", "lines": ["킁킁, 아직 좀 뿌옇지만 고마워!", "히힛, 조금 나아졌어. 고마워!", "고마워! 조금만 더 닦아 줘!"] },
-        { "actionId": "thank_joyful", "variant": "partial", "lines": ["와, 털이 조금 보송해졌어! 고마워!", "히힛, 한결 나아! 또 닦아 줘!", "킁킁, 아직 뿌옇지만 신나! 고마워!"] }
+        { "actionId": "thank_joyful", "variant": "partial", "lines": ["와, 털이 조금 보송해졌어! 고마워!", "히힛, 한결 나아! 또 닦아 줘!", "킁킁, 아직 뿌옇지만 신나! 고마워!"] },
+        { "actionId": "like_name", "variant": "first", "lines": ["히힛, 내 이름이 생겼어! 신나!", "앗, 정말 내 이름이야? 고마워!", "킁킁, 좋은 냄새 나는 이름이야!"] },
+        { "actionId": "like_name", "variant": "rename", "lines": ["히힛, 새 이름 최고야!", "앗, 새 이름이다! 고마워!", "킁킁, 새 이름도 마음에 쏙 들어!"] },
+        { "actionId": "like_name", "variant": "restore", "lines": ["히힛, 익숙한 이름이 좋아!", "앗, 다시 그 이름이다! 고마워!", "킁킁, 역시 이 이름이 편해!"] },
+        { "actionId": "like_name", "variant": "owner", "lines": ["히힛, 너의 이름이 들어 있어! 좋아!", "앗, 우리 이름이 붙어 있어! 고마워!"] },
+        { "actionId": "like_name", "variant": "echo", "lines": ["히힛, 나랑 꼭 닮은 이름이야!", "킁킁, 딱 내 이름이야! 고마워!"] },
+        { "actionId": "like_name", "variant": "rhythm", "lines": ["히힛, 부를 때마다 통통 튀어!", "앗, 노래 같은 이름이야! 신나!"] },
+        { "actionId": "like_name", "variant": "short", "lines": ["히힛, 짧아서 부르기 쉬워!", "앗, 금방 외웠어! 고마워!"] },
+        { "actionId": "like_name", "variant": "long", "lines": ["히힛, 길고 멋진 이름이야!", "킁킁, 다 외워 볼게! 고마워!"] }
       ]
     }
   ],
@@ -137,7 +178,15 @@
       { "actionId": "thank_joyful", "variant": "", "lines": ["정말 고마워요!"] },
       { "actionId": "thank_calm", "variant": "partial", "lines": ["아직 조금 흐리지만 고마워요."] },
       { "actionId": "thank_joyful", "variant": "partial", "lines": ["한결 나아졌어요. 고마워요!"] },
-      { "actionId": "tell_story", "variant": "", "lines": ["제게도 오래된 이야기가 있어요."] }
+      { "actionId": "tell_story", "variant": "", "lines": ["제게도 오래된 이야기가 있어요."] },
+      { "actionId": "like_name", "variant": "first", "lines": ["이름을 지어 줘서 고마워요!", "정말 마음에 들어요."] },
+      { "actionId": "like_name", "variant": "rename", "lines": ["새 이름도 마음에 들어요.", "고마워요, 소중히 할게요."] },
+      { "actionId": "like_name", "variant": "restore", "lines": ["원래 이름도 마음에 들어요.", "원래 이름도 좋아요."] },
+      { "actionId": "like_name", "variant": "owner", "lines": ["이름이 이어진 것 같아 기뻐요."] },
+      { "actionId": "like_name", "variant": "echo", "lines": ["저와 잘 어울리는 이름이에요."] },
+      { "actionId": "like_name", "variant": "rhythm", "lines": ["부르기 즐거운 이름이에요."] },
+      { "actionId": "like_name", "variant": "short", "lines": ["부르기 쉬워서 좋아요."] },
+      { "actionId": "like_name", "variant": "long", "lines": ["근사한 이름이에요."] }
     ]
   }
 }

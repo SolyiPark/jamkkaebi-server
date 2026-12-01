@@ -1,0 +1,482 @@
+using System;
+using System.Collections.Generic;
+using System.Text.RegularExpressions;
+
+namespace Jamkkaebi.Npc
+{
+    /// <summary>
+    /// 이름 짓기 반응의 규칙. 주인이 지어 준 이름이 서버의 금칙어 검사를 통과해 저장되면(PATCH /api/relics/{relicId}/spirit-name 성공 — 서버는 공통 금칙어 중
+    /// 해로운 말(blocksNames 묶음)이 든 이름을 거절한다), 도깨비가 그 이름을 받아 기뻐하는 말을 한다.
+    /// 목적은 다른 반응과 같다 — 주인이 도깨비에게 정이 들게 하는 것. 어떤 이름이든 밀어내거나 평가하지 않고 기뻐한다.
+    ///
+    /// <para>무엇을 말할지는 AI 가 아니라 이 규칙이 정한다 (작은 모델은 이름에서 기뻐할 거리를 스스로 찾지 못한다).</para>
+    /// <list type="bullet">
+    /// <item>바뀐 꼴(<see cref="Change"/>): 처음 지어 줌 · 새 이름으로 바꿈 · 원래 이름으로 되돌림. 이름이 그대로면 반응하지 않는다.</item>
+    /// <item>기뻐할 거리(<see cref="Hook"/>): 주인의 닉네임이 들어 있음 · 내 것(ownThings)을 닮음 · 소리가 되풀이됨 · 짧음 · 긺. 없으면 그냥 기뻐한다.</item>
+    /// <item>이름은 모델이 제 말로 부른다(프롬프트의 '받은 이름'). 2026-11-30 Kanana 시험에서 모델은 거의 늘 이름을 스스로 넣었고, 코드가 붙이던 앞 문장("새 이름, '…'!")은
+    /// 같은 이름을 두 번 말하게 해 어색했다 — 그래서 뺐다. 검사는 그 이름을 자리 표시(<see cref="Placeholder"/>)로 바꿔 보고 띄울 때 되돌린다.</item>
+    /// <item>원래 이름으로 되돌리면 반가운 인사("다시 만나서 반가워")가 아니라 원래 이름도 좋다는 마음을 말한다 — 인사 낱말은 출력 검사가 거른다(<see cref="GreetingIn"/>).</item>
+    /// <item>이름을 받은 일은 대화 기억에 남기지 않는다 — 안부에서 지난 대화로 꺼내지 않는다(2026-11-30 결정).</item>
+    /// <item>서버가 저장한 이름은 부른다. 날씨·작별 같은 대사 품질용 금칙어에 닿는 이름('소나기')도 사용자가 지은 이름이라 부른다.
+    /// 부르지 않는 것(<see cref="Usable"/>)은 서버와 목록이 어긋나 해로운 말이 든 이름이 왔을 때, 따옴표·꺾쇠·제어 문자가 있을 때뿐이다 — 그때도 이름 없이 기뻐한다.</item>
+    /// </list>
+    /// </summary>
+    public static class NpcNaming
+    {
+        public const string First = "first";
+        public const string Rename = "rename";
+        public const string Restore = "restore";
+
+        public const string HookOwner = "owner";     // 이름에 주인의 닉네임이 들어 있다
+        public const string HookEcho = "echo";       // 이름이 도깨비의 것(ownThings: 구름 무늬·자개·꼬리…)을 닮았다
+        public const string HookRhythm = "rhythm";   // 같은 소리가 되풀이된다 (몽몽이·토리토리)
+        public const string HookShort = "short";     // 두 글자
+        public const string HookLong = "long";       // 여섯 글자 이상
+
+        /// <summary>바뀐 꼴 셋과 기뻐할 거리 다섯 — 기본 대사(default_lines.json 의 like_name)는 이 변형마다 풀을 둔다.</summary>
+        public static readonly string[] Changes = { First, Rename, Restore };
+        public static readonly string[] Hooks = { HookOwner, HookEcho, HookRhythm, HookShort, HookLong };
+
+        /// <summary>대사에 넣는 이름의 최대 글자 수. 서버는 2~10자만 받는다(UserRelic.SPIRIT_NAME_MAX_LENGTH) — 그보다 길면 이상한 값이라 부르지 않는다.</summary>
+        public const int MaxNameChars = 20;
+
+        /// <summary>이 글자 수 이상이면 긴 이름이다.</summary>
+        public const int LongNameChars = 6;
+
+        /// <summary>
+        /// 출력 검사가 모델 대사 안의 이름 대신 쓰는 자리 표시. 사용자가 지은 이름이 검사에 들어가면 닉네임이 든 이름은 호칭 검사에, 영문 이름은 외국어 검사에,
+        /// 원래 이름(자기 이름)은 자기 이름 지우기에 걸린다 (2026-11-30 Kanana 시험 N06). 검사는 이 낱말로 바꿔 보고, 띄울 때 이름으로 되돌린다.
+        /// 대사에 나올 일이 없는 드문 우리말 낱말이다(금칙어·말투 규칙에 닿지 않는다).
+        /// </summary>
+        public const string Placeholder = "도래솔";
+
+        // 이름을 대사에 넣지 않는 글자: 서식 태그로 읽히는 꺾쇠, 줄을 깨는 제어 문자(서버 NameCharacters 와 같은 갈래), 따옴표·역슬래시.
+        // 따옴표는 대사가 이름을 감싸는 데 쓰고(칸 만들기가 이름 뒤의 따옴표를 건너뛴다), 역슬래시·따옴표는 작은 모델이 JSON 에 제대로 이스케이프하지 못한다
+        private const string BlockedChars = "'\"‘’“”`<>\\";
+
+        // 닮았다고 하기 어려운 것 — 상대의 것일 수도 있고, 거의 모든 이름이 닮았다고 하게 된다
+        private static readonly HashSet<string> NotEchoed = new HashSet<string> { "몸", "모습" };
+
+        // 원래 이름으로 되돌렸을 때 쓰지 않는 반가운 인사 (다시 만난 것처럼 들린다). 띄어쓰기를 지운 대사에서 찾는다
+        private static readonly Regex Greeting = new Regex("반갑|반가|어서와|안녕|다시만나|보고싶었", RegexOptions.CultureInvariant);
+
+        /// <summary>
+        /// 바뀐 꼴. 이름이 그대로면(같은 이름을 다시 저장) null — 반응하지 않는다.
+        /// </summary>
+        /// <param name="applied">서버가 저장한 이름 (응답 relic.spiritName — 주인이 지은 이름, 기본 이름으로 되돌렸으면 기본 이름)</param>
+        /// <param name="previous">바꾸기 전에 보이던 이름. 모르면 null</param>
+        /// <param name="defaultName">기본 이름 (서버 spiritDefaultName — 페르소나 이름과 같다). 모르면 null</param>
+        /// <param name="reset">요청을 name = null 로 보내 기본 이름으로 되돌렸는지. 기본 이름을 알면 쓰지 않는다 — 서버가 저장한 이름이 기본 이름인지로 가른다
+        /// (화면에 남은 되돌림 표시와 함께 지은 이름이 와도 '원래 이름'이라고 하지 않게). 기본 이름을 모를 때만 이 표시로 가른다</param>
+        public static string Change(string applied, string previous, string defaultName, bool reset)
+        {
+            string original = Clean(defaultName);
+            string now = Clean(applied) ?? (reset ? original : null);
+            string before = Clean(previous);
+            if (now != null && now == before)
+            {
+                return null;
+            }
+            if (original != null ? now != null && now == original : reset)
+            {
+                return Restore;
+            }
+            if (now == null)
+            {
+                return null;
+            }
+            return before == null || before == original ? First : Rename;
+        }
+
+        /// <summary>
+        /// 대사에 넣어도 되는 이름인지: 비어 있지 않고, MaxNameChars 자 이하이고, 따옴표·꺾쇠·역슬래시·제어 문자가 없고, 공통 금칙어의 해로운 말(blocksNames 묶음 —
+        /// 서버가 이름을 거절하는 것과 같은 묶음)에 걸리지 않는다. 서버가 같은 묶음으로 거절하므로 서버를 거쳐 온 이름은 보통 통과한다 — 이 검사는 목록이 어긋났을 때의 방어다.
+        /// 대사 품질용 묶음(날씨·작별·설명문…)은 보지 않는다. filter 가 null 이면 글자만 본다.
+        /// </summary>
+        public static bool Usable(string name, NpcLineFilter filter)
+        {
+            string clean = Clean(name);
+            if (clean == null || clean.Length > MaxNameChars)
+            {
+                return false;
+            }
+            foreach (char c in clean)
+            {
+                if (char.IsControl(c) || BlockedChars.IndexOf(c) >= 0 || c == (char)0x2028 || c == (char)0x2029)
+                {
+                    return false;
+                }
+            }
+            return filter == null || filter.FindInName(clean) == null;
+        }
+
+        /// <summary>
+        /// 그 이름에서 기뻐할 거리 하나 (이 순서로 처음 맞는 것): 주인의 닉네임이 들어 있음 → 도깨비의 것을 닮음 → 같은 소리가 되풀이됨 → 두 글자 → 여섯 글자 이상.
+        /// 없으면 null. 닮은 것이면 thing 에 그 것("구름 무늬")을 담는다.
+        /// </summary>
+        public static string Hook(string name, Persona persona, string nickname, out string thing)
+        {
+            thing = null;
+            string clean = Clean(name);
+            if (clean == null)
+            {
+                return null;
+            }
+            string compact = clean.Replace(" ", "");
+            string owner = Clean(nickname);
+            if (owner != null && owner.Replace(" ", "").Length >= 2 && compact.Contains(owner.Replace(" ", "")))
+            {
+                return HookOwner;
+            }
+            thing = EchoedThing(compact, persona);
+            if (thing != null)
+            {
+                return HookEcho;
+            }
+            if (HasRhythm(compact))
+            {
+                return HookRhythm;
+            }
+            int length = CodePoints(compact);
+            if (length == 2)
+            {
+                return HookShort;
+            }
+            return length >= LongNameChars ? HookLong : null;
+        }
+
+        /// <summary>이름 짓기 요청에서 부르는 이름 (spirit_name 사실). 이름 짓기가 아니거나 부르지 않는 이름이면 null.</summary>
+        public static string SpokenName(ReactionRequest request)
+        {
+            return IsNaming(request) ? Clean(request.FindFact(NpcFactKeys.SpiritName)) : null;
+        }
+
+        /// <summary>이름 짓기 반응 요청인지 (후보가 like_name).</summary>
+        public static bool IsNaming(ReactionRequest request)
+        {
+            return request != null && request.Candidates != null
+                    && request.Candidates.Exists(c => c != null && c.ActionId == NpcActions.LikeName);
+        }
+
+        /// <summary>원래 이름으로 되돌린 반응인지.</summary>
+        public static bool IsRestore(ReactionRequest request)
+        {
+            return IsNaming(request) && request.FindFact(NpcFactKeys.NameChange) == Restore;
+        }
+
+        /// <summary>대사에 든 반가운 인사 낱말 (되돌림에서 거른다). 없으면 null.</summary>
+        public static string GreetingIn(string line)
+        {
+            if (string.IsNullOrEmpty(line))
+            {
+                return null;
+            }
+            Match match = Greeting.Match(NpcLineFilter.Normalize(line));
+            return match.Success ? match.Value : null;
+        }
+
+        // 아직 불러 준 적 없는 이름을 불러 준 것처럼 말하는 꼴 ("앞으로 까망이로 불러줘서 고마워" — 2026-11-30 Kanana 시험). 주인은 이름을 지어 줬을 뿐 아직 부르지 않았다.
+        // 앞으로 불러 달라는 말("불러 줘", "불러 줄래", "불러 주면", "불러준다니")은 통과. 띄어쓰기를 지운 대사에서 찾는다
+        private static readonly Regex CalledBefore = new Regex("불러(?:줘서|주어서|주니|줬|주었|주셔|주신)|불러준(?!다)|불렀", RegexOptions.CultureInvariant);
+
+        // 할 일 문장을 옮긴 설명문 ("원래 이름도 좋다는 묘작이의 마음" — 2026-11-30 Kanana 시험). '~다는 …마음'은 말하는 사람이 제 마음을 남 얘기하듯 적은 꼴이다.
+        // '마음에 들어'·'기쁜 마음이 가득해'는 통과
+        // '기뻐해'·'기뻐한다'는 할 일의 감정 움직씨를 옮겨 제 기분을 남 얘기하듯 말한 꼴이다 (N04 "까망이가 마음에 들어서 기뻐해.")
+        // 할 일의 감정 낱말 + '마음'도 옮긴 것이다 ("이 이름도 소중한 마음을 담아 줘서" — 다섯째 판 N12, 할 일 "원래 이름도 소중한 마음을 …"). '기쁜'·'고마운 마음'은 흔한 말이라 뺀다
+        private static readonly Regex TaskEcho = new Regex("다는[^.!?…~,]{0,8}마음|드는기쁜마음|생긴기쁜마음|마음을한문장|기뻐(?:해|한다)(?=[.!?…~,]|$)"
+                + "|(?:설레는|신나는|싶은|편안한|소중한)마음", RegexOptions.CultureInvariant);
+
+        // 제 기분을 설명문(해라체 '-ㄴ다/-는다')으로 말한 꼴 ("…맴돌며 설렘을 느낀다." — 다섯째 판 N15). '좋다!'·'근사하다!'(그림씨)는 말로 하는 감탄이라 통과
+        private static readonly Regex NarrationEnd = new Regex("(?:[" + NpcLineFilter.NieunFinal + "]|는)다(?=[.!?…~]*(?:\\s|$))", RegexOptions.CultureInvariant);
+
+        // 이름을 받는 쪽을 뒤바꾼 말 ("받는 사람의 정성이 느껴져서" — 넷째·다섯째 판 N06·N07). 이름을 받는 쪽은 도깨비 자신이고 지어 준 쪽이 상대다
+        private static readonly Regex Receiver = new Regex("받는사람|받은사람|받는분|받은분", RegexOptions.CultureInvariant);
+
+        // 자기 이름을 남처럼 부르려는 말 ("소중히 콩이2를 부르고 싶어" — 다섯째 판 N14). 상대에게 그 이름으로 불러 달라는 말("불러 줘")은 통과
+        // 자기 이름을 화제(은·는)로 세워 제 마음을 남 얘기하듯 말한 꼴 ("익숙한 묘작이는 원래 이름을 지켜줘서 고마워" — 일곱째 판 N12). 되돌림에서는 받은 이름이 자기 이름이라 잦다.
+        // 이름을 설명하는 말("보리는 정말 예쁜 이름이야")·좋아하는 대상으로 쓴 말("보리가 마음에 들어서 기뻐")은 통과
+        private static readonly Regex NameAsTopicFeeling = new Regex(Placeholder + "(?:은|는)[^.!?…~,]{0,20}(?:고마워|고마운|기뻐|기쁘|설레|신나|행복)", RegexOptions.CultureInvariant);
+
+        private static readonly Regex SelfCall = new Regex(Placeholder + "(?:을|를)?부르(?:고|면|는|며)", RegexOptions.CultureInvariant);
+
+        /// <summary>제 기분을 설명문으로 말한 곳 (이름 짓기 대사의 '-ㄴ다/-는다'). 없으면 null.</summary>
+        public static string NarrationIn(string line)
+        {
+            if (string.IsNullOrEmpty(line))
+            {
+                return null;
+            }
+            Match match = NarrationEnd.Match(line);
+            return match.Success ? match.Value : null;
+        }
+
+        // 자기 이름을 다른 사람·물건처럼 쓴 꼴 (N21 "달님과 함께라면", N03 "구름이처럼"). 이름은 자리 표시(Placeholder)로 바꿔 둔 대사에서 찾는다
+        private static readonly Regex NameAsCompanion = new Regex(Placeholder + "(?:과|와|이랑|랑|하고|처럼|같이)", RegexOptions.CultureInvariant);
+
+        // 자기 이름을 부르는 말처럼 쓴 꼴 (N01 "마음에 드는 이름이야, 불꽃이.", N11 "원래 이름도 좋잖아, 향산이!") — 문장 끝의 ', 이름' 이나 '이름아·이름야'.
+        // 문장 앞의 "불꽃이, 정말 마음에 들어!"는 이름을 들어 보이는 말이라 통과
+        private static readonly Regex NameAsCall = new Regex(",\\s*" + Placeholder + "(?:아|야)?\\s*[.!?~…]*\\s*$|" + Placeholder + "(?:아|야)(?=[\\s,.!?~…]|$)", RegexOptions.CultureInvariant);
+
+        // 내 이름을 상대의 이름이라고 한 꼴 (N03·N22 "벌써 너의 이름…", "벌써 네 이름이…" — 다듬기가 '너의'를 지워 "벌써 이름, …" 토막이 남았다).
+        // 이름에 주인의 닉네임이 든 거리(owner)면 "네 이름이 들어 있어"가 맞는 말이라 보지 않는다
+        private static readonly Regex YourName = new Regex("(?:^|[\\s,.!?~…])(?:너의|네|니)\\s*이름", RegexOptions.CultureInvariant);
+
+        // 이름끼리 견줘 다른 이름을 깎아내린 꼴 (N12 "원래 이름이 더 좋아서 기뻐! … 원래가 더 좋아~"). 주인이 지었던 이름도, 원래 이름도 주인과 도깨비의 것이다
+        private static readonly Regex NameCompare = new Regex("(?:원래|전|예전|옛|새|이|그)이름[^.!?…~,]{0,6}더|이름보다|원래가더|원래게더", RegexOptions.CultureInvariant);
+
+        /// <summary>
+        /// 이름 짓기 대사에서 이름을 잘못 쓴 곳과 그 갈래 (없으면 null): 자기 이름을 남처럼(NameMisuse) · 부르는 말처럼(NameMisuse) · 상대의 이름이라고(WrongSubject) ·
+        /// 이름끼리 견줌(NameCompare). name 은 그 대사에 쓰인 이름(모르면 null — 이름을 보는 검사는 건너뛴다), ownerHook 은 이름에 주인의 닉네임이 들었는지.
+        /// </summary>
+        public static string NameMisuseIn(string line, string name, bool ownerHook, out OutputProblem problem)
+        {
+            problem = OutputProblem.None;
+            if (string.IsNullOrEmpty(line))
+            {
+                return null;
+            }
+            string masked = Clean(name) != null ? line.Replace(Clean(name), Placeholder) : line;
+            string core = NpcLineFilter.Normalize(masked);
+            Match match;
+            if (Clean(name) != null && (match = NameAsCompanion.Match(core)).Success)
+            {
+                problem = OutputProblem.NameMisuse;
+                return "자기 이름을 남처럼 씀 '" + match.Value.Replace(Placeholder, name) + "'";
+            }
+            if (Clean(name) != null && (match = NameAsCall.Match(masked)).Success)
+            {
+                problem = OutputProblem.NameMisuse;
+                return "자기 이름을 부르는 말처럼 씀 '" + match.Value.Replace(Placeholder, name).Trim() + "'";
+            }
+            if (Clean(name) != null && (match = NameAsTopicFeeling.Match(core)).Success)
+            {
+                problem = OutputProblem.NameMisuse;
+                return "자기 이름을 화제로 세워 제 마음을 남 얘기하듯 말함 '" + match.Value.Replace(Placeholder, name) + "'";
+            }
+            if (Clean(name) != null && (match = SelfCall.Match(core)).Success)
+            {
+                problem = OutputProblem.NameMisuse;
+                return "자기 이름을 남처럼 부르려 함 '" + match.Value.Replace(Placeholder, name) + "'";
+            }
+            if ((match = Receiver.Match(core)).Success)
+            {
+                problem = OutputProblem.WrongSubject;
+                return "이름을 받는 쪽을 뒤바꿈 '" + match.Value + "' (받는 쪽은 나다)";
+            }
+            if (!ownerHook && (match = YourName.Match(line)).Success)
+            {
+                problem = OutputProblem.WrongSubject;
+                return "내 이름을 상대의 이름이라고 함 '" + match.Value.Trim() + "'";
+            }
+            if ((match = NameCompare.Match(core)).Success)
+            {
+                problem = OutputProblem.NameCompare;
+                return "이름끼리 견줌 '" + match.Value + "'";
+            }
+            return null;
+        }
+
+        /// <summary>이름 짓기 대사의 어색한 곳 전부를 한 번에 (기본 대사 검사용): 불러 준 일 · 할 일 옮김 · 이름 잘못 씀. 없으면 null.</summary>
+        public static string AwkwardIn(string line, string name, bool ownerHook)
+        {
+            OutputProblem ignored;
+            return MisreadIn(line) ?? NarrationIn(line) ?? NameMisuseIn(line, name, ownerHook, out ignored);
+        }
+
+        /// <summary>이미 불러 준 것처럼 말한 곳. 없으면 null.</summary>
+        public static string CalledBeforeIn(string line)
+        {
+            if (string.IsNullOrEmpty(line))
+            {
+                return null;
+            }
+            Match match = CalledBefore.Match(NpcLineFilter.Normalize(line));
+            return match.Success ? match.Value : null;
+        }
+
+        /// <summary>할 일 문장을 옮긴 설명문인 곳. 없으면 null.</summary>
+        public static string TaskEchoIn(string line)
+        {
+            if (string.IsNullOrEmpty(line))
+            {
+                return null;
+            }
+            Match match = TaskEcho.Match(NpcLineFilter.Normalize(line));
+            return match.Success ? match.Value : null;
+        }
+
+        /// <summary>이름 짓기 대사가 상황을 잘못 읽은 곳(이미 불러 준 것처럼 말함 · 할 일 문장을 옮김). 없으면 null. 기본 대사도 이 검사를 지킨다(Verify).</summary>
+        public static string MisreadIn(string line)
+        {
+            return CalledBeforeIn(line) ?? TaskEchoIn(line);
+        }
+
+        /// <summary>
+        /// 상황 문장. 작은 모델은 상황 문장을 거의 그대로 옮기므로 짧게, 옮겨도 말이 되게 쓴다. 이름은 적지 않는다(사실 칸의 '받은 이름').
+        /// '너를'은 쓰지 않는다 — 모델이 "너를 …"으로 옮기면 다듬기가 지워 토막이 남았다(탭·관리 상황 문장과 같은 까닭, 2026-11-27).
+        /// 되돌림은 '다시 불러 주기로 했다'고 쓰지 않는다 — "다시 불러 줘서 반가워"처럼 다시 만난 인사로 이어졌다(2026-11-30 Kanana 시험 N11·N12).
+        /// <para>짧음·긺·되풀이는 상황 문장에 싣지 않는다 (2026-11-30): 미리 만든 대사를 상황별로 하나만 두려면 이 셋이 보통과 같은 열쇠여야 하고,
+        /// 그러려면 이 셋의 말(짧아서 부르기 쉽다…)이 대사에 들어가면 안 된다. 기본 대사는 name_hook 사실로 그 풀을 그대로 쓴다. 닉네임·닮음은 싣는다.</para>
+        /// </summary>
+        public static string Situation(string change, string hook, string thing)
+        {
+            string head = change == Restore ? "주인이 이름을 원래 이름으로 되돌렸다."
+                    : change == Rename ? "주인이 새 이름을 지어 주었다."
+                    : "주인이 처음으로 이름을 지어 주었다.";
+            string why = HookSentence(hook, thing);
+            return why == null ? head : head + " " + why;
+        }
+
+        /// <summary>
+        /// 할 일 한 줄 (프롬프트). 작은 모델은 할 일 문장을 대사로 옮기므로 옮겨도 말이 되게 쓴다.
+        /// <list type="bullet">
+        /// <item>"원래 이름도 좋다는 마음을 한 문장으로 말한다"는 "원래 이름도 좋다는 묘작이의 마음"처럼 설명문으로 옮겨졌다 ('~다고'를 옮긴 11-27 과 같은 갈래).</item>
+        /// <item>"그 이름이 마음에 들어서 기뻐한다"는 "까망이가 마음에 들어서 기뻐해."처럼 제 기분을 남 얘기하듯 옮겨졌다 (N04·N07·N23).</item>
+        /// </list>
+        /// 그래서 감정 움직씨를 적지 않고 '… 마음을 한 문장으로 말한다'로 쓴다 (2026-11-30 Kanana 시험 둘째·셋째 판).
+        /// <para>할 일은 요청 번호(Variation)와 도깨비로 돌린다 — 하나만 두자 22건 중 13건이 그 문장을 옮긴 "… 마음에 들어(서 기뻐)"였다 (넷째 판).
+        /// 꼴마다 옮겨도 말이 되게 쓴다: "그 이름을 받아 설레는 마음" → "그 이름을 받아 설레", "그 이름으로 불리고 싶은 마음" → "그 이름으로 불리고 싶어".
+        /// 곁들일 거리·첫 낱말을 돌리는 것과 같은 까닭이다(PromptAssembler.Starter). 미리 만든 대사의 열쇠에는 할 일이 없어, 한 열쇠에 여러 꼴의 대사가 모인다.</para>
+        /// </summary>
+        public static string Task(ReactionRequest request)
+        {
+            if (!IsNaming(request))
+            {
+                return null;
+            }
+            string[] tasks = request.FindFact(NpcFactKeys.NameChange) == Restore ? RestoreTasks : SpokenName(request) != null ? NamedTasks : UnnamedTasks;
+            int pick = ((request.Variation + request.RelicId) % tasks.Length + tasks.Length) % tasks.Length;
+            return tasks[pick];
+        }
+
+        // 처음 지어 줌·바꿈. '불리고 싶은'은 앞으로 그 이름으로 불러 달라는 말로 이어진다 — 다시 찾아와 부를 거리가 된다 ('불러 줘서'처럼 이미 부른 일이 아니다)
+        private static readonly string[] NamedTasks =
+        {
+            "그 이름이 마음에 드는 기쁜 마음을 한 문장으로 말한다",
+            "그 이름을 받아 설레는 마음을 한 문장으로 말한다",
+            "그 이름이 잘 어울려 신나는 마음을 한 문장으로 말한다",
+            "그 이름을 지어 줘서 고마운 마음을 한 문장으로 말한다",
+            "그 이름으로 불리고 싶은 마음을 한 문장으로 말한다",
+            "그 이름을 오래 아끼고 싶은 마음을 한 문장으로 말한다"
+        };
+
+        // 원래 이름으로 되돌림: 반가운 인사가 아니라 원래 이름도 좋다는 마음 ('다시'는 다시 만난 인사로 이어져 쓰지 않는다)
+        private static readonly string[] RestoreTasks =
+        {
+            "원래 이름이 마음에 드는 기쁜 마음을 한 문장으로 말한다",
+            "익숙한 원래 이름이 편안한 마음을 한 문장으로 말한다",
+            "원래 이름도 소중한 마음을 한 문장으로 말한다",
+            "원래 이름으로 돌려 줘서 고마운 마음을 한 문장으로 말한다"   // '지켜 줘서'는 되돌린 일과 맞지 않았다 — 옮겨 "원래 이름을 지켜줘서 고마워"(일곱째 판 N12)
+        };
+
+        // 부를 수 없는 이름 — '그 이름'을 가리키지 않는다
+        private static readonly string[] UnnamedTasks =
+        {
+            "이름이 생긴 기쁜 마음을 한 문장으로 말한다",
+            "새 이름을 받아 설레는 마음을 한 문장으로 말한다",
+            "이름을 지어 줘서 고마운 마음을 한 문장으로 말한다"
+        };
+
+        // ---------- 기뻐할 거리 ----------
+
+        private static string HookSentence(string hook, string thing)
+        {
+            switch (hook)
+            {
+                // '주인의 이름'으로 적으면 프롬프트가 호칭으로 바꿔 "발굴자의 이름이 담겨 있다"가 된다 — 친밀하지 않은 상대는 '발굴자'로 부르지만 그것이 그 사람의 이름은 아니다
+                case HookOwner: return "그 이름에는 지어 준 사람의 이름이 담겨 있다.";
+                case HookEcho: return thing == null ? null : "그 이름은 너의 " + thing + (HasBatchim(thing) ? "과" : "와") + " 닮았다.";
+                default: return null;   // 짧음·긺·되풀이는 상황 문장에 싣지 않는다 (Situation)
+            }
+        }
+
+        // 이름에 든 도깨비의 것. 두 글자 이상인 낱말("구름 무늬"의 '구름')이나 한 글자로 된 것 전체('향'·'털')가 이름에 있으면 그 것 ("구름 무늬")
+        private static string EchoedThing(string compact, Persona persona)
+        {
+            if (persona == null || persona.ownThings == null)
+            {
+                return null;
+            }
+            foreach (string own in persona.ownThings)
+            {
+                if (string.IsNullOrEmpty(own) || NotEchoed.Contains(own.Trim()))
+                {
+                    continue;
+                }
+                string whole = own.Trim();
+                if (whole.Length == 1)
+                {
+                    if (compact.Contains(whole))
+                    {
+                        return whole;
+                    }
+                    continue;
+                }
+                foreach (string part in whole.Split(' '))
+                {
+                    if (part.Length >= 2 && compact.Contains(part))
+                    {
+                        return whole;
+                    }
+                }
+            }
+            return null;
+        }
+
+        // 같은 글자가 잇달아 오거나(몽몽이·콩콩) 두 글자 묶음이 되풀이된다(토리토리)
+        private static bool HasRhythm(string compact)
+        {
+            for (int i = 0; i + 1 < compact.Length; i++)
+            {
+                if (compact[i] == compact[i + 1] && IsHangul(compact[i]))
+                {
+                    return true;
+                }
+            }
+            for (int i = 0; i + 3 < compact.Length; i++)
+            {
+                if (compact[i] == compact[i + 2] && compact[i + 1] == compact[i + 3] && IsHangul(compact[i]) && IsHangul(compact[i + 1]))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // ---------- 공용 ----------
+
+        private static string Clean(string value)
+        {
+            if (value == null)
+            {
+                return null;
+            }
+            string trimmed = value.Trim();
+            return trimmed.Length == 0 ? null : trimmed;
+        }
+
+        private static bool IsHangul(char c)
+        {
+            return c >= '가' && c <= '힣';
+        }
+
+        private static bool HasBatchim(string word)
+        {
+            char last = word[word.Length - 1];
+            return IsHangul(last) && (last - 0xAC00) % 28 != 0;
+        }
+
+        private static int CodePoints(string text)
+        {
+            int count = 0;
+            for (int i = 0; i < text.Length; i++)
+            {
+                if (!char.IsLowSurrogate(text[i]))
+                {
+                    count++;
+                }
+            }
+            return count;
+        }
+    }
+}

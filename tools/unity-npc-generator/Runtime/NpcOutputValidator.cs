@@ -20,7 +20,7 @@ namespace Jamkkaebi.Npc
         Typo,           // 오타 ("쏟었군", "할께", "ㅋㅋ", "만먹었는지")
         MissingAsk,     // 흐려진 안부에 닦아 달라는 부탁이 없다 ("조금 흐려졌어. 마지막 관리는 9일 전이었어.")
         Incomplete,     // 문장이 끝나지 않았다 ("관리해 줘서", 끝의 '히힛!'을 뗀 뒤 이어 주는 말로 끝남)
-        SelfName,       // 자기 이름을 말한다 ("반갑게요, 향산이") — 페르소나를 받은 검사기만 본다
+        SelfName,       // 자기 이름 전체를 말한다 ("반갑게요, 향산이") — 이름의 일부만 겹치는 말('묘작도')은 아니다. 페르소나를 받은 검사기만 본다
         SpeechMismatch, // 그 도깨비의 어미로 끝나지 않는 문장이 있다 (존댓말·반말 섞기) — 페르소나를 받은 검사기만 본다
         TooPlain,       // 인사 행동의 대사가 인사말뿐이다 ("안녕!", "안녕.") — 부호를 뺀 글자가 MinGreetingCore 보다 적다. 페르소나를 받은 검사기만 본다
         InnerRepeat,    // 한 대사 안에서 같은 말을 되풀이한다 ("고마워, 관리해줘서 고마워") — 페르소나를 받은 검사기만 본다
@@ -30,7 +30,13 @@ namespace Jamkkaebi.Npc
         WrongTime,      // 지금 시간대와 어긋난다 (낮인데 "좋은 밤", 자료에 시간대가 없는데 "오늘 밤")
         WrongAddress,   // 호칭이 규칙과 다르다 (친밀한데 '발굴자', 친밀하지 않은데 닉네임)
         WrongSubject,   // 주체가 어긋난다 (자기 것을 '내 ~' 없이 구경하듯 말함: "자개가 정말 공들여 만든 거네") — 페르소나를 받은 검사기만 본다
-        Repeated        // 그 도깨비가 최근에 띄운 대사(request.RecentLines)와 같다
+        Repeated,       // 그 도깨비가 최근에 띄운 대사(request.RecentLines)와 같다
+        NameGreeting,   // 원래 이름으로 되돌렸는데 반가운 인사를 한다 ("다시 만나서 반가워") — 원래 이름도 좋다는 말을 해야 한다 (NpcNaming.GreetingIn)
+        CalledBefore,   // 이름 짓기: 아직 불러 준 적 없는 이름을 불러 준 것처럼 말한다 ("앞으로 까망이로 불러줘서 고마워") (NpcNaming.CalledBeforeIn)
+        TaskCopy,       // 이름 짓기: 할 일 문장을 설명문으로 옮겼다 ("원래 이름도 좋다는 묘작이의 마음", "…마음에 들어서 기뻐해.") (NpcNaming.TaskEchoIn)
+        NameMisuse,     // 이름 짓기: 자기 이름을 남처럼("달님과 함께라면")·부르는 말처럼("…, 불꽃이.") 썼다 (NpcNaming.NameMisuseIn)
+        NameCompare,    // 이름 짓기: 이름끼리 견줘 다른 이름을 깎아내렸다 ("원래 이름이 더 좋아서") (NpcNaming.NameMisuseIn)
+        Narration       // 이름 짓기: 제 기분을 설명문으로 말했다 ("설렘을 느낀다.") (NpcNaming.NarrationIn)
     }
 
     /// <summary>모델 출력 한 건의 검사 결과.</summary>
@@ -204,6 +210,12 @@ namespace Jamkkaebi.Npc
             return input != null && MaxChars != null && MaxChars.TryGetValue(input, out limit) ? limit : DefaultMaxChars;
         }
 
+        // 모델이 쓴 대사를 잘라 맞출 길이
+        private int FitLimitFor(ReactionRequest request)
+        {
+            return LimitFor(request.Input) + LengthTolerance;
+        }
+
         /// <summary>
         /// 검사 전에 흔한 어미를 그 도깨비 말투로 고치는지 (NpcLineChecks.NormalizeSpeech, 기본 켬). 페르소나를 받은 검사기만 고친다.
         /// 끄면 모델이 쓴 그대로 검사한다 (run.py --no-normalize).
@@ -217,8 +229,95 @@ namespace Jamkkaebi.Npc
                 throw new ArgumentNullException("request");
             }
             string said;
+            // 이름 짓기: 모델이 제 말에 넣은 이름은 자리 표시로 바꿔 검사하고(Inspect — 읽은 대사 값에서만) 띄울 때 되돌린다 (NpcNaming.Placeholder)
+            string spoken = NpcNaming.SpokenName(request);
             OutputCheck check = Inspect(raw, request, out said, false);
             check.LineBeforeSpeechFix = said;
+            if (spoken != null)
+            {
+                check = Unmasked(check, spoken, request);
+            }
+            return check.IsValid && NpcNaming.IsNaming(request) ? NameCheck(check, spoken, request) : check;
+        }
+
+        // 자리 표시를 이름으로 되돌린다. 이름이 자리 표시보다 길면 되돌린 대사를 길이에 맞춰 다시 줄인다
+        private OutputCheck Unmasked(OutputCheck check, string name, ReactionRequest request)
+        {
+            Func<string, string> back = text => text == null ? null : text.Replace(NpcNaming.Placeholder, name);
+            string line = back(check.Line);
+            if (check.IsValid && line != check.Line)
+            {
+                int limit = FitLimitFor(request);
+                string refit = FitSentences(line, limit, false);
+                if (refit == null)
+                {
+                    return new OutputCheck(OutputProblem.TooLong, "이름을 넣으니 첫 문장부터 제한을 넘는다 (" + line.Length + "자, 제한 " + limit + "자)",
+                            check.ActionId, check.TargetId, line, back(check.FullLine), check.Truncated);
+                }
+                line = refit;
+            }
+            var restored = new OutputCheck(check.Problem, back(check.Detail), check.ActionId, check.TargetId, line, back(check.FullLine), check.Truncated);
+            restored.LineBeforeSpeechFix = back(check.LineBeforeSpeechFix);
+            return restored;
+        }
+
+        // 이름 짓기: 이름을 되돌린 대사로 한 번 더 본다.
+        // ① 원래 이름으로 되돌렸으면 반가운 인사("다시 만나서 반가워")를 하지 않는다 — 다시 만난 것이 아니라 원래 이름도 좋다는 말을 한다 (NameGreeting)
+        // ② 금칙어: 검사는 이름을 자리 표시로 바꿔 보았으므로, 이름과 이어져 생기는 해로운 말을 본다. 대사 품질용 금칙어(날씨·작별…)가 이름 안에서만 걸리면
+        //    거르지 않는다 — 사용자가 지은 이름이다('소나기'는 날씨 이야기가 아니다)
+        // ③ 반복: 최근에 띄운 대사는 이름이 든 대사다 — 되돌린 대사로 견준다
+        // ④ 주인은 이름을 지어 줬을 뿐 아직 부르지 않았다 — 불러 준 것처럼 고마워하지 않는다 (CalledBefore). 할 일 문장을 옮긴 설명문도 거른다 (TaskCopy)
+        private OutputCheck NameCheck(OutputCheck check, string spoken, ReactionRequest request)
+        {
+            string greeting = NpcNaming.IsRestore(request) ? NpcNaming.GreetingIn(check.Line) : null;
+            if (greeting != null)
+            {
+                return new OutputCheck(OutputProblem.NameGreeting, "원래 이름으로 되돌렸는데 반가운 인사 '" + greeting + "'", check.ActionId, check.TargetId, check.Line, check.FullLine, check.Truncated);
+            }
+            string called = NpcNaming.CalledBeforeIn(check.Line);
+            if (called != null)
+            {
+                return new OutputCheck(OutputProblem.CalledBefore, "아직 부르지 않은 이름을 불러 준 것처럼 말함 '" + called + "'", check.ActionId, check.TargetId, check.Line, check.FullLine, check.Truncated);
+            }
+            string narrated = NpcNaming.NarrationIn(check.Line);
+            if (narrated != null)
+            {
+                return new OutputCheck(OutputProblem.Narration, "제 기분을 설명문으로 말함 '" + narrated + "'", check.ActionId, check.TargetId, check.Line, check.FullLine, check.Truncated);
+            }
+            string echoed = NpcNaming.TaskEchoIn(check.Line);
+            if (echoed != null)
+            {
+                return new OutputCheck(OutputProblem.TaskCopy, "할 일 문장을 설명문으로 옮김 '" + echoed + "'", check.ActionId, check.TargetId, check.Line, check.FullLine, check.Truncated);
+            }
+            // ⑤ 이름을 잘못 씀: 남처럼 · 부르는 말처럼 · 상대의 이름이라고 · 이름끼리 견줌. 다듬기 전 대사도 본다 — 다듬기가 "너의 이름"의 '너의'를 지우면 토막만 남아 보이지 않는다
+            bool ownerHook = request.FindFact(NpcFactKeys.NameHook) == NpcNaming.HookOwner;
+            foreach (string text in new[] { check.Line, check.LineBeforeSpeechFix })
+            {
+                OutputProblem misuse;
+                string misused = NpcNaming.NameMisuseIn(text, spoken, ownerHook, out misuse);
+                if (misused != null)
+                {
+                    return new OutputCheck(misuse, misused, check.ActionId, check.TargetId, check.Line, check.FullLine, check.Truncated);
+                }
+            }
+            if (spoken == null)
+            {
+                return check;
+            }
+            string name = NpcLineFilter.Normalize(spoken);
+            foreach (ForbiddenMatch match in filter.FindAll(check.Line))
+            {
+                if (match.BlocksNames || name.IndexOf(match.Text, StringComparison.Ordinal) < 0)
+                {
+                    return new OutputCheck(OutputProblem.Forbidden, "금칙어 " + match + " (이름을 넣은 대사)", check.ActionId, check.TargetId, check.Line, check.FullLine, check.Truncated);
+                }
+            }
+            KeyValuePair<string, string>? same = PromptAssembler.FindRepeat(check.Line, request.RecentLines);
+            if (same.HasValue)
+            {
+                return new OutputCheck(OutputProblem.Repeated, "최근 대사 '" + same.Value.Key + "' 와 같음 (" + same.Value.Value + ")",
+                        check.ActionId, check.TargetId, check.Line, check.FullLine, check.Truncated);
+            }
             return check;
         }
 
@@ -257,11 +356,26 @@ namespace Jamkkaebi.Npc
             return fitted ?? line;
         }
 
+        // 닉네임이 든 이름의 반응에서 말투 다듬기가 지우지 않게 잠시 바꿔 두는 '네 이름' (대사에 나올 일이 없는 드문 낱말)
+        private const string OwnerNameToken = "솔뫼누리";
+        private static readonly System.Text.RegularExpressions.Regex YourNameWords = new System.Text.RegularExpressions.Regex(
+                "(?<![가-힣])(?:너의|네|니)\\s*이름", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
         // 말투 다듬기 → 한 문장 줄이기 → 인사 끝·'오늘도'·자기 솜씨 고치기 (run.py 의 evaluate 앞부분과 같다)
         private static string SpeechFixed(string line, string action, ReactionRequest request, Persona persona, bool noRecord, int noRecordVariant)
         {
+            // 닉네임이 든 이름(owner)의 반응: "네 이름이 들어 있어"의 '네'는 하려는 말 자체다 — 다듬기가 '네'를 호칭으로 바꿨다가 지워 "이름이 들어 있어서 더 좋아"가 됐다 (2026-11-30)
+            bool keepYourName = NpcNaming.IsNaming(request) && request.FindFact(NpcFactKeys.NameHook) == NpcNaming.HookOwner;
+            if (keepYourName)
+            {
+                line = YourNameWords.Replace(line, OwnerNameToken);
+            }
             string fixedLine = NpcLineChecks.NormalizeSpeech(line, persona.endingHint != null ? persona.endingHint.label : null, persona.name,
                     persona.ownThings, request.Nickname, request.FindFact(NpcFactKeys.VisitDays), request.AddressName, noRecord, noRecordVariant);
+            if (keepYourName)
+            {
+                fixedLine = fixedLine.Replace(OwnerNameToken, "네 이름");
+            }
             // 상황에 맞는 한 문장으로 줄인다 (지난 대화 꺼내기는 기억의 내용이 뒤 문장에 있을 수 있어 건드리지 않는다)
             if (action != NpcActions.RecallTalk)
             {
@@ -331,6 +445,13 @@ namespace Jamkkaebi.Npc
                 }
             }
             string line = CleanLine(Text(json, "line"));
+            // 이름 짓기: 대사 속 이름을 자리 표시로 (Check 가 되돌린다). 읽은 대사 값에서만 바꾼다 — 모델 출력 전체에서 바꾸면 이름이 JSON 키('line')나
+            // 행동 ID('like_name')의 일부일 때('in'·'na' — 서버는 영문 이름도 받는다) 키·행동이 깨져 모든 대사가 거절됐다 (2026-12-01 점검)
+            string spoken = NpcNaming.SpokenName(request);
+            if (spoken != null)
+            {
+                line = line.Replace(spoken, NpcNaming.Placeholder);
+            }
             string rawLine = line; // 말투 다듬기 전 (탓하는 말을 '네가'를 지우기 전에도 본다)
             Persona persona = personas != null ? personas.Find(request.RelicId) : null;
             // 주인 장면: 대화 기억도 마지막 관리 사실도 없는데 '오랜만'이라고 하면 지어낸 말이다
@@ -343,7 +464,7 @@ namespace Jamkkaebi.Npc
                 string fixedLine = SpeechFixed(line, action, request, persona, noRecord, 0);
                 // 기록 없는 '오랜만'을 바꿔 넣은 말 때문에 최근 대사와 같아졌으면 다른 말을 넣는다 (늘 "반가워"면 다른 인사들이 같은 대사로 모인다, 2026-11-18 22:16 시험)
                 // 견주는 것은 길이에 맞춰 줄인 뒤의 대사(마지막 반복 검사와 같은 글)이고, 인사에 지어낸 사정이 남는 말은 건너뛴다 (CodeRabbit 리뷰)
-                int fitLimit = LimitFor(request.Input) + LengthTolerance;
+                int fitLimit = FitLimitFor(request);
                 if (noRecord && NpcLineChecks.HasLongAbsenceWord(line) && request.RecentLines != null && request.RecentLines.Count > 0
                         && NpcLineChecks.FindSimilar(AsShown(Comparable(fixedLine, fitLimit, truncated), rawLine, action, request, persona, fitLimit), request.RecentLines).HasValue)
                 {
@@ -416,7 +537,7 @@ namespace Jamkkaebi.Npc
             {
                 return Fail(OutputProblem.Newline, "대사에 줄바꿈이 있다", action, target, line);
             }
-            int limit = LimitFor(request.Input) + LengthTolerance;
+            int limit = FitLimitFor(request);
             string fitted = FitSentences(line, limit, truncated);
             if (fitted == null)
             {

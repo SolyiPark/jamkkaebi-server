@@ -616,6 +616,10 @@ namespace Jamkkaebi.Npc
         };
         private static readonly Regex Barae = new Regex("(길|기를|기|도록)\\s?바래" + WordEnd, RegexOptions.CultureInvariant);
 
+        // 문맥으로 보는 오타: '마음에 드러서'·'맘에 드러!'의 '드러'는 '들어'다 (2026-11-30 Kanana 시험 N02 "마음에 드러서 기쁘고"). '드러' 낱말 자체를 막지 않는다 —
+        // '드러나다'·'드러내다'·'드러눕다'는 맞는 말이라 뒤에 나·내·누가 오면 그대로 둔다. run.py 의 MAEUM_DEUREO_RE 와 같다
+        private static readonly Regex MaeumDeureo = new Regex("(마음에|맘에)(\\s*)드러(?![나내누])", RegexOptions.CultureInvariant);
+
         public static string FixTypos(string line)
         {
             if (string.IsNullOrEmpty(line))
@@ -626,6 +630,7 @@ namespace Jamkkaebi.Npc
             {
                 line = line.Replace(pair[0], pair[1]);
             }
+            line = MaeumDeureo.Replace(line, m => m.Groups[1].Value + m.Groups[2].Value + "들어");
             return Barae.Replace(line, m => m.Groups[1].Value + " 바라");
         }
 
@@ -1421,15 +1426,30 @@ namespace Jamkkaebi.Npc
             return !string.IsNullOrEmpty(name) && name.Length > 2 && name.EndsWith("이") ? name.Substring(0, name.Length - 1) : name;
         }
 
-        /// <summary>대사가 자기 이름이나 그 어간을 말하는지 (띄어쓰기·부호는 빼고 본다).</summary>
+        /// <summary>
+        /// 대사가 자기 이름 <b>전체</b>를 말하는지 (띄어쓰기·부호는 빼고 본다 — '묘작 이'·'향산이가'도 걸린다). 이름의 일부만 겹치는 말은 걸지 않는다 (2026-11-30):
+        /// 예전에는 어간('향산이'→'향산', '묘작이'→'묘작')이 어디에 있든 걸어, 묘작이가 제 실화의 그림 '묘작도'를 말해도 자기 이름으로 걸렀다.
+        /// 부르는 말처럼 붙은 어간('향산아,')은 말투 다듬기가 지운다(AddressFor — 그쪽은 어간을 그대로 본다). run.py 의 self_name_hit 와 같다.
+        /// </summary>
         public static bool ContainsSelfName(string line, string name)
         {
             if (string.IsNullOrEmpty(name))
             {
                 return false;
             }
-            string stem = Core(NameStem(name));
-            return stem.Length > 0 && Core(line).Contains(stem);
+            string whole = Core(name);
+            return whole.Length > 0 && Core(line).Contains(whole);
+        }
+
+        // 글자 사이의 띄어쓰기를 받는 정규식 ("향산이" → 향\s?산\s?이)
+        private static string SpacedLetters(string text)
+        {
+            var chars = new List<string>();
+            foreach (char ch in text)
+            {
+                chars.Add(Regex.Escape(ch.ToString()));
+            }
+            return string.Join("\\s?", chars.ToArray());
         }
 
         private static Regex AddressFor(string name)
@@ -1443,14 +1463,15 @@ namespace Jamkkaebi.Npc
                     string words = "주인님|주인";
                     if (key.Length > 0)
                     {
-                        string stem = NameStem(key);
+                        // 자기 이름은 이름 전체(+ 조사)일 때만 지운다. 이름 끝의 '이'를 뗀 어간은 부르는 꼴('향산아'·'묘작야' — 받침 없는 어간 뒤 '이'가 빠진다)일 때만 —
+                        // 예전에는 어간에 조사처럼 보이는 글자가 붙은 다른 낱말까지 지웠다('묘작도'를 '묘작' + '도'로 읽어 지움, 2026-11-30). ContainsSelfName 과 같은 기준이다
                         // 모델이 이름을 "향 산이"처럼 띄어 쓰기도 해서 글자 사이의 띄어쓰기를 받는다
-                        var chars = new List<string>();
-                        foreach (char ch in stem)
+                        string stem = NameStem(key);
+                        words += "|" + SpacedLetters(key);
+                        if (stem != key)
                         {
-                            chars.Add(Regex.Escape(ch.ToString()));
+                            words += "|" + SpacedLetters(stem) + "(?=[아야](?:[\\s,.!?…~]|$))";
                         }
-                        words += "|" + string.Join("\\s?", chars.ToArray()) + (stem != key ? "(?:이)?" : "");
                     }
                     rx = new Regex("([\\s,]*)(?<![가-힣])(" + words + ")(" + AddressParticles + ")(?=[\\s,.!?…~]|$)", RegexOptions.CultureInvariant);
                     AddressByName[key] = rx;

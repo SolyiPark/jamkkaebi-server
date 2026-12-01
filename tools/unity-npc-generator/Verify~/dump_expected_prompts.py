@@ -59,6 +59,11 @@ prompt_count = len(expected)
 # 말투 다듬기(normalize_speech)를 C# NpcLineChecks.NormalizeSpeech 와 비교할 예문. 2026-11-11 시험에서 어미 검사에 걸린 대사들이다.
 # 장면 ID 와 겹치지 않게 '_' 로 시작하는 키에 둔다
 SPEECH_SAMPLES = [
+    # 문맥으로 보는 오타 '마음에 드러'→'들어' (2026-11-30 Kanana 시험). '드러나다'·'드러내다'는 그대로
+    ("반말", "마음에 드러서 기뻐."),
+    ("반말", "맘에 드러! 고마워."),
+    ("반말", "구름 무늬가 드러나서 좋아."),
+    ("반말", "마음에 드러내고 싶어."),
     ("하오체", "안녕하옵니다, 주인님이시라면 공손히 인사드릴까 하옵니다."),
     ("하오체", "안녕하십니까, 주인님께서 부르셨으니 이만 물러가겠습니다."),
     ("하오체", "안녕하옵니까, 주인님."),
@@ -172,6 +177,14 @@ CALL_SAMPLES += [
     ("발굴자", "개운하게 덕분에 기분이 좋네"), ("발굴자", "개운하게 돌아온 발굴자, 오랜만에 관리해줘서 고마워."), ("발굴자", "개운하게 돌아온 관리님, 오랜만에 관리해줘서 고마워."),
     ("발굴자", "개운하게 관리해줘서 고마워!"), ("발굴자", "깨끗하게 오랜만에 나를 관리해줘서 고마워!"), ("발굴자", "개운하게 고마워!"), ("발굴자", "깨끗하게 몸이 가벼워졌어!"),
 ]
+# 2026-11-30: 말투 다듬기가 지우는 자기 이름도 이름 전체(또는 부르는 꼴 '향산아'·'묘작아')일 때만. 어간에 조사처럼 보이는 글자가 붙은 다른 낱말('묘작도')은 그대로
+SELF_SAMPLES = [
+    ("묘작이", "왔구나, 묘작도 속 참새도 반가워해!"), ("묘작이", "묘작도 이야기 들려줄까?"), ("향산이", "향산 냄새가 좋아."),
+    ("향산이", "향산아, 오셨어? 닦아주시면 좋겠어."), ("향산이", "향산이가 인사하네, 편히 구경해."), ("묘작이", "묘작아, 놀자!"),
+    ("묘작이", "묘작이야, 반가워!"), ("밤바다", "밤바다는 반짝여."), ("향산이", "향 산이, 반가워."), ("묘작이", "묘작은 여기 있어."),
+]
+for name, line in SELF_SAMPLES:
+    expected["_speechSamples"].append({"label": "반말", "line": line, "self": name, "want": run.normalize_speech(line, "반말", name)})
 for call, line in CALL_SAMPLES:
     expected["_speechSamples"].append({"label": "반말", "line": line, "call": call, "want": run.normalize_speech(line, "반말", None, None, None, None, call)})
 
@@ -218,6 +231,10 @@ FN_SAMPLES = [
     ("callPlain", "왔구나!", "하늘"), ("callPlain", "어서 와.", "발굴자"), ("callPlain", "안녕~", "미소"), ("callPlain", "와", "도윤"),
     ("callPlain", "하늘아!", "하늘"), ("callPlain", "!!", "하늘"), ("callPlain", "안녕,!", "하늘"), ("callPlain", "왔구나!", "가나다라마바사아자차카타파하"),
     ("callPlain", "왔구나。", "하늘"), ("callPlain", "와😀😀😀😀😀😀😀😀😀😀!", "하늘"),   # '。'도 끝 부호, 이모지는 코드 포인트로 센다
+    # 2026-11-30: 자기 이름은 이름 전체가 겹칠 때만 — 어간('향산'·'묘작')이나 이름의 일부가 겹치는 말('묘작도'·'향산 냄새')은 걸지 않는다
+    ("selfName", "묘작도에 나오는 고양이가 나야!", "묘작이"), ("selfName", "향산 냄새가 좋아.", "향산이"), ("selfName", "밤바다처럼 반짝여.", "밤바다"),
+    ("selfName", "반가워향산이야, 편히 구경해.", "향산이"), ("selfName", "묘작 이 왔어!", "묘작이"), ("selfName", "바다가 반짝여.", "밤바다"),
+    ("selfName", "구름이 예뻐.", "구름결"), ("selfName", "말발굽 소리 들려?", "말발굽"),
 ]
 
 
@@ -252,6 +269,8 @@ def run_fn(kind, line, arg):
         return run.drop_player_reference(run.player_pronouns_to_name(line, arg), arg)
     if kind == "callPlain":
         return run.call_plain(line, arg, 15 + run.LENGTH_TOLERANCE) or ""
+    if kind == "selfName":
+        return "true" if run.self_name_hit(line, arg) else "false"
     raise ValueError(kind)
 
 

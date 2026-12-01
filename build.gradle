@@ -56,6 +56,13 @@ tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }
 
+// 닉네임·도깨비 이름의 금칙어 검사(ForbiddenWordFilter)가 도깨비 대사의 공통 금칙어를 그대로 쓴다. 사본을 두지 않고 빌드가 원본을 싣는다
+tasks.named('processResources') {
+    from('tools/unity-npc-generator/Runtime/Resources/Npc/forbidden.json') {
+        into 'policy'
+    }
+}
+
 tasks.named('test') {
     useJUnitPlatform()
 }

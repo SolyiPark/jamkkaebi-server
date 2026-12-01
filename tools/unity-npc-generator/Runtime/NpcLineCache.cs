@@ -129,6 +129,12 @@ namespace Jamkkaebi.Npc
         {
             var builder = new StringBuilder(TemplatePrefix);
             string situation = SituationCount.Replace(SituationTime.Replace(request.Situation ?? "", NpcLineSlots.TimeSlot), NpcLineSlots.CountSlot);
+            // 이름 짓기의 닮음: 무엇을 닮았든 한 견본 — 상황 문장의 닮은 것(과 조사)을 칸으로 (2026-11-30, 상황별 견본 하나)
+            string echoThing = request.FindFact(NpcFactKeys.NameEcho);
+            if (!string.IsNullOrEmpty(echoThing))
+            {
+                situation = NpcLineChecks.Cached(System.Text.RegularExpressions.Regex.Escape(echoThing) + "(?:과|와)").Replace(situation, NpcLineSlots.ThingSlot);
+            }
             builder.Append(request.RelicId).Append('|').Append(request.Mode).Append('|').Append(request.Input).Append('|').Append(situation);
             if (request.Candidates != null)
             {
@@ -147,7 +153,9 @@ namespace Jamkkaebi.Npc
                 foreach (Fact fact in request.Facts)
                 {
                     if (fact != null && fact.Key != NpcFactKeys.Awakening && fact.Key != NpcFactKeys.StoryIndex && fact.Key != NpcFactKeys.TimeOfDay
-                            && fact.Key != NpcFactKeys.VisitCount30d && fact.Key != NpcFactKeys.VisitDays && fact.Key != NpcFactKeys.LastCareDaysAgo)
+                            && fact.Key != NpcFactKeys.VisitCount30d && fact.Key != NpcFactKeys.VisitDays && fact.Key != NpcFactKeys.LastCareDaysAgo
+                            && fact.Key != NpcFactKeys.SpiritName && fact.Key != NpcFactKeys.NameHook && fact.Key != NpcFactKeys.NameEcho)
+                    // 이름 짓기: 이름은 칸({이름}), 닮은 것도 칸({닮은것}), 기뻐할 거리는 상황 문장이 가른다(닉네임·닮음만 싣는다) — 바뀐 꼴은 열쇠에 남는다
                     {
                         facts.Add(fact.Key + "=" + fact.Value);
                     }
@@ -371,11 +379,17 @@ namespace Jamkkaebi.Npc
         private static string FilledIfUsable(ReactionResult stored, ReactionRequest request, SlotValues actual, int maxLength)
         {
             string filled = NpcLineSlots.Fill(stored.Line, actual);
-            if (filled == null
-                    || filled.Length > maxLength
-                    || NpcLineChecks.TimeContradiction(filled, actual.TimeWord) != null
-                    || NpcLineChecks.AddressContradiction(filled, request.Nickname, request.Familiar) != null
-                    || NpcOutputValidator.RecordConflict(filled, request) != null)
+            if (filled == null || filled.Length > maxLength)
+            {
+                return null;
+            }
+            // 이름 짓기: 이름은 사용자가 지은 것이라 규칙 검사에 넣지 않는다 (출력 검사와 같다 — NpcNaming.Placeholder). 닉네임이 든 이름('도윤이별')을 친밀하지 않은 상대에게
+            // 띄울 때, 이름 속 닉네임을 '친밀하지 않은데 닉네임으로 부름'으로 보아 미리 만든 대사를 버렸다 (2026-11-30)
+            string name = string.IsNullOrEmpty(actual.SpiritName) ? null : actual.SpiritName.Trim();
+            string checkedText = string.IsNullOrEmpty(name) ? filled : filled.Replace(name, NpcNaming.Placeholder);
+            if (NpcLineChecks.TimeContradiction(checkedText, actual.TimeWord) != null
+                    || NpcLineChecks.AddressContradiction(checkedText, request.Nickname, request.Familiar) != null
+                    || NpcOutputValidator.RecordConflict(checkedText, request) != null)
             {
                 return null;
             }
