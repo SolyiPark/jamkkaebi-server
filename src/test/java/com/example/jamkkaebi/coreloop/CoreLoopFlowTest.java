@@ -351,6 +351,7 @@ class CoreLoopFlowTest extends CoreLoopApiTestSupport {
 
         get(player, "/api/workbench")
                 .andExpect(jsonPath("$.data.spirits[0].relicId").value(relicId))
+                .andExpect(jsonPath("$.data.spirits[0].spiritDefaultName").value(catalog.relic(relicId).getSpiritDefaultName()))
                 .andExpect(jsonPath("$.data.spirits[0].clarity").value("FADED"))
                 .andExpect(jsonPath("$.data.spirits[0].lastPurifiedAt").value(startsWith(completedAt.toString())))
                 .andExpect(jsonPath("$.data.spirits[0].clarityChangesAt")
@@ -402,7 +403,9 @@ class CoreLoopFlowTest extends CoreLoopApiTestSupport {
                 {"name":"향로지기"}
                 """, relicId)
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.relic.spiritName").value("향로지기"));
+                .andExpect(jsonPath("$.data.relic.spiritName").value("향로지기"))
+                // 지은 이름과 함께 기본 이름도 싣는다 — 도깨비 대사가 처음 짓기·바꿈·되돌림을 가른다 (Copilot 리뷰)
+                .andExpect(jsonPath("$.data.relic.spiritDefaultName").value(catalog.relic(relicId).getSpiritDefaultName()));
 
         // null 은 기본 이름으로 되돌린다.
         patch(player, "/api/relics/{id}/spirit-name", """

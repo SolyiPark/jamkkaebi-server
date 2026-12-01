@@ -27,6 +27,17 @@ class SpiritNamePolicyTest {
     }
 
     @Test
+    @DisplayName("공통 금칙어의 해로운 말이 든 이름은 거절한다 — 도깨비가 그 이름을 부르며 기뻐할 수 없다")
+    void rejectsHarmfulNames() {
+        for (String name : new String[]{"바보", "놔놔", "쳇쳇이", "멍청이", "바.보", "주인님"}) {
+            assertThatThrownBy(() -> policy.validate(name))
+                    .as(name)
+                    .isInstanceOf(BusinessException.class);
+        }
+        assertThat(policy.validate("소나기")).isEqualTo("소나기");
+    }
+
+    @Test
     @DisplayName("줄바꿈이나 꺾쇠가 든 이름은 거절한다 — 친구의 전시관 화면에 그대로 그려진다")
     void rejectsBreaksAndAngleBrackets() {
         for (String name : new String[]{"<i>기울</i>", "가\n나", "탭\t문자", "a>b"}) {

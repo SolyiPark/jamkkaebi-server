@@ -71,6 +71,8 @@ namespace Jamkkaebi.Npc
         public const string ListenStory = "listen_story"; // 이야기 듣기
         public const string Drag = "drag";                // 주인이 끌어당겨 옮김
         public const string Visit = "visit";              // 손님 관람 중 (건드리지 않음)
+        public const string Name = "name";                // 주인이 지어 준 이름이 적용됨 (서버 PATCH /api/relics/{relicId}/spirit-name 성공 뒤의 반응)
+        public const string Awaken = "awaken";            // 처음 깨어남: 최초 정화(작업대 1~3페이즈)를 마친 도깨비를 전시관에서 처음 탭함 (클라이언트의 감사 대기 표시가 최초 정화일 때)
     }
 
     /// <summary>행동 ID. 행동 카탈로그(actions.json)와 같다.</summary>
@@ -86,14 +88,19 @@ namespace Jamkkaebi.Npc
         public const string TellStory = "tell_story";            // Idle
         public const string StruggleProtest = "struggle_protest"; // Struggle
         public const string StrugglePlay = "struggle_play";      // Struggle
+        public const string LikeName = "like_name";              // Positive — 주인이 지어 준 이름이 적용된 뒤 (NpcNaming)
+        public const string ThankAwaken = "thank_awaken";        // Positive — 최초 정화로 처음 깨어나 고마워함 (정해진 대사)
 
         /// <summary>
-        /// AI 로 만들지 않고 늘 정해진 대사(규칙 기반 생성기)를 쓰는 행동. 이야기는 2B 모델이 사실을 지어내거나 빼먹어서,
-        /// 검수한 이야기 대사 3개(default_lines.json 의 stories)를 StoryRotation 순서대로 꺼내 쓴다.
+        /// AI 로 만들지 않고 늘 정해진 대사(규칙 기반 생성기)를 쓰는 행동.
+        /// <list type="bullet">
+        /// <item>이야기: 2B 모델이 사실을 지어내거나 빼먹어서, 검수한 이야기 대사 3개(default_lines.json 의 stories)를 StoryRotation 순서대로 꺼내 쓴다.</item>
+        /// <item>처음 깨어남: 도깨비마다 한 번뿐인 장면이라 검수한 대사(thank_awaken 풀)를 쓴다 — 미리 만들어 둘 까닭이 없고, 그 자리에서 만들면 10초 안팎을 기다린다 (2026-12-01, S-9).</item>
+        /// </list>
         /// </summary>
         public static bool UsesFixedLines(string actionId)
         {
-            return actionId == TellStory;
+            return actionId == TellStory || actionId == ThankAwaken;
         }
 
         /// <summary>
@@ -158,6 +165,10 @@ namespace Jamkkaebi.Npc
         public const string VisitDays = "visit_days";               // 상대가 최근 30일에 방문한 날 ("오늘, 3일 전, 9일 전") — 서버의 방문 기록
         public const string VerifiedStory = "verified_story";       // 이번에 들려줄 실화 한 문장 (페르소나 stories 중 StoryRotation 이 고른 것)
         public const string StoryIndex = "story_index";             // 그 실화가 stories 의 몇 번째인지 (0부터). 프롬프트에는 싣지 않고, 규칙 기반 생성기가 같은 이야기 대사를 고를 때 쓴다
+        public const string SpiritName = "spirit_name";             // 이름 짓기: 적용된 이름. 대사에 넣어도 되는 이름일 때만 넣는다 (NpcNaming.Usable). 프롬프트의 사실 칸에 '받은 이름'으로 싣는다
+        public const string NameChange = "name_change";             // 이름 짓기: first(처음 지어 줌) · rename(새 이름으로 바꿈) · restore(원래 이름으로 되돌림)
+        public const string NameEcho = "name_echo";                 // 이름 짓기: 닮음(echo) 거리일 때 그 이름이 닮은 도깨비의 것 ("구름 무늬"). 프롬프트에는 싣지 않는다 (상황 문장에 있다)
+        public const string NameHook = "name_hook";                 // 이름 짓기: 그 이름에서 기뻐할 거리 owner · echo · rhythm · short · long (없으면 넣지 않음, NpcNaming.Hook)
     }
 
     /// <summary>

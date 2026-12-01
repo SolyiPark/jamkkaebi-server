@@ -1223,17 +1223,21 @@ def address_regex(name=None):
     if key not in ADDRESS_RES:
         words = "주인님|주인"
         if name:
+            # 자기 이름은 이름 전체(+ 조사)일 때만 지운다. 어간('향산')은 부르는 꼴('향산아')일 때만 — '묘작도'를 '묘작' + '도'로 읽어 지우던 것을 막는다 (2026-11-30).
+            # 모델이 이름을 "향 산이"처럼 띄어 쓰기도 해서 글자 사이의 띄어쓰기를 받는다. C# NpcLineChecks.AddressFor 와 같다
             stem = name_stem(name)
-            # 모델이 이름을 "향 산이"처럼 띄어 쓰기도 해서 글자 사이의 띄어쓰기를 받는다
-            words += "|" + (B_S + "?").join(re.escape(ch) for ch in stem) + ("(?:이)?" if stem != name else "")
+            words += "|" + (B_S + "?").join(re.escape(ch) for ch in name)
+            if stem != name:
+                words += "|" + (B_S + "?").join(re.escape(ch) for ch in stem) + r"(?=[아야](?:[\s,.!?…~]|$))"
         ADDRESS_RES[key] = re.compile(r"([\s,]*)(?<![가-힣])(" + words + ")(" + ADDRESS_PARTICLES + r")(?=[\s,.!?…~]|$)")
     return ADDRESS_RES[key]
 
 
 def self_name_hit(line, name):
-    """대사가 자기 이름이나 그 어간을 말하는지 (띄어쓰기·부호는 빼고 본다). C# NpcLineChecks.ContainsSelfName 과 같다."""
-    stem = PUNCT_RE.sub("", name_stem(name))
-    return bool(stem) and stem in PUNCT_RE.sub("", line)
+    """대사가 자기 이름 전체를 말하는지 (띄어쓰기·부호는 빼고 본다). 이름의 일부만 겹치는 말('묘작도'·'향산 냄새')은 걸지 않는다 (2026-11-30).
+    부르는 말처럼 붙은 어간('향산아,')은 말투 다듬기가 지운다(address_regex). C# NpcLineChecks.ContainsSelfName 과 같다."""
+    whole = PUNCT_RE.sub("", name or "")
+    return bool(whole) and whole in PUNCT_RE.sub("", line)
 LEADING_JUNK_RE = re.compile(r"^[\s,]+")
 COMMA_BEFORE_END_RE = re.compile(r",\s*(?=[.!?…~])")
 COMMA_AFTER_END_RE = re.compile(r"(?<=[.!?…~]),\s*")
@@ -1947,9 +1951,14 @@ TYPO_FIXES = (("몇일", "며칠"), ("됬", "됐"), ("어떻해", "어떡해"), 
 BARAE_RE = re.compile("(길|기를|기|도록)\\s?바래" + WORD_END)
 
 
+# 문맥으로 보는 오타: '마음에 드러서'·'맘에 드러!'의 '드러'는 '들어'다 (2026-11-30 Kanana 시험). '드러나다'·'드러내다'·'드러눕다'는 그대로. C# NpcLineChecks.MaeumDeureo 와 같다
+MAEUM_DEUREO_RE = re.compile(r"(마음에|맘에)(\s*)드러(?![나내누])")
+
+
 def fix_typos(line):
     for wrong, right in TYPO_FIXES:
         line = (line or "").replace(wrong, right)
+    line = MAEUM_DEUREO_RE.sub(lambda m: m.group(1) + m.group(2) + "들어", line)
     return BARAE_RE.sub(lambda m: m.group(1) + " 바라", line)
 
 

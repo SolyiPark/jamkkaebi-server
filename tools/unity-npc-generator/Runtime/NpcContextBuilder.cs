@@ -73,6 +73,27 @@ namespace Jamkkaebi.Npc
 
         /// <summary>페르소나가 없는 도깨비의 realStory (기본값).</summary>
         public string RealStory { get; set; }
+
+        /// <summary>
+        /// 이름 짓기(Input = NpcInputs.Name)에서만 쓴다: 서버가 저장한 이름 — PATCH /api/relics/{relicId}/spirit-name 응답의 relic.spiritName.
+        /// 서버 금칙어 검사(공통 금칙어의 해로운 말 포함)를 통과한 뒤의 값이다. 기본 이름으로 되돌렸으면 기본 이름이 온다.
+        /// </summary>
+        public string SpiritName { get; set; }
+
+        /// <summary>이름 짓기에서만 쓴다: 바꾸기 전에 보이던 이름 (작업대·상세의 relic.spiritName). 이름이 같으면 반응하지 않는다.</summary>
+        public string PreviousSpiritName { get; set; }
+
+        /// <summary>
+        /// 이름 짓기에서만 쓴다: 요청을 name = null 로 보내 기본 이름으로 되돌렸는지. 되돌렸는지는 저장된 이름이 기본 이름인지로 가르고,
+        /// 이 값은 기본 이름을 모를 때(페르소나 없는 도깨비에 DefaultSpiritName 을 넘기지 않음)와 SpiritName 이 비었을 때만 쓴다.
+        /// </summary>
+        public bool SpiritNameReset { get; set; }
+
+        /// <summary>
+        /// 이름 짓기에서만 쓴다: 기본 이름(서버 RelicCard·작업대·전시관 응답의 spiritDefaultName). 비우면 페르소나 이름을 쓴다(서버 시드와 같다).
+        /// 처음 지어 준 것인지(바꾸기 전이 기본 이름)·원래 이름으로 되돌렸는지 가르는 데 쓴다 — 페르소나 없는 4종은 넘기지 않으면 처음 지어 줘도 '새 이름으로 바꿈'으로 본다.
+        /// </summary>
+        public string DefaultSpiritName { get; set; }
     }
 
     /// <summary>컨텍스트 구성기가 만든 것.</summary>
@@ -83,7 +104,7 @@ namespace Jamkkaebi.Npc
 
         /// <summary>
         /// 상황 문장에 넣은 가장 중요한 사실이 무엇이었는지.
-        /// faded · resealed · recent_care · recall · long_gap_care · story · first_visit · regular_visit · none
+        /// faded · resealed · recent_care · recall · long_gap_care · story · first_visit · regular_visit · name_first · name_rename · name_restore · none
         /// </summary>
         public string KeyFact { get; internal set; }
 
@@ -206,6 +227,12 @@ namespace Jamkkaebi.Npc
             this.stories = stories;
         }
 
+        /// <summary>
+        /// 이름 짓기에서 지어 준 이름을 대사에 넣어도 되는지 볼 공통 금칙어 필터 (NpcNaming.Usable — 해로운 말 묶음만 본다). 게임은 출력 검사기와 같은 필터를 넣는다.
+        /// 서버가 같은 묶음으로 이름을 거절하므로 보통은 걸리지 않는다 — 서버와 목록이 어긋났을 때 해로운 이름을 입에 올리지 않게 하는 방어다. null 이면 글자(따옴표·꺾쇠·제어 문자)만 본다.
+        /// </summary>
+        public NpcLineFilter NameFilter { get; set; }
+
         public NpcContext Build(NpcContextInput input)
         {
             if (input == null)
@@ -280,6 +307,17 @@ namespace Jamkkaebi.Npc
                     // 규칙 기반 생성기가 행동 하나를 골라 빈 대사로 돌려준다 (이 상황 문장은 프롬프트에 실리지 않는다)
                     request.Situation = "주인이 너를 손가락으로 끌어당겨 다른 자리로 옮기고 있다.";
                     Candidates(request, NpcActions.StruggleProtest, NpcActions.StrugglePlay);
+                    break;
+                case NpcInputs.Name:
+                    Name(input, context);
+                    break;
+                case NpcInputs.Awaken:
+                    // 처음 깨어남 (S-9, 2026-12-01): 최초 정화를 마친 도깨비를 전시관에서 처음 탭했을 때. 관리 감사(care)는 "오랜만에 관리해 주었다"는 상황이라
+                    // 처음 만난 사이에 맞지 않아 따로 둔다. 정해진 대사(thank_awaken 풀)만 써서 이 상황 문장은 프롬프트에 실리지 않는다.
+                    // 대화 기억에 남기지 않는다(관리 감사와 같다) — 안부에서 "처음 깨어났을 때"를 지난 대화로 꺼내지 않는다
+                    request.Situation = "주인이 정화해 준 덕에 처음 깨어났다.";
+                    context.KeyFact = "awaken";
+                    Candidates(request, NpcActions.ThankAwaken);
                     break;
                 default:
                     request.Situation = "";
@@ -398,6 +436,137 @@ namespace Jamkkaebi.Npc
                 }
             }
             return requests;
+        }
+
+        /// <summary>
+        /// 이름 짓기 반응을 <b>이름을 받기 전에</b> 미리 만들 요청들 (NpcRequestManager.PrefetchTemplate 에 넘긴다). 게임은 이름 짓기 화면(각성 리빌·정령 상세의 이름 수정)을
+        /// 열 때 부른다 — 사용자가 이름을 치는 동안 만들어 둔다. 모든 미리 만들기(PrefetchTemplates)에 넣지 않는 것은 드물게 쓰는 반응이라 폰에서 모델을 늘 더 돌리지 않으려는 것이다.
+        /// <list type="bullet">
+        /// <item>견본 이름으로 만든다. 만든 대사의 이름은 {이름} 칸이 되고(NpcLineSlots), 열쇠(NpcLineCache.TemplateKeyOf)에는 이름이 없어 실제 이름이 오면 같은 꼴·거리의 대사를 채워 쓴다.</item>
+        /// <item>거리 없음 · 짧음(두 글자) · 긺(여섯 글자 이상) · 되풀이 · 닉네임이 듦의 다섯 — 견본 이름이 그 거리가 되도록 골랐다. 닉네임이 든 이름은 견본 닉네임('다온')과
+        /// 그것이 든 견본 이름('다온별')으로 만든다 — 이름 속 닉네임은 {이름} 칸이, 상대를 부르는 말은 {호칭} 칸이 맡아 실제 닉네임·이름으로 채운다.
+        /// 닮음은 그 도깨비의 것마다 하나씩 만든다(구름 무늬·날개·머리장식…, 도깨비마다 4~5개) — 닮은 것이 상황 문장과 열쇠에 들어가 것마다 열쇠가 다르다.</item>
+        /// <item>state.PreviousSpiritName(지금 보이는 이름)이 기본 이름이면 처음 지어 줌, 아니면 바꿈 다섯 + 원래 이름으로 되돌림 하나.</item>
+        /// <item>페르소나 없는 도깨비는 모델을 쓰지 않아(늘 기본 대사) 없다. 닉네임·친밀도는 견본('발굴자')이다 — 열쇠에 없다.</item>
+        /// </list>
+        /// </summary>
+        public List<ReactionRequest> PrefetchNamingTemplates(NpcContextInput state)
+        {
+            if (state == null)
+            {
+                throw new ArgumentNullException("state");
+            }
+            var requests = new List<ReactionRequest>();
+            Persona persona = personas.Find(state.RelicId);
+            if (persona == null || state.Mode != InteractionMode.Owner)
+            {
+                return requests;
+            }
+            string defaultName = !string.IsNullOrEmpty(state.DefaultSpiritName) ? state.DefaultSpiritName.Trim() : persona.name;
+            string current = string.IsNullOrEmpty(state.PreviousSpiritName) || state.PreviousSpiritName.Trim().Length == 0 ? defaultName : state.PreviousSpiritName.Trim();
+            // 상황별 하나 (2026-11-30): 보통(짧음·긺·되풀이도 같은 열쇠) · 닉네임이 듦 · 닮음(무엇을 닮았든 한 견본 — 닮은 것은 칸). 바꾸는 화면이면 되돌림 하나 더.
+            // 예전에는 거리마다, 닮은 것마다 만들어 도깨비마다 10개 안팎이었다(PC 시험에서도 미리 만들기 5분 넘음). 쓰면 쓴 상황 하나만 다시 만든다(RefillAfterUse)
+            // 견본 이름이 지금 이름과 같으면 같은 거리의 다음 견본 이름을 쓴다 — 같은 이름은 '그대로'(반응 없음)라 그 상황의 견본이 빠졌다 (CodeRabbit 리뷰).
+            // 실제로 같은 이름을 다시 저장하면 반응하지 않는 것은 그대로다(NpcNaming.Change)
+            foreach (string[] sample in NamingSamples)
+            {
+                for (int i = 2; i < sample.Length; i++)
+                {
+                    ReactionRequest made = NamingSample(state, sample[i], current, defaultName, sample[1], sample[0]);
+                    if (made != null)
+                    {
+                        requests.Add(made);
+                        break;
+                    }
+                }
+            }
+            // 닮음: 그 도깨비의 것 가운데 견본 이름이 닮음으로 잡히는 첫 것 하나로 만든다 (대사의 닮은 것은 {닮은것} 칸이 되어 실제로 닮은 것으로 채운다).
+            // 견본 이름이 지금 이름과 같으면 다른 끝 글자로
+            ReactionRequest echo = null;
+            foreach (string own in persona.ownThings ?? new List<string>())
+            {
+                foreach (string suffix in EchoSampleSuffixes)
+                {
+                    echo = NamingSample(state, EchoSampleName(own, suffix), current, defaultName, null, NpcNaming.HookEcho);
+                    if (echo != null)
+                    {
+                        break;
+                    }
+                }
+                if (echo != null)
+                {
+                    requests.Add(echo);
+                    break;
+                }
+            }
+            if (current != defaultName)
+            {
+                NpcContext restore = Build(NamingCopy(state, null, current, defaultName, true, null));
+                if (restore.Request.Candidates.Count > 0)
+                {
+                    requests.Add(restore.Request);
+                }
+            }
+            return requests;
+        }
+
+        // 미리 만들 견본: { 거리("" = 보통), 견본 닉네임(없으면 null), 견본 이름… }. 이름은 지금 이름과 같으면 다음 것을 쓴다.
+        // 받침이 있고(조사를 받침 있는 꼴로 읽는다) 다섯 도깨비의 것을 닮지 않는 드문 이름이다
+        private static readonly string[][] NamingSamples =
+        {
+            new[] { "", null, "누리봄", "하람솔" },
+            new[] { NpcNaming.HookOwner, "다온", "다온별", "다온솔" }
+        };
+
+        // 닮음 견본 이름의 끝 글자 (지금 이름과 같으면 다음 것)
+        private static readonly string[] EchoSampleSuffixes = { "솜", "별" };
+
+        // 견본 이름 하나로 만든 이름 짓기 요청. 지금 이름과 같거나, 원래 이름으로 되돌린 것이 되거나, 거리(hook, "" = 없음)가 다르면 null
+        private ReactionRequest NamingSample(NpcContextInput state, string name, string current, string defaultName, string nickname, string hook)
+        {
+            if (name == null || name == current)
+            {
+                return null;
+            }
+            ReactionRequest request = Build(NamingCopy(state, name, current, defaultName, false, nickname)).Request;
+            bool fits = request.Candidates.Count > 0 && request.FindFact(NpcFactKeys.NameChange) != NpcNaming.Restore
+                    && (request.FindFact(NpcFactKeys.NameHook) ?? "") == hook;
+            return fits ? request : null;
+        }
+
+        // 닮음 견본 이름: 그 것의 두 글자 이상 낱말(한 글자로 된 것이면 그 글자) + 끝 글자('솜', 지금 이름과 같으면 '별') — 받침이 있어 조사를 받침 있는 꼴로 읽는다. 낱말이 없으면 null
+        private static string EchoSampleName(string own, string suffix)
+        {
+            string whole = own == null ? "" : own.Trim();
+            if (whole.Length == 0)
+            {
+                return null;
+            }
+            if (whole.Length == 1)
+            {
+                return whole + suffix;
+            }
+            foreach (string part in whole.Split(' '))
+            {
+                if (part.Length >= 2)
+                {
+                    return part + suffix;
+                }
+            }
+            return null;
+        }
+
+        // nickname: 견본 닉네임 (닉네임이 든 이름의 견본만). 관리 횟수는 넘기지 않아 친밀하지 않은 상대('발굴자')로 만든다 — 열쇠에 친밀도가 없고, 부르는 말은 {호칭} 칸이다
+        private static NpcContextInput NamingCopy(NpcContextInput state, string name, string current, string defaultName, bool reset, string nickname)
+        {
+            return new NpcContextInput
+            {
+                RelicId = state.RelicId, Mode = InteractionMode.Owner, Input = NpcInputs.Name, Today = state.Today, Now = state.Now, Clarity = state.Clarity,
+                AwakeningStage = state.AwakeningStage, LastPurifiedAt = state.LastPurifiedAt, RealStory = state.RealStory,
+                Nickname = nickname,
+                SpiritName = name, PreviousSpiritName = current, DefaultSpiritName = defaultName, SpiritNameReset = reset,
+                Memory = new List<MemoryEntry>()
+            };
         }
 
         // 견본 하나: 관리 전 선명도, 마지막 정화 시각, 관리 뒤 선명도(관리하기만, 아니면 null)
@@ -618,6 +787,45 @@ namespace Jamkkaebi.Npc
             context.MemoryToSave = new MemoryEntry(0, NpcActions.TellStory, summary);
         }
 
+        // 이름 짓기: 서버가 이름을 저장한 뒤. 무엇이 바뀌었는지(처음·바꿈·되돌림)와 그 이름에서 기뻐할 거리를 상황 문장에 적는다 (NpcNaming).
+        // 이름은 상황 문장에 적지 않고 사실 칸('받은 이름')에 둔다 — 모델이 제 말로 부른다. 부를 수 없는 이름이면 spirit_name 을 넣지 않아 이름 없이 기뻐한다.
+        // 이름을 받은 일은 대화 기억에 남기지 않는다 — 안부에서 지난 대화로 꺼내지 않는다 (2026-11-30 결정)
+        private void Name(NpcContextInput input, NpcContext context)
+        {
+            ReactionRequest request = context.Request;
+            Persona persona = personas.Find(input.RelicId);
+            string defaultName = !string.IsNullOrEmpty(input.DefaultSpiritName) ? input.DefaultSpiritName : persona != null ? persona.name : null;
+            string applied = !string.IsNullOrEmpty(input.SpiritName) ? input.SpiritName.Trim()
+                    : input.SpiritNameReset && defaultName != null ? defaultName.Trim() : null;
+            string change = NpcNaming.Change(applied, input.PreviousSpiritName, defaultName, input.SpiritNameReset);
+            if (change == null)
+            {
+                // 같은 이름을 다시 저장했다 — 바뀐 것이 없어 반응하지 않는다 (후보 없음 → 요청 관리자가 아무것도 띄우지 않는다)
+                request.Situation = "주인이 이름을 그대로 두었다.";
+                return;
+            }
+            bool usable = NpcNaming.Usable(applied, NameFilter);
+            string thing = null;
+            // 되돌림은 원래 이름이 반가운 것 하나만 말한다 (원래 이름의 생김새를 기뻐할 거리로 삼으면 새 이름을 깎아내리는 말처럼 들릴 수 있다)
+            string hook = usable && change != NpcNaming.Restore ? NpcNaming.Hook(applied, persona, request.Nickname, out thing) : null;
+            request.Situation = NpcNaming.Situation(change, hook, thing);
+            request.Facts.Add(new Fact(NpcFactKeys.NameChange, change));
+            if (usable)
+            {
+                request.Facts.Add(new Fact(NpcFactKeys.SpiritName, applied));
+            }
+            if (hook != null)
+            {
+                request.Facts.Add(new Fact(NpcFactKeys.NameHook, hook));
+            }
+            if (thing != null)
+            {
+                request.Facts.Add(new Fact(NpcFactKeys.NameEcho, thing));
+            }
+            context.KeyFact = "name_" + change;
+            Candidates(request, NpcActions.LikeName);
+        }
+
         private static void Visit(NpcContextInput input, NpcContext context)
         {
             ReactionRequest request = context.Request;
@@ -756,7 +964,8 @@ namespace Jamkkaebi.Npc
             for (int i = recent.Count - 1; i >= 0; i--)
             {
                 MemoryEntry entry = recent[i];
-                if (entry.ActionId != NpcActions.RecallTalk && !entry.Recalled && !string.IsNullOrEmpty(entry.Summary))
+                // 이름을 받은 일(like_name)은 꺼내지 않는다 — 이제는 남기지 않지만, 시험하며 저장된 것이 있어도 안부가 그 이야기를 하지 않게
+                if (entry.ActionId != NpcActions.RecallTalk && entry.ActionId != NpcActions.LikeName && !entry.Recalled && !string.IsNullOrEmpty(entry.Summary))
                 {
                     return entry;
                 }

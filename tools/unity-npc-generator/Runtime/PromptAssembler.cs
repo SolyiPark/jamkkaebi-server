@@ -181,7 +181,19 @@ namespace Jamkkaebi.Npc
         private static readonly string[] StartersClear = { "깨끗하게", "훨씬", "몸이", "덕분에", "정말", "개운하게" }; // 2026-11-17 21:27 시험: "이제"는 "이제 관리해 줘서 고마워"(때가 뒤섞임)로 이어져 "정말"로 바꿨다 // 2026-11-17 18:21 시험: "깨끗해졌어"·"개운해"는 그것만 대사로 내 "~하게"로 이어 쓰게 했다 // "깨끗해져서"는 "깨끗해져서 닦아줘서 고마워"처럼 '~서'를 거듭 이었다 (2026-11-17 시험 S04 #1)
         private static readonly string[] StartersVisit = { "안녕", "반가워", "와", "환영해", "마음껏 둘러봐", "천천히 둘러봐" }; // "편하게"는 "편하게 찾아와 줘서 고마워"처럼 이어졌다 (2026-11-17 19:43 시험 S05 #2) // "구경하러"는 "구경하러 온 친구를 반가이 맞아."처럼 상대를 남 얘기하듯 옮겼다 (2026-11-17 18:21 시험 S05 #4)
         // 단골에게는 "오랜만"을 부르는 말을 피한다 (3일 전에도 온 친구에게 "오랜만에 와 줘서"라고 해서 모두 거르고 기본 대사로 넘어갔다)
-        private static readonly string[] StartersRecall = { "자주", "이번에도", "또", "다시", "반가워", "어서" }; // 2026-11-17 22:27 시험: "오늘도"는 "오늘도 정말 오래 만났네"(없는 일)·"오늘도 또 와줘서"(겹침)로 이어져 "어서"로 바꿨다
+        private static readonly string[] StartersRecall = { "자주", "이번에도", "또", "다시", "반가워", "어서" };
+        // 이름 짓기: 앞 문장("와, '몽실이'!") 뒤에 이어질 말의 첫머리. '앞으로'·'자꾸'는 "앞으로 자주 불러 줘!"처럼 다시 찾아와 불러 달라는 말로 이어진다.
+        // 최근 대사 기준(RecentLineCount 5)보다 많게 여섯 (탭 첫 낱말과 같은 까닭)
+        // '덕분에'는 뺐다: "덕분에 이름 지어 줘서"가 어색한 말 묶음('덕분에 … 줘서')에 걸린다 (2026-11-30 Kanana 시험 N08) — '고마워'로 바꿨다
+        // '앞으로'·'자꾸'는 뺐다: "앞으로 까망이가 마음에 들어서"·"자꾸 별이가 마음에 들어서"처럼 때가 어긋난 말, "앞으로 달님과 함께라면"처럼 이름을 남처럼 쓰는 말로 이어졌다
+        // (2026-11-30 Kanana 시험 셋째 판 N04·N05·N07·N10·N20·N21). '와'·'이름이'로 바꿨다.
+        // '마음에'도 뺐다: "마음에 들어서 기뻐"로만 이어져 할 일 문장과 함께 같은 말을 만들었다(넷째 판 22건 중 13건).
+        // 그 자리에 넣은 '소중히'는 "소중히 하늘이, …"·"소중히 구름이가 되어줘서"처럼 꾸밀 말 없이 이름이 이어져(여섯째 판) 감탄사 '오'로 바꿨다 — 어찌씨는 이름 앞에서 뜻을 잃기 쉽다
+        private static readonly string[] StartersName = { "정말", "벌써", "와", "고마워", "오", "이름이" };
+        // 원래 이름으로 되돌림: 원래 이름도 좋다는 말로 잇는 첫머리. '역시'는 "역시 기뻐"가 어색한 말 묶음('역시(기뻐|기쁘)')에 걸려 넣지 않았다.
+        // '다시'는 "다시 만나서 반가워"처럼 다시 만난 인사로 이어져 넣지 않았다
+        // '소중히'는 "소중히 묘작이, …"처럼, '익숙한'은 "익숙한 묘작이는 …"처럼 뒤의 이름을 꾸며(여섯째·일곱째 판) 뺐다 — 꾸밈말·어찌씨는 이름 앞에 붙는다
+        private static readonly string[] StartersNameRestore = { "원래", "정말", "고마워", "와", "이 이름도", "그래" }; // 2026-11-17 22:27 시험: "오늘도"는 "오늘도 정말 오래 만났네"(없는 일)·"오늘도 또 와줘서"(겹침)로 이어져 "어서"로 바꿨다
 
         /// <summary>이번 요청의 첫 낱말. 곁들일 거리가 없는 요청(지난 대화 꺼내기)은 null. run.py 의 starter_word 와 같다.</summary>
         public static string Starter(ReactionRequest request)
@@ -192,6 +204,7 @@ namespace Jamkkaebi.Npc
                 return null;
             }
             string[] list = key == "tap" ? StartersTap
+                    : key == "name" ? (NpcNaming.IsRestore(request) ? StartersNameRestore : StartersName)
                     : key == "faded" ? StartersFaded
                     : key == "clear" ? StartersClear
                     : request.Candidates != null && request.Candidates.Any(c => c != null && c.ActionId == NpcActions.WanderRecall) ? StartersRecall
@@ -263,7 +276,8 @@ namespace Jamkkaebi.Npc
             { NpcActions.ThankJoyful, new[] { "onCare" } },
             { NpcActions.ThankCalm, new[] { "onCare" } },
             { NpcActions.WanderGreet, new string[0] },               // 20자 말풍선이라 상대 태도만으로 충분하다
-            { NpcActions.WanderRecall, new string[0] }
+            { NpcActions.WanderRecall, new string[0] },
+            { NpcActions.LikeName, new string[0] }                   // 이름 짓기: 기뻐할 거리는 상황 문장이 맡는다 (NpcNaming)
         };
 
         // 관리를 못 받은 상태(선명도가 흐려짐·재봉인)에서는 '관리를 받으면' 칸을 싣지 않는다. 실으면 Mi:dm 이 닦아 주지도 않았는데
@@ -279,13 +293,15 @@ namespace Jamkkaebi.Npc
             { NpcFactKeys.LastCareDaysAgo, "마지막 관리(며칠 전)" },
             { NpcFactKeys.CareResult, "관리 결과" },
             { NpcFactKeys.TimeOfDay, "지금 시간대" },
-            { NpcFactKeys.VisitDays, "최근 방문한 날" }
+            { NpcFactKeys.VisitDays, "최근 방문한 날" },
+            { NpcFactKeys.SpiritName, "받은 이름" }   // 이름 짓기: 이름은 모델이 제 말로 부른다 (코드가 붙이던 앞 문장은 뺐다, 2026-11-30)
         };
 
         // 게임과 규칙 기반 생성기만 쓰는 사실. 프롬프트에는 싣지 않는다
         // 방문 횟수(visit_count_30d)도 상황 문장("최근 30일 동안 7번 온 친구")에 있다. 사실 칸의 "선명도"는 "선명도가 흐려졌어"처럼 낱말을 그대로 읊어 "몸 상태"로 바꿨다
         // 지금 시간대(time_of_day)는 상황 문장("주인이 아침에 찾아와 너를 탭했다")에 있어 사실 칸에 또 싣지 않는다 — 출력 검사만 쓴다
-        private static readonly HashSet<string> HiddenFactKeys = new HashSet<string> { NpcFactKeys.StoryIndex, NpcFactKeys.Awakening, NpcFactKeys.TimeOfDay, NpcFactKeys.VisitCount30d, NpcFactKeys.CareResult }; // care_result: "관리 결과: 재봉인→선명"을 읽은 모델이 "재봉인이 선명해졌네"라고 했다 (2026-11-17 21:09 시험 S09 #4). 관리했다는 사실은 상황 문장에 있다
+        private static readonly HashSet<string> HiddenFactKeys = new HashSet<string> { NpcFactKeys.StoryIndex, NpcFactKeys.Awakening, NpcFactKeys.TimeOfDay, NpcFactKeys.VisitCount30d, NpcFactKeys.CareResult,
+                NpcFactKeys.NameChange, NpcFactKeys.NameHook, NpcFactKeys.NameEcho }; // care_result: "관리 결과: 재봉인→선명"을 읽은 모델이 "재봉인이 선명해졌네"라고 했다 (2026-11-17 21:09 시험 S09 #4). 관리했다는 사실은 상황 문장에 있다
 
         private readonly PersonaCatalog personas;
         private readonly ActionCatalog actions;
@@ -503,6 +519,7 @@ namespace Jamkkaebi.Npc
                 case NpcInputs.Tap: return "tap";
                 case NpcInputs.Visit: return "visit";
                 case NpcInputs.Care: return "clear";
+                case NpcInputs.Name: return NpcNaming.IsNaming(request) ? "name" : null;
                 case NpcInputs.AskStatus:
                     if (request.Candidates == null || !request.Candidates.Any(c => c != null && c.ActionId == NpcActions.AnswerStatus))
                     {
@@ -881,7 +898,7 @@ namespace Jamkkaebi.Npc
             if (shape == 0)
             {
                 // 행동이 하나뿐이면 고를 것이 없다 — 후보 목록 대신 할 일 한 줄 (행동 ID 도 대상 줄도 싣지 않는다)
-                return "할 일: " + (AskTask(request) ?? RecentCareTask(request) ?? Meaning(request.Candidates[0].ActionId));
+                return "할 일: " + (AskTask(request) ?? RecentCareTask(request) ?? NpcNaming.Task(request) ?? Meaning(request.Candidates[0].ActionId));
             }
             string head = shape == 2 ? (options.DescribeFormat ? CandidatesHeadFree : CandidatesHead) : (options.DescribeFormat ? CandidatesHeadAction : CandidatesHead);
             var lines = new List<string> { head };

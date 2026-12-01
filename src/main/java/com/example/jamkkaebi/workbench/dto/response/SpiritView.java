@@ -13,6 +13,7 @@ import java.time.LocalDateTime;
 /**
  * 작업대의 도깨비 한 마리. 오염 관리까지 마쳐 이름이 전부 공개된 상태다.
  *
+ * @param spiritDefaultName 기본 이름 ({@link RelicCard#spiritDefaultName()})
  * @param careCount        관리 플레이 성공 횟수
  * @param clarity          지금 선명도
  * @param lastPurifiedAt   마지막으로 정화에 성공한 시각
@@ -26,6 +27,7 @@ public record SpiritView(
         String poeticAlias,
         String realName,
         String spiritName,
+        String spiritDefaultName,
         int careCount,
         Clarity clarity,
         LocalDateTime lastPurifiedAt,
@@ -36,7 +38,7 @@ public record SpiritView(
                                 LocalDateTime clarityChangesAt) {
         RelicCard card = RelicCard.of(master, owned);
         return new SpiritView(card.relicId(), card.era(), card.revealLevel(),
-                card.poeticAlias(), card.realName(), card.spiritName(),
+                card.poeticAlias(), card.realName(), card.spiritName(), card.spiritDefaultName(),
                 owned.getCareCount(), clarity, owned.getLastPurifiedAt(), clarityChangesAt);
     }
 }

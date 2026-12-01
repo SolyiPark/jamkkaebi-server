@@ -84,7 +84,7 @@ namespace Jamkkaebi.Npc
     public sealed class NpcRequestManager
     {
         /// <summary>정해진 대사(이야기)를 띄웠을 때의 Note. SLM 을 부르지 않았다.</summary>
-        public const string FixedLinesNote = "이야기는 정해진 대사";
+        public const string FixedLinesNote = "정해진 대사 (이야기·처음 깨어남)";
 
         /// <summary>대사 없이 몸짓만 한 경우(끌려갈 때)의 Note. SLM 을 부르지 않았고 Reaction.Line 은 빈 글이다 — 말풍선을 띄우지 않는다.</summary>
         public const string SilentNote = "끌려갈 때는 대사 없음";
@@ -170,7 +170,7 @@ namespace Jamkkaebi.Npc
         private bool closed;   // CloseStore 뒤 — 새 미리 만들기를 받지 않는다
 
         // 쓴 만큼 다시 만드는 선택지 (NpcContextBuilder.PrefetchTemplates 가 미리 만드는 것과 같다)
-        private static readonly string[] RefillInputs = { NpcInputs.Tap, NpcInputs.AskStatus, NpcInputs.Care, NpcInputs.Visit };
+        private static readonly string[] RefillInputs = { NpcInputs.Tap, NpcInputs.AskStatus, NpcInputs.Care, NpcInputs.Visit, NpcInputs.Name };
 
         // 진행 중인 시스템 프롬프트 미리 읽기. 모델은 하나라 한 번에 하나만 둔다
         private Session preparing;

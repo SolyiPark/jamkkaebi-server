@@ -183,6 +183,7 @@ class ExhibitionTest extends CoreLoopApiTestSupport {
         clock.advance(Duration.ofDays(8));
         get(player, "/api/exhibition")
                 .andExpect(jsonPath("$.data.spirits[0].spiritName").value("향로지기"))
+                .andExpect(jsonPath("$.data.spirits[0].spiritDefaultName").value("향산이"))
                 .andExpect(jsonPath("$.data.spirits[0].awakeningStage").doesNotExist())
                 .andExpect(jsonPath("$.data.spirits[0].clarity").value("FADED"));
 

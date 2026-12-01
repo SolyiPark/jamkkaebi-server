@@ -19,6 +19,12 @@ namespace Jamkkaebi.Npc
         /// <summary>마지막 관리(정화)가 며칠 전인지 (사실 last_care_days_ago). 주인 장면의 안부·관리에만 있다.</summary>
         public int? CareDays { get; set; }
 
+        /// <summary>이름 짓기에서 부르는 이름 (사실 spirit_name). 이름 짓기 반응에만 있다. 미리 만들 때는 견본 이름(NpcContextBuilder.PrefetchNamingTemplates)이다.</summary>
+        public string SpiritName { get; set; }
+
+        /// <summary>이름 짓기의 닮음 거리에서 그 이름이 닮은 것 (사실 name_echo, "구름 무늬"). 칸 만들기가 그 낱말을 견본 이름의 조각으로 보지 않게 쓴다.</summary>
+        public string EchoThing { get; set; }
+
         public static SlotValues FromRequest(ReactionRequest request)
         {
             int count;
@@ -30,7 +36,9 @@ namespace Jamkkaebi.Npc
                 TimeWord = request.FindFact(NpcFactKeys.TimeOfDay),
                 Address = request.AddressName,
                 VisitCount = visits != null && int.TryParse(visits, out count) ? count : (int?)null,
-                CareDays = care != null && int.TryParse(care, out days) ? days : (int?)null
+                CareDays = care != null && int.TryParse(care, out days) ? days : (int?)null,
+                SpiritName = request.FindFact(NpcFactKeys.SpiritName),
+                EchoThing = request.FindFact(NpcFactKeys.NameEcho)
             };
         }
     }
@@ -40,7 +48,8 @@ namespace Jamkkaebi.Npc
     /// 서버 값을 기다리지 않고 미리 만들 수 있고, 시간대가 바뀌거나 닉네임·방문 횟수가 달라져도 같은 대사를 다시 쓸 수 있다.
     ///
     /// <para>칸: <c>{시간대}</c>(아침에→저녁에), <c>{호칭}</c>(발굴자→닉네임), <c>{호칭아}</c>(부르는 말 "발굴자"/"도윤아"), <c>{횟수}</c>("7번"),
-    /// <c>{날수}</c>(마지막 관리 "9일 만이야"·"9일 전" → 실제 날 수).</para>
+    /// <c>{날수}</c>(마지막 관리 "9일 만이야"·"9일 전" → 실제 날 수), <c>{이름}</c>(이름 짓기에서 지어 준 이름 — 뒤의 조사는 <c>{조사:이라는}</c> 칸으로 남겨
+    /// 채울 때 실제 이름의 받침에 맞게 고른다: "누리봄이라는" → "보리라는"·"별빛이라는").</para>
     ///
     /// <para>칸으로 만들 수 없는 대사는 보관하지 않는다(Slotify 가 null): 어제·사흘 전처럼 한글로 쓴 날짜, 마지막 관리가 아닌 날 수("3일 전"인데 견본은 9일),
     /// '일주일·열흘·보름·한 달·사흘'처럼 정해진 길이, "아침 일찍"처럼 시간대 뒤에 조사가 없는 말, 호칭 뒤에 조사가 바로 붙은 말("도윤이"), "세 번"처럼 한글 숫자.
@@ -56,6 +65,28 @@ namespace Jamkkaebi.Npc
         public const string AddressVocativeSlot = "{호칭아}";
         public const string CountSlot = "{횟수}";
         public const string DaysSlot = "{날수}";
+        public const string NameSlot = "{이름}";
+        public const string ThingSlot = "{닮은것}";
+
+        // 닮은 것 뒤 조사 칸 — 이름의 조사 칸과 따로 둔다(채울 때 받침을 보는 낱말이 다르다)
+        private const string ThingParticleSlotPrefix = "{것조사:";
+
+        // 이름 뒤 조사 칸 "{조사:이라는}" — 받침 있는 꼴로 적어 두고 채울 때 실제 이름에 맞는 꼴을 고른다
+        private const string ParticleSlotPrefix = "{조사:";
+
+        // 받침에 따라 꼴이 바뀌는 조사: { 받침 있을 때, 받침 없을 때 }. '으로'는 받침 ㄹ 뒤에서 '로'다
+        private static readonly string[][] NameParticles =
+        {
+            new[] { "이라는", "라는" }, new[] { "이라고", "라고" }, new[] { "이라니", "라니" }, new[] { "이라서", "라서" }, new[] { "이라면", "라면" },
+            new[] { "이에요", "예요" }, new[] { "이잖아", "잖아" }, new[] { "이구나", "구나" }, new[] { "이었어", "였어" }, new[] { "이라", "라" },
+            new[] { "이야", "야" }, new[] { "이랑", "랑" }, new[] { "이네", "네" }, new[] { "이지", "지" }, new[] { "이고", "고" }, new[] { "으로", "로" },
+            new[] { "이", "가" }, new[] { "은", "는" }, new[] { "을", "를" }, new[] { "과", "와" }, new[] { "아", "야" }
+        };
+
+        // 받침과 상관없는 조사 — 그대로 둔다
+        private static readonly string[] NameInvariantParticles = { "처럼", "같이", "보다", "까지", "부터", "한테", "에게", "에서", "에", "의", "도", "만" };
+
+        private const string NameQuotes = "'\"‘’“”";
 
         private static readonly Regex DayRef = new Regex("어제|그제|그저께|엊그제|이틀 ?전|사흘 ?전|나흘 ?전|닷새 ?전|[0-9]+ ?일 ?전|하루 ?전|지난 ?주|저번 ?주|[0-9]+ ?주", RegexOptions.CultureInvariant);
         private static readonly Regex TimeWord = new Regex("(?<![가-힣])(새벽|아침|오전|낮|저녁|밤)", RegexOptions.CultureInvariant);
@@ -77,7 +108,8 @@ namespace Jamkkaebi.Npc
         public static bool HasSlots(string line)
         {
             return !string.IsNullOrEmpty(line) && line.IndexOf('{') >= 0
-                    && (line.Contains(TimeSlot) || line.Contains(AddressSlot) || line.Contains(AddressVocativeSlot) || line.Contains(CountSlot) || line.Contains(DaysSlot));
+                    && (line.Contains(TimeSlot) || line.Contains(AddressSlot) || line.Contains(AddressVocativeSlot) || line.Contains(CountSlot) || line.Contains(DaysSlot)
+                        || line.Contains(NameSlot) || line.Contains(ThingSlot));
         }
 
         /// <summary>대사에 들어 있는 칸의 이름 ("시간대·호칭" 꼴). 없으면 빈 글.</summary>
@@ -88,6 +120,8 @@ namespace Jamkkaebi.Npc
             if (line != null && (line.Contains(AddressSlot) || line.Contains(AddressVocativeSlot))) names.Add("호칭");
             if (line != null && line.Contains(CountSlot)) names.Add("횟수");
             if (line != null && line.Contains(DaysSlot)) names.Add("날수");
+            if (line != null && line.Contains(NameSlot)) names.Add("이름");
+            if (line != null && line.Contains(ThingSlot)) names.Add("닮은것");
             return string.Join("·", names.ToArray());
         }
 
@@ -101,7 +135,32 @@ namespace Jamkkaebi.Npc
             {
                 return null;
             }
-            string text = line;
+            if (HasProtectMark(line))
+            {
+                return null;   // 아래에서 만든 칸을 가리는 글자(사용자 영역)가 대사에 있다 — 되돌릴 때 섞인다
+            }
+            // 이름(이름 짓기): 견본 이름과 뒤의 조사를 칸으로 — 다른 칸보다 먼저 (원래 이름 '밤바다'의 '밤'을 시간대로 읽지 않게)
+            string text = SlotifyName(line, sample.SpiritName);
+            if (text == null)
+            {
+                return null;
+            }
+            text = SlotifyThing(text, sample.EchoThing);
+            // 닮은 것 칸은 '닮았다'는 말로만 쓴다 — 닮음 견본은 무엇을 닮았든 한 열쇠라, 그 것에 기대는 꾸밈("내 털처럼 보송한")은 '발톱'을 닮은 이름에 채우면
+            // "내 발톱처럼 보송한"이 된다 (Copilot 리뷰). 닮은 것 뒤 가까이에 '닮'이 없으면 보관하지 않는다
+            if (!ThingOnlyResembles(text))
+            {
+                return null;
+            }
+            // 견본 이름의 조각이 칸 밖에 남으면 못 쓴다 — 닮은 것을 칸으로 바꾼 뒤에 본다. 닮은 것 전체("구름 무늬")만 칸이 되므로, 조각만 쓴 말("구름 같은 이름")은
+            // 다른 것을 닮은 이름('날개별')에 채워도 '구름'이 남는다 (CodeRabbit 리뷰 — 예전에는 닮은 것의 낱말이면 조각이어도 통과시켰다)
+            if (LeavesNameFragment(text, sample.SpiritName))
+            {
+                return null;
+            }
+            // 만든 칸은 아래의 칸 만들기가 건드리지 않게 가려 둔다 — 닉네임 '이름'이 "{이름}" 칸 속의 '이름'을 호칭으로 바꿔 "{{호칭}}"이 됐다 (CodeRabbit 리뷰)
+            var made = new List<string>();
+            text = Protect(text, made);
             // 0) 마지막 관리 날 수: 마지막 관리를 말하는 꼴에서만 견본 숫자를 칸으로 — 코드가 붙인 앞 문장("마지막 관리가 9일 전이었어"·"관리받은 지 9일이 지났어")과
             //    관리를 말하는 "9일 만에 닦아 줘서". "9일 만에 다시 만나서"·"9일 만이야"(만남의 간격)나 "9일 전에도 왔지?"(방문)는 숫자가 같아도 칸으로 만들지 않는다 —
             //    다른 날 수로 채우면
@@ -180,11 +239,60 @@ namespace Jamkkaebi.Npc
             {
                 text = NpcLineChecks.Cached("(?<![0-9])" + sample.VisitCount.Value + "(?= ?번)").Replace(text, CountSlot);
             }
+            return Unprotect(text, made);
+        }
+
+        // 닮은 것 칸("{닮은것}" + 조사)마다 뒤 여섯 글자 안(문장·다른 칸을 넘지 않음)에 '닮'이 있는지 ("내 {닮은것}{것조사:이랑} 꼭 닮았어")
+        private static readonly Regex ThingResembles = new Regex(Regex.Escape(ThingSlot) + "(?:\\{것조사:[^{}]+\\}|처럼|같이|하고)?[^.!?…~{}]{0,6}?닮", RegexOptions.CultureInvariant);
+
+        private static bool ThingOnlyResembles(string text)
+        {
+            int slots = 0;
+            for (int at = text.IndexOf(ThingSlot, StringComparison.Ordinal); at >= 0; at = text.IndexOf(ThingSlot, at + ThingSlot.Length, StringComparison.Ordinal))
+            {
+                slots++;
+            }
+            return slots == 0 || ThingResembles.Matches(text).Count == slots;
+        }
+
+        // 만든 칸을 가리는 글자: 유니코드 사용자 영역(U+E000~). 대사에 나올 일이 없고, 한글·숫자 규칙에 닿지 않는다
+        private const int ProtectMarkBase = 0xE000;
+        private const int ProtectMarkLast = 0xF8FF;
+
+        private static bool HasProtectMark(string line)
+        {
+            foreach (char c in line)
+            {
+                if (c >= ProtectMarkBase && c <= ProtectMarkLast)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static string Protect(string text, List<string> made)
+        {
+            return SlotToken.Replace(text, match =>
+            {
+                made.Add(match.Value);
+                return ((char)(ProtectMarkBase + made.Count - 1)).ToString();
+            });
+        }
+
+        private static string Unprotect(string text, List<string> made)
+        {
+            for (int i = 0; i < made.Count; i++)
+            {
+                text = text.Replace(((char)(ProtectMarkBase + i)).ToString(), made[i]);
+            }
             return text;
         }
 
         /// <summary>
-        /// 칸에 실제 서버 값을 넣어 대사를 완성한다. 대사에 있는 칸에 넣을 값이 없으면 null (그 대사는 못 쓴다).
+        /// 칸에 실제 서버 값을 넣어 대사를 완성한다. 대사에 있는 칸에 넣을 값이 없으면 null (그 대사는 못 쓴다). 모르는 조사 칸이 남아도 null — 칸 글자를 띄우지 않는다.
+        /// <para>칸은 한 번에 바꾼다: 넣은 값은 다시 읽지 않는다. 닉네임·이름은 사용자가 친 글이라 칸 모양 글자가 들 수 있다 — 칸마다 차례로 바꾸면
+        /// 닉네임 '{이름}'이 지은 이름으로, 이름 '{닮은것}'이 닮은 것 칸으로 읽혔다 (2026-12-01 점검).</para>
         /// </summary>
         public static string Fill(string template, SlotValues actual)
         {
@@ -192,41 +300,229 @@ namespace Jamkkaebi.Npc
             {
                 return template;
             }
-            string text = template;
-            if (text.Contains(TimeSlot))
+            bool missing = false;
+            string text = SlotToken.Replace(template, match =>
             {
-                if (actual == null || string.IsNullOrEmpty(actual.TimeWord))
+                string value = SlotValue(match.Value, actual);
+                missing |= value == null;
+                return value ?? match.Value;
+            });
+            return missing ? null : text;
+        }
+
+        // 대사의 칸 하나 (조사 칸은 뒤의 꼴까지)
+        private static readonly Regex SlotToken = new Regex("\\{(?:시간대|호칭아|호칭|횟수|날수|이름|닮은것|조사:[^{}]+|것조사:[^{}]+)\\}", RegexOptions.CultureInvariant);
+
+        // 칸 하나에 넣을 값. 넣을 값이 없거나 모르는 조사 칸이면 null
+        private static string SlotValue(string slot, SlotValues actual)
+        {
+            if (actual == null)
+            {
+                return null;
+            }
+            switch (slot)
+            {
+                case TimeSlot: return string.IsNullOrEmpty(actual.TimeWord) ? null : actual.TimeWord.Trim();
+                case AddressSlot: return string.IsNullOrEmpty(actual.Address) ? null : actual.Address;
+                case AddressVocativeSlot: return string.IsNullOrEmpty(actual.Address) ? null : Vocative(actual.Address);
+                case CountSlot: return actual.VisitCount.HasValue ? actual.VisitCount.Value.ToString() : null;
+                case DaysSlot: return actual.CareDays.HasValue ? actual.CareDays.Value.ToString() : null;
+                case NameSlot: return Word(actual.SpiritName);
+                case ThingSlot: return Word(actual.EchoThing);
+            }
+            if (slot.StartsWith(ParticleSlotPrefix, StringComparison.Ordinal))
+            {
+                return ParticleAfter(slot.Substring(ParticleSlotPrefix.Length, slot.Length - ParticleSlotPrefix.Length - 1), Word(actual.SpiritName));
+            }
+            if (slot.StartsWith(ThingParticleSlotPrefix, StringComparison.Ordinal))
+            {
+                return ParticleAfter(slot.Substring(ThingParticleSlotPrefix.Length, slot.Length - ThingParticleSlotPrefix.Length - 1), Word(actual.EchoThing));
+            }
+            return null;
+        }
+
+        private static string Word(string value)
+        {
+            string word = value == null ? null : value.Trim();
+            return string.IsNullOrEmpty(word) ? null : word;
+        }
+
+        // 조사 칸의 꼴(받침 있는 꼴로 적은 "이라는")을 그 낱말의 받침에 맞게. 낱말이 없거나 모르는 꼴이면 null
+        private static string ParticleAfter(string written, string word)
+        {
+            if (word == null)
+            {
+                return null;
+            }
+            foreach (string[] pair in NameParticles)
+            {
+                if (pair[0] == written)
+                {
+                    return ParticleFor(pair, FinalKind(word));
+                }
+            }
+            return null;
+        }
+
+        // 닮음 견본이 닮은 것("구름 무늬")과 뒤의 조사를 칸으로. 다른 낱말의 일부("털어놓자면"의 '털')는 닮은 것을 말한 것이 아니라 그대로 둔다 — 이름과 달리 대사를 버리지 않는다
+        private static string SlotifyThing(string line, string sampleThing)
+        {
+            string thing = sampleThing == null ? null : sampleThing.Trim();
+            if (string.IsNullOrEmpty(thing))
+            {
+                return line;
+            }
+            int kind = FinalKind(thing);
+            var particles = new List<string[]>(NameParticles);
+            particles.Sort((a, b) => ParticleFor(b, kind).Length.CompareTo(ParticleFor(a, kind).Length));
+            var text = new System.Text.StringBuilder();
+            int from = 0;
+            int at = 0;
+            while ((at = line.IndexOf(thing, at, StringComparison.Ordinal)) >= 0)
+            {
+                int next = at + thing.Length;
+                string particle = "";
+                int used = 0;
+                foreach (string[] pair in particles)
+                {
+                    string form = ParticleFor(pair, kind);
+                    if (string.CompareOrdinal(line, next, form, 0, form.Length) == 0)
+                    {
+                        particle = ThingParticleSlotPrefix + pair[0] + "}";
+                        used = form.Length;
+                        break;
+                    }
+                }
+                if (used == 0)
+                {
+                    foreach (string invariant in NameInvariantParticles)
+                    {
+                        if (string.CompareOrdinal(line, next, invariant, 0, invariant.Length) == 0)
+                        {
+                            particle = invariant;
+                            used = invariant.Length;
+                            break;
+                        }
+                    }
+                }
+                int end = next + used;
+                bool partOfWord = (at > 0 && IsHangul(line[at - 1])) || (end < line.Length && IsHangul(line[end]));
+                if (partOfWord)
+                {
+                    at = next;   // 다른 낱말의 일부 — 그대로 둔다
+                    continue;
+                }
+                text.Append(line, from, at - from).Append(ThingSlot).Append(particle);
+                from = end;
+                at = end;
+            }
+            text.Append(line, from, line.Length - from);
+            return text.ToString();
+        }
+
+        // 견본 이름과 뒤의 조사를 칸으로. 이름이 없으면 그대로. 이름이 다른 낱말에 붙었으면("새누리봄"·"누리봄스럽게"·모르는 조사) null.
+        // 이름의 일부만 남은 말("누리 정말 좋아")은 닮은 것까지 칸으로 바꾼 뒤 LeavesNameFragment 가 본다
+        private static string SlotifyName(string line, string sampleName)
+        {
+            string name = sampleName == null ? null : sampleName.Trim();
+            if (string.IsNullOrEmpty(name))
+            {
+                return line;
+            }
+            int kind = FinalKind(name);
+            var particles = new List<string[]>(NameParticles);
+            particles.Sort((a, b) => ParticleFor(b, kind).Length.CompareTo(ParticleFor(a, kind).Length));
+            var text = new System.Text.StringBuilder();
+            int from = 0;
+            int at;
+            while ((at = line.IndexOf(name, from, StringComparison.Ordinal)) >= 0)
+            {
+                if (at > 0 && IsHangul(line[at - 1]))
                 {
                     return null;
                 }
-                text = text.Replace(TimeSlot, actual.TimeWord.Trim());
-            }
-            if (text.Contains(AddressSlot) || text.Contains(AddressVocativeSlot))
-            {
-                if (actual == null || string.IsNullOrEmpty(actual.Address))
+                int next = at + name.Length;
+                string quote = next < line.Length && NameQuotes.IndexOf(line[next]) >= 0 ? line[next].ToString() : "";
+                next += quote.Length;
+                string particle = "";
+                int used = 0;
+                foreach (string[] pair in particles)
+                {
+                    string form = ParticleFor(pair, kind);
+                    if (string.CompareOrdinal(line, next, form, 0, form.Length) == 0)
+                    {
+                        particle = ParticleSlotPrefix + pair[0] + "}";
+                        used = form.Length;
+                        break;
+                    }
+                }
+                if (used == 0)
+                {
+                    foreach (string invariant in NameInvariantParticles)
+                    {
+                        if (string.CompareOrdinal(line, next, invariant, 0, invariant.Length) == 0)
+                        {
+                            particle = invariant;
+                            used = invariant.Length;
+                            break;
+                        }
+                    }
+                }
+                int end = next + used;
+                if (end < line.Length && IsHangul(line[end]))
                 {
                     return null;
                 }
-                text = text.Replace(AddressSlot, actual.Address);
-                text = text.Replace(AddressVocativeSlot, Vocative(actual.Address));
+                text.Append(line, from, at - from).Append(NameSlot).Append(quote).Append(particle);
+                from = end;
             }
-            if (text.Contains(CountSlot))
+            text.Append(line, from, line.Length - from);
+            return text.ToString();
+        }
+
+        // 칸 밖에 견본 이름의 두 글자 조각이 남았는지 ("누리 정말 좋아" — 채우면 견본의 조각이 남는다)
+        private static bool LeavesNameFragment(string text, string sampleName)
+        {
+            string name = sampleName == null ? null : sampleName.Trim();
+            if (string.IsNullOrEmpty(name))
             {
-                if (actual == null || !actual.VisitCount.HasValue)
-                {
-                    return null;
-                }
-                text = text.Replace(CountSlot, actual.VisitCount.Value.ToString());
+                return false;
             }
-            if (text.Contains(DaysSlot))
+            string outside = SlotToken.Replace(text, "");
+            for (int i = 0; i + 1 < name.Length; i++)
             {
-                if (actual == null || !actual.CareDays.HasValue)
+                if (IsHangul(name[i]) && IsHangul(name[i + 1]) && outside.Contains(name.Substring(i, 2)))
                 {
-                    return null;
+                    return true;
                 }
-                text = text.Replace(DaysSlot, actual.CareDays.Value.ToString());
             }
-            return text;
+            return false;
+        }
+
+        // 이름 끝 글자의 받침: 0 = 없음, 1 = 있음, 2 = ㄹ. 숫자는 읽는 소리로(1 일·3 삼·6 육·7 칠·8 팔·0 영), 영문 등은 받침 없음으로 본다
+        private static int FinalKind(string word)
+        {
+            char last = word[word.Length - 1];
+            if (IsHangul(last))
+            {
+                int final = (last - 0xAC00) % 28;
+                return final == 0 ? 0 : final == 8 ? 2 : 1;
+            }
+            switch (last)
+            {
+                case '1': case '7': case '8': return 2;
+                case '0': case '3': case '6': return 1;
+                default: return 0;
+            }
+        }
+
+        private static string ParticleFor(string[] pair, int kind)
+        {
+            if (kind == 0)
+            {
+                return pair[1];
+            }
+            return kind == 2 && pair[0] == "으로" ? "로" : pair[0];
         }
 
         /// <summary>부르는 말: '발굴자'는 그대로, 닉네임은 받침에 따라 '아'·'야'를 붙인다 ("도윤아", "하늘아", "미소야").</summary>

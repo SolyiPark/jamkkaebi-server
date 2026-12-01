@@ -94,12 +94,25 @@ public static class Program
         CheckVer8Greetings(forbidden, personas);
         CheckVer8Rules(forbidden, personas, actions, lines);
         CheckVer9Rules(forbidden, personas, actions, lines);
+        CheckNaming(forbidden, personas, actions, lines);
+        CheckNamingCache(forbidden, personas, actions, lines);
+        CheckNamingRound5(forbidden, personas, actions, lines);
+        CheckNamingReview(forbidden, personas);
+        CheckNamingCodeRabbit(forbidden, personas);
+        CheckNamingCopilot(forbidden, personas);
+        CheckAwaken(forbidden, personas, actions, lines);
         if (args.Length > 3 && args[3] == "--live-store")
         {
             int liveRepeat;
             CheckLiveStore(forbidden, personas, actions, lines, scenes, labels,
                     args.Length > 4 ? args[4] : "http://127.0.0.1:1234", args.Length > 5 ? args[5] : "kanana-1.5-2.1b-instruct-2505",
                     args.Length > 6 && int.TryParse(args[6], out liveRepeat) ? Math.Max(1, liveRepeat) : 3);
+        }
+        else if (args.Length > 3 && args[3] == "--live-name")
+        {
+            CheckLiveName(forbidden, personas, actions, lines,
+                    args.Length > 4 ? args[4] : "http://127.0.0.1:1234", args.Length > 5 ? args[5] : "google/gemma-4-e2b",
+                    args.Skip(6).Contains("--format"), !args.Skip(6).Contains("--no-prefetch"));
         }
         else if (args.Length > 3 && args[3] == "--live")
         {
@@ -4508,7 +4521,8 @@ public static class Program
             string label = (string)sample["label"], line = (string)sample["line"], want = (string)sample["want"];
             string call = sample.ContainsKey("call") ? (string)sample["call"] : null;
             bool noRecord = sample.ContainsKey("noRecord");
-            string got = sample.ContainsKey("oneSentence") ? NpcLineChecks.KeepOneSentence(line, (bool)sample["needsAsk"]) : noRecord ? NpcLineChecks.NormalizeSpeech(line, label, null, null, null, null, "발굴자", true)
+            string got = sample.ContainsKey("self") ? NpcLineChecks.NormalizeSpeech(line, label, (string)sample["self"])
+                    : sample.ContainsKey("oneSentence") ? NpcLineChecks.KeepOneSentence(line, (bool)sample["needsAsk"]) : noRecord ? NpcLineChecks.NormalizeSpeech(line, label, null, null, null, null, "발굴자", true)
                     : call == null ? NpcLineChecks.NormalizeSpeech(line, label) : NpcLineChecks.NormalizeSpeech(line, label, null, null, null, null, call);
             if (got == want)
             {
@@ -4553,6 +4567,7 @@ public static class Program
                 case "recallFragment": got = NpcLineChecks.FixRecallFragment(line); break;
                 case "pronouns": got = NpcLineChecks.DropPlayerReference(NpcLineChecks.PlayerPronounsToName(line, arg), arg); break;
                 case "callPlain": got = NpcLineChecks.CallPlain(line, arg, 15 + NpcOutputValidator.LengthTolerance) ?? ""; break;
+                case "selfName": got = NpcLineChecks.ContainsSelfName(line, arg) ? "true" : "false"; break;
                 default: got = "(알 수 없는 함수 " + fn + ")"; break;
             }
             if (got == want)
@@ -5059,6 +5074,866 @@ public static class Program
         }
         Console.WriteLine("구성기 요청: SLM 대사 " + builtSlm + "/" + built);
         Check(builtSlm > 0, "구성기가 만든 요청으로도 SLM 대사가 나옴");
+        backend.Dispose();
+    }
+
+    // ---------- 이름 짓기 반응: 미리 만들어 두기 (2026-11-30) ----------
+    // 다른 반응처럼 칸 있는 대사로 미리 만든다: 견본 이름으로 만든 대사의 이름을 {이름} 칸으로(뒤의 조사는 받침에 맞게 다시 고른다), 열쇠는 이름을 빼고 바뀐 꼴·거리만
+    private static void CheckNamingCache(ForbiddenCatalog forbidden, PersonaCatalog personas, ActionCatalog actions, DefaultLineCatalog lines)
+    {
+        Console.WriteLine("=== 이름 짓기 반응: 미리 만들어 두기 ===");
+        var filter = new NpcLineFilter(forbidden);
+
+        // 칸: 견본 이름 → {이름}, 뒤의 조사는 실제 이름의 받침에 맞춘다
+        var sample = new SlotValues { Address = NpcAddress.Stranger, SpiritName = "누리봄" };
+        string[][] round =
+        {
+            new[] { "누리봄이라는 이름, 정말 좋아.", "보리", "보리라는 이름, 정말 좋아." },
+            new[] { "누리봄이라는 이름, 정말 좋아.", "별빛", "별빛이라는 이름, 정말 좋아." },
+            new[] { "누리봄이라는 이름, 정말 좋아.", "Luna", "Luna라는 이름, 정말 좋아." },
+            new[] { "누리봄이 마음에 들어!", "보리", "보리가 마음에 들어!" },
+            new[] { "누리봄이 마음에 들어!", "하늘결", "하늘결이 마음에 들어!" },
+            new[] { "'누리봄', 정말 좋아.", "보리", "'보리', 정말 좋아." },
+            new[] { "누리봄은 정말 예쁜 이름이야.", "보리", "보리는 정말 예쁜 이름이야." },
+            new[] { "누리봄으로 자주 불러 줄래?", "하늘결", "하늘결로 자주 불러 줄래?" },
+            new[] { "누리봄으로 자주 불러 줄래?", "보리", "보리로 자주 불러 줄래?" },
+            new[] { "누리봄으로 자주 불러 줄래?", "별빛", "별빛으로 자주 불러 줄래?" },
+            new[] { "누리봄을 잊지 않을게.", "보리", "보리를 잊지 않을게." },
+            new[] { "누리봄도 좋아.", "보리", "보리도 좋아." },
+            new[] { "정말 마음에 드는 이름이야.", "보리", "정말 마음에 드는 이름이야." },
+        };
+        foreach (string[] r in round)
+        {
+            string slotted = NpcLineSlots.Slotify(r[0], sample);
+            string filled = slotted == null ? null : NpcLineSlots.Fill(slotted, new SlotValues { Address = NpcAddress.Stranger, SpiritName = r[1] });
+            Check(filled == r[2] && (r[0].Contains("누리봄") == (slotted != null && slotted.Contains(NpcLineSlots.NameSlot))),
+                    "이름 칸: '" + r[0] + "' → " + slotted + " → '" + r[1] + "' → " + filled);
+        }
+        foreach (string unsafeLine in new[] { "누리봄스럽게 귀여워.", "누리 정말 좋아.", "새누리봄이야.", "누리봄이라니까 좋아." })
+        {
+            Check(NpcLineSlots.Slotify(unsafeLine, sample) == null, "칸으로 만들 수 없는 대사는 보관하지 않음 (이름이 다른 낱말에 붙음·이름의 일부만 남음): " + unsafeLine);
+        }
+        Check(NpcLineSlots.Fill(NpcLineSlots.Slotify("누리봄이 좋아.", sample), new SlotValues { Address = NpcAddress.Stranger }) == null, "넣을 이름이 없으면 그 대사는 못 씀");
+        var noBatchim = new SlotValues { Address = NpcAddress.Stranger, SpiritName = "묘작이" };
+        Check(NpcLineSlots.Fill(NpcLineSlots.Slotify("묘작이라는 이름도 좋아.", noBatchim), new SlotValues { Address = NpcAddress.Stranger, SpiritName = "구름결" }) == "구름결이라는 이름도 좋아.",
+                "받침 없는 견본('묘작이라는')도 조사를 읽어 받침 있는 이름에 맞춤");
+        Check(NpcLineSlots.SlotNames("{이름}" + "도 좋아") == "이름", "칸 이름에 '이름'");
+
+        // 미리 만들 요청: 이름 짓기 화면을 열 때 — 상황별 하나 (견본 수는 CheckNamingRound5 가 본다)
+        var builder = new NpcContextBuilder(personas) { NameFilter = filter };
+        NpcContextInput noPersona = Owner(1, NpcInputs.Tap, "CLEAR", 2);
+        noPersona.PreviousSpiritName = "금동이";
+        Check(builder.PrefetchNamingTemplates(noPersona).Count == 0, "페르소나 없는 도깨비는 미리 만들지 않음 (늘 기본 대사)");
+
+        // 같은 열쇠: 실제 이름·닉네임이 달라도 바뀐 꼴·거리가 같으면 같은 견본을 쓴다
+        NpcContextInput shown = Owner(6, NpcInputs.Tap, "CLEAR", 2);
+        shown.PreviousSpiritName = "밤바다";
+        List<ReactionRequest> templates = builder.PrefetchNamingTemplates(shown);
+        Func<string, NpcContextInput> real = name =>
+        {
+            NpcContextInput input = Naming(6, name, "밤바다");
+            input.Nickname = "도윤";
+            input.CareCount = 14;
+            return input;
+        };
+        Check(NpcLineCache.TemplateKeyOf(builder.Build(real("까망이")).Request) == NpcLineCache.TemplateKeyOf(templates[0])
+                && NpcLineCache.TemplateKeyOf(builder.Build(real("Luna")).Request) == NpcLineCache.TemplateKeyOf(templates[0])
+                && NpcLineCache.TemplateKeyOf(builder.Build(real("보리")).Request) == NpcLineCache.TemplateKeyOf(templates[0])          // 짧음도 보통 견본
+                && NpcLineCache.TemplateKeyOf(builder.Build(real("새하얀눈송이")).Request) == NpcLineCache.TemplateKeyOf(templates[0])  // 긺도
+                && NpcLineCache.TemplateKeyOf(builder.Build(real("몽몽이")).Request) == NpcLineCache.TemplateKeyOf(templates[0])        // 되풀이도
+                && NpcLineCache.TemplateKeyOf(builder.Build(real("도윤이별")).Request) == NpcLineCache.TemplateKeyOf(templates[1]),
+                "실제 이름이 와도 같은 꼴·거리면 같은 견본 열쇠 (이름·닉네임·친밀도는 열쇠에 없다)");
+
+        // 요청 관리자까지: 견본으로 미리 만든 대사를 실제 이름으로 채워 모델 없이 바로 띄운다
+        var validator = new NpcOutputValidator(filter, personas);
+        var assembler = new PromptAssembler(personas, actions);
+        var backend = new FakeBackend { Reply = "{\"line\":\"누리봄이라는 이름, 정말 마음에 들어.\"}" };
+        var slm = new SlmReactionGenerator(backend, assembler, validator);
+        slm.LoadAsync(CancellationToken.None).Wait();
+        var rule = new RuleBasedReactionGenerator(lines, new Random(7));
+        var manager = new NpcRequestManager(slm, rule) { SlmTimeout = TimeSpan.FromSeconds(5), PrefetchTimeout = TimeSpan.FromSeconds(5), PrefetchIdleDelay = TimeSpan.Zero };
+        manager.PrefetchTemplate(templates[0], 1);
+        WaitPrefetch(manager);
+        Check(backend.LastPrompt != null && backend.LastPrompt.User.Contains("받은 이름: 누리봄"), "미리 만들 때는 견본 이름으로 프롬프트를 만든다");
+        int calls = backend.Calls;
+        NpcResponse served = Ask(manager, builder.Build(real("까망이")).Request);
+        Check(NpcRequestManager.IsPrefetched(served) && served.Reaction.Line == "까망이라는 이름, 정말 마음에 들어." && backend.Calls == calls,
+                "실제 이름이 오면 미리 만든 대사의 칸을 채워 모델 없이 바로 ← " + (served.Reaction != null ? served.Reaction.Line : "") + " / " + served.Note + " / 모델 " + (backend.Calls - calls) + "번");
+        // 닉네임이 든 이름(owner): 견본 닉네임·견본 이름으로 만들어 두고, 실제 닉네임이 든 실제 이름을 칸에 넣어 바로 띄운다 — 친밀하든 아니든
+        // (친밀하지 않으면 '발굴자'로 부르는데, 칸을 채운 대사 안의 이름에 닉네임이 들어 있어도 호칭 규칙을 어긴 것이 아니다 — 이름이다)
+        Check(templates[1].Nickname == "다온" && templates[1].FindFact(NpcFactKeys.SpiritName) == "다온별" && !templates[1].Familiar,
+                "닉네임 든 이름 견본: 견본 닉네임 '다온' + 견본 이름 '다온별', 친밀하지 않음('발굴자')");
+        backend.Reply = "{\"line\":\"다온별, 네 이름이 들어 있어서 더 좋아.\"}";
+        manager.PrefetchTemplate(templates[1], 1);
+        WaitPrefetch(manager);
+        Check(manager.Cache.TemplateCount(templates[1]) == 1, "닉네임 든 이름의 대사를 칸 있는 대사로 보관");
+        // 두 번째는 첫머리가 다른 대사로 다시 채운다 — 같거나 앞 10글자가 같으면 방금 띄운 대사와 겹쳐 꺼내지 않는다(맞는 동작)
+        string[][] ownerRounds = { new[] { "2", "", "도윤이별, 네 이름이 들어 있어서 더 좋아." }, new[] { "14", "와, 다온별! 네 이름이 들어가서 설레.", "와, 도윤이별! 네 이름이 들어가서 설레." } };
+        foreach (string[] ownerRound in ownerRounds)
+        {
+            int care = int.Parse(ownerRound[0]);
+            NpcContextInput ownerReal = Naming(6, "도윤이별", "밤바다");
+            ownerReal.Nickname = "도윤";
+            ownerReal.CareCount = care;
+            ReactionRequest ownerRequest = builder.Build(ownerReal).Request;
+            if (ownerRound[1].Length > 0)
+            {
+                backend.Reply = "{\"line\":\"" + ownerRound[1] + "\"}";
+                manager.PrefetchTemplate(templates[1], 1);
+                WaitPrefetch(manager);
+            }
+            int ownerCalls = backend.Calls;
+            NpcResponse ownerServed = Ask(manager, ownerRequest);
+            Check(NpcRequestManager.IsPrefetched(ownerServed) && ownerServed.Reaction.Line == ownerRound[2] && backend.Calls == ownerCalls,
+                    "닉네임 든 이름도 칸을 채워 모델 없이 바로 (관리 " + care + "번, 친밀 " + ownerRequest.Familiar + ") ← "
+                    + (ownerServed.Reaction != null ? ownerServed.Reaction.Line : "") + " / " + ownerServed.Note + " / 모델 " + (backend.Calls - ownerCalls) + "번");
+        }
+
+        // 닮음 거리: 닮은 것마다 견본('구름솜' → 구름 무늬)으로 만들어 두고, 같은 것을 닮은 실제 이름('구름이')을 칸에 넣어 바로 띄운다
+        var echoSample = new SlotValues { Address = NpcAddress.Stranger, SpiritName = "구름솜", EchoThing = "구름 무늬" };
+        string echoSlotted = NpcLineSlots.Slotify("구름솜이라는 이름, 내 구름 무늬랑 꼭 닮았어.", echoSample);
+        Check(echoSlotted != null && NpcLineSlots.Fill(echoSlotted, new SlotValues { Address = NpcAddress.Stranger, SpiritName = "구름이", EchoThing = "구름 무늬" }) == "구름이라는 이름, 내 구름 무늬랑 꼭 닮았어.",
+                "닮은 것의 낱말('구름')은 견본 이름의 조각으로 보지 않음 ← " + echoSlotted);
+        Check(NpcLineSlots.Slotify("구름솜이라는 이름, 내 구름 무늬랑 꼭 닮았어.", new SlotValues { Address = NpcAddress.Stranger, SpiritName = "구름솜" }) == null,
+                "전제: 닮은 것을 모르면 '구름'을 견본 이름의 조각으로 보아 보관하지 않는다");
+        // 닮은 것 전체("구름 무늬")가 아닌 조각('구름')만 남은 말은 보관하지 않는다 — '날개'를 닮은 이름에 채워도 '구름'이 남는다 (CodeRabbit 리뷰, 예전에는 통과시켰다)
+        Check(NpcLineSlots.Slotify("구름 정말 좋아.", echoSample) == null && NpcLineSlots.Slotify("름솜 정말 좋아.", echoSample) == null,
+                "닮은 것의 조각('구름')만 남은 말도, 닮은 것에 없는 조각('름솜')도 거름");
+        NpcContextInput cloudScreen = Owner(5, NpcInputs.Tap, "CLEAR", 2);
+        cloudScreen.PreviousSpiritName = "구름결";
+        // 닮음 견본은 도깨비마다 하나 — 구름결은 '날개솜'(날개)으로 만들고, 닮은 것 칸으로 구름 무늬를 닮은 이름에도 쓴다
+        ReactionRequest cloudTemplate = builder.PrefetchNamingTemplates(cloudScreen).First(t => t.FindFact(NpcFactKeys.NameHook) == NpcNaming.HookEcho);
+        NpcContextInput cloudReal = Naming(5, "구름이", "구름결");
+        cloudReal.Nickname = "도윤";
+        ReactionRequest cloudRequest = builder.Build(cloudReal).Request;
+        Check(NpcLineCache.TemplateKeyOf(cloudRequest) == NpcLineCache.TemplateKeyOf(cloudTemplate), "같은 것을 닮은 실제 이름은 그 견본의 열쇠");
+        backend.Reply = "{\"line\":\"" + cloudTemplate.FindFact(NpcFactKeys.SpiritName) + ", 내 " + cloudTemplate.FindFact(NpcFactKeys.NameEcho) + "랑 꼭 닮아서 좋아.\"}";
+        manager.PrefetchTemplate(cloudTemplate, 1);
+        WaitPrefetch(manager);
+        int cloudCalls = backend.Calls;
+        NpcResponse cloudServed = Ask(manager, cloudRequest);
+        Check(NpcRequestManager.IsPrefetched(cloudServed) && cloudServed.Reaction.Line == "구름이, 내 구름 무늬랑 꼭 닮아서 좋아." && backend.Calls == cloudCalls,
+                "닮음 거리도 칸을 채워 모델 없이 바로 ← " + (cloudServed.Reaction != null ? cloudServed.Reaction.Line : "") + " / " + cloudServed.Note + " / 모델 " + (backend.Calls - cloudCalls) + "번");
+
+        // 꺼낼 때 지금 규칙으로 다시 검사한다 — 실제 이름을 넣은 대사가 걸리면(되돌림의 반가운 인사 등) 버리고 그 자리에서 만든다
+        backend.Reply = "{\"line\":\"원래 이름도 반가워!\"}";
+        NpcContextInput renameNow = Owner(6, NpcInputs.Tap, "CLEAR", 2);
+        renameNow.PreviousSpiritName = "까망이";
+        ReactionRequest restoreTemplate = builder.PrefetchNamingTemplates(renameNow).Last();
+        manager.PrefetchTemplate(restoreTemplate, 1);
+        WaitPrefetch(manager);
+        Check(manager.Cache.TemplateCount(restoreTemplate) == 0, "검사에 걸리는 대사(되돌림의 반가운 인사)는 미리 만들어도 보관하지 않음");
+
+        // 쓴 만큼 다시 만들기: 이름 짓기도 다른 반응처럼 채운다
+        backend.Reply = "{\"line\":\"누리봄이라는 이름, 정말 고마워.\"}";
+        var refilling = new NpcRequestManager(slm, rule) { SlmTimeout = TimeSpan.FromSeconds(5), PrefetchTimeout = TimeSpan.FromSeconds(5), PrefetchIdleDelay = TimeSpan.Zero, RefillAfterUse = true };
+        ReactionRequest onTheSpot = builder.Build(real("보리")).Request;
+        // 그 자리의 대사와 다시 만든 대사가 다르게 (같으면 방금 띄운 대사와 겹쳐 보관하지 않는다 — 맞는 동작)
+        backend.Replies.Enqueue("{\"line\":\"보리라는 이름, 정말 고마워.\"}");
+        backend.Replies.Enqueue("{\"line\":\"보리, 정말 예쁜 이름이야!\"}");
+        Ask(refilling, onTheSpot);
+        WaitPrefetch(refilling);
+        Check(refilling.Cache.TemplateCount(builder.Build(real("다솜")).Request) > 0, "그 자리에서 만든 뒤 같은 꼴·거리의 칸 있는 대사를 채워 둠 (다음에 짓는 짧은 이름이 바로 쓴다)");
+    }
+
+    // ---------- 2026-11-30 Kanana 시험 다섯째 판 반영: 어색한 이름 대사 · 상황별 견본 하나 ----------
+    // CodeRabbit 리뷰 (2026-12-01, 이름 짓기 PR): 길이는 띄울 대사로 · 이름 짓기 검사는 이름을 가린 대사로 · 닮은 것의 조각은 칸 밖에 남기지 않음 ·
+    // 만든 칸을 다음 칸 만들기가 건드리지 않음 · 견본 이름이 지금 이름과 같으면 다른 견본
+    private static void CheckNamingCodeRabbit(ForbiddenCatalog forbidden, PersonaCatalog personas)
+    {
+        Console.WriteLine("=== 이름 짓기 반응: CodeRabbit 리뷰 ===");
+        var filter = new NpcLineFilter(forbidden);
+        var builder = new NpcContextBuilder(personas) { NameFilter = filter };
+        Func<string, string> json = line => "{\"line\":\"" + line + "\"}";
+
+        // ① 길이는 화면에 띄울 대사로 잰다. 자리 표시('도래솔' 3자)보다 짧은 이름('보리')은 가린 대사가 더 길어, 제한에 딱 맞는 대사가 TooLong 으로 거절됐다
+        var validator = new NpcOutputValidator(filter, personas);
+        validator.MaxChars[NpcInputs.Name] = 20;
+        int limit = validator.LimitFor(NpcInputs.Name) + NpcOutputValidator.LengthTolerance;
+        ReactionRequest bori = builder.Build(Naming(5, "보리", "구름결")).Request;
+        string head = "보리라는 이름이 ", tail = "정말 마음에 쏙 들어!";
+        string fill = "";
+        string[] threes = { "아주 ", "무척 ", "너무 ", "진짜 " };
+        string[] twos = { "참 ", "꽤 " };
+        for (int t = 0; t <= threes.Length && fill.Length == 0; t++)
+        {
+            for (int w = 0; w <= twos.Length; w++)
+            {
+                string candidate = string.Concat(threes.Take(t)) + string.Concat(twos.Take(w));
+                if ((head + candidate + tail).Length == limit)
+                {
+                    fill = candidate;
+                    break;
+                }
+            }
+        }
+        string exact = head + fill + tail;
+        Check(exact.Length == limit, "전제: 말풍선 제한에 딱 맞는 대사 (" + exact.Length + "/" + limit + "자) " + exact);
+        OutputCheck fits = validator.Check(json(exact), bori);
+        Check(fits.IsValid && fits.Line == exact, "짧은 이름이 든, 제한에 딱 맞는 대사는 통과 ← " + fits.Problem + " " + fits.Detail + " / " + fits.Line);
+        OutputCheck over = validator.Check(json(head + "꼭 " + fill + tail), bori);
+        Check(!over.IsValid && over.Problem == OutputProblem.TooLong, "띄울 대사가 제한을 넘으면 여전히 TooLong ← " + over.Problem + " " + over.Line);
+
+        // ①-1 자르기도 띄울 대사로 한다: 긴 이름('하얀별빛나래구름이' 9자)을 가리면 대사가 짧아져, 화면에서는 잘려 나갈 둘째 문장("저리 가.")까지 남아
+        //      Forbidden 으로 거절됐다 — 첫 문장은 말풍선(45자)에 들어가는데 (CodeRabbit 리뷰, NormalizeSpeech 끔)
+        var plain = new NpcOutputValidator(filter, personas) { NormalizeSpeech = false };
+        ReactionRequest longName = builder.Build(Naming(8, "하얀별빛나래구름이", "하얀별빛나래")).Request;
+        string firstSentence = "하얀별빛나래구름이라는 이름이 정말 포근하고 예쁘고 아주 마음에 쏙 들어.";
+        int shownMax = plain.LimitFor(NpcInputs.Name) + NpcOutputValidator.LengthTolerance;
+        Check(firstSentence.Length <= shownMax && (firstSentence + " 저리 가.").Length > shownMax, "전제: 첫 문장만 말풍선에 들어감 (" + firstSentence.Length + "/" + shownMax + "자)");
+        OutputCheck cut = plain.Check(json(firstSentence + " 저리 가."), longName);
+        Check(cut.IsValid && cut.Line == firstSentence, "띄울 대사로 잘라 화면에 남는 첫 문장만 검사 ← " + cut.Problem + " " + cut.Detail + " / " + cut.Line);
+        Expect(plain, json("하얀별빛나래구름이, 저리 가."), longName, OutputProblem.Forbidden, "화면에 남는 해로운 말은 그대로 거름");
+
+        // ② 이름 짓기 검사는 이름을 가린 대사로 본다 — 지은 이름이 할 일 옮김('설레는마음')·상대의 이름('네이름')으로 읽혔다. 이름 밖의 모델의 말은 그대로 거른다
+        var strict = new NpcOutputValidator(filter, personas);
+        foreach (string name in new[] { "설레는마음", "네이름" })
+        {
+            ReactionRequest request = builder.Build(Naming(5, name, "구름결")).Request;
+            Check(NpcNaming.SpokenName(request) == name, "전제: '" + name + "'도 부르는 이름");
+            OutputCheck check = strict.Check(json(name + ", 정말 마음에 들어."), request);
+            Check(check.IsValid && check.Line.Contains(name), "지은 이름 '" + name + "'은 이름 짓기 검사에 걸리지 않음 ← " + check.Problem + " " + check.Detail);
+        }
+        Expect(strict, json("보리를 받아 설레는 마음이야."), bori, OutputProblem.TaskCopy, "모델이 쓴 '설레는 마음'은 그대로 거름");
+        Expect(strict, json("네 이름이 정말 마음에 들어."), bori, OutputProblem.WrongSubject, "모델이 쓴 '네 이름'은 그대로 거름");
+        Check(NpcNaming.AwkwardIn("설레는마음이라는 이름, 마음에 들어.", "설레는마음", false) == null, "기본 대사 검사(AwkwardIn)도 이름을 가리고 봄");
+
+        // ③ 닮은 것의 조각은 칸 밖에 남기지 않는다: 닮은 것 전체("구름 무늬")만 칸이 되므로 "구름 같은 이름"을 보관하면 '날개'를 닮은 이름에도 '구름'이 남는다
+        var echoSample = new SlotValues { SpiritName = "구름솜", EchoThing = "구름 무늬" };
+        Check(NpcLineSlots.Slotify("구름솜, 구름 같은 이름이라 좋아.", echoSample) == null, "닮은 것의 조각만 쓴 말은 보관하지 않음");
+        string whole = NpcLineSlots.Slotify("구름솜, 내 구름 무늬랑 꼭 닮아서 좋아.", echoSample);
+        Check(whole == "{이름}, 내 {닮은것}{것조사:이랑} 꼭 닮아서 좋아.", "닮은 것 전체를 쓴 말은 그대로 칸으로 ← " + whole);
+
+        // ④ 만든 칸은 뒤의 칸 만들기가 건드리지 않는다: 닉네임 '이름'·'조사'가 "{이름}"·"{조사:…}" 칸 속 글자를 호칭으로 바꿨다. 칸 밖의 닉네임은 그대로 호칭 칸으로
+        foreach (string nickname in new[] { "이름", "조사" })
+        {
+            string slotted = NpcLineSlots.Slotify("보리라니, 정말 좋아.", new SlotValues { SpiritName = "보리", Address = nickname });
+            Check(slotted == "{이름}{조사:이라니}, 정말 좋아.", "닉네임 '" + nickname + "'이 만든 칸을 건드리지 않음 ← " + slotted);
+        }
+        string called = NpcLineSlots.Slotify("이름아, 보리라니 정말 좋아.", new SlotValues { SpiritName = "보리", Address = "이름" });
+        Check(called == "{호칭아}, {이름}{조사:이라니} 정말 좋아.", "칸 밖의 닉네임은 호칭 칸으로 ← " + called);
+        Check(NpcLineSlots.Slotify("보리" + (char)0xE000 + "라니, 좋아.", new SlotValues { SpiritName = "보리" }) == null, "칸을 가리는 글자(사용자 영역)가 든 대사는 보관하지 않음");
+
+        // ⑤ 견본 이름이 지금 이름과 같으면 같은 거리의 다른 견본을 쓴다 — 같은 이름은 '그대로'(반응 없음)라 그 상황의 견본이 빠졌다
+        foreach (string current in new[] { "누리봄", "다온별" })
+        {
+            NpcContextInput screen = Owner(5, NpcInputs.Tap, "CLEAR", 2);
+            screen.PreviousSpiritName = current;
+            List<ReactionRequest> made = builder.PrefetchNamingTemplates(screen);
+            Check(made.Any(r => r.FindFact(NpcFactKeys.NameChange) == NpcNaming.Rename && r.FindFact(NpcFactKeys.NameHook) == null),
+                    "지금 이름이 '" + current + "'여도 보통 견본이 있음 ← " + string.Join(",", made.Select(r => r.FindFact(NpcFactKeys.SpiritName)).ToArray()));
+            Check(made.Any(r => r.FindFact(NpcFactKeys.NameHook) == NpcNaming.HookOwner), "지금 이름이 '" + current + "'여도 닉네임 견본이 있음");
+            Check(made.All(r => r.FindFact(NpcFactKeys.SpiritName) != current), "견본 이름은 지금 이름과 다름");
+        }
+    }
+
+    // Copilot 리뷰 (2026-12-01, 이름 짓기 PR): 닮음 견본은 어떤 것에도 맞는 말만 · 자리 표시는 호칭 검사에서 뺌 · 말로 하는 감탄('신난다!')·이름 알리기('보리야!')·
+    // 가까운 '더'는 통과 · 닮은 것을 가리키는 말은 이름이 아님 · 버린 문장은 보지 않음 · 부호 든 이름을 자르지 않음
+    private static void CheckNamingCopilot(ForbiddenCatalog forbidden, PersonaCatalog personas)
+    {
+        Console.WriteLine("=== 이름 짓기 반응: Copilot 리뷰 ===");
+        var filter = new NpcLineFilter(forbidden);
+        var builder = new NpcContextBuilder(personas) { NameFilter = filter };
+        var validator = new NpcOutputValidator(filter, personas);
+        Func<string, string> json = line => "{\"line\":\"" + line + "\"}";
+        OutputProblem ignored;
+
+        // ① 닮음 견본은 닮은 것이 무엇이든 맞는 말만 보관한다: "내 털처럼 보송한 이름이야"는 '발톱'을 닮은 이름에 채우면 "내 발톱처럼 보송한"이 된다
+        var furSample = new SlotValues { SpiritName = "털솜", EchoThing = "털" };
+        Check(NpcLineSlots.Slotify("털솜, 내 털처럼 보송한 이름이야.", furSample) == null, "닮은 것에 기대는 꾸밈('털처럼 보송한')은 보관하지 않음");
+        string resemble = NpcLineSlots.Slotify("털솜, 내 털이랑 꼭 닮았어.", furSample);
+        Check(resemble == "{이름}, 내 {닮은것}{것조사:이랑} 꼭 닮았어.", "닮았다는 말은 어떤 것에도 맞아 보관 ← " + resemble);
+
+        // ② 자리 표시('도래솔')는 호칭 검사에서 뺀다 — 닉네임 '도래'가 자리 표시 속에 있어 친밀하지 않은데 닉네임으로 불렀다고 거절됐다. 자리 표시 밖의 닉네임은 그대로 거른다
+        NpcContextInput dorae = Naming(5, "보리", "구름결");
+        dorae.Nickname = "도래";
+        ReactionRequest doraeRequest = builder.Build(dorae).Request;
+        Check(!doraeRequest.Familiar, "전제: 친밀하지 않은 상대");
+        OutputCheck doraeCheck = validator.Check(json("보리라는 이름, 정말 마음에 들어."), doraeRequest);
+        Check(doraeCheck.IsValid, "닉네임 '도래'와 자리 표시가 겹쳐도 통과 ← " + doraeCheck.Problem + " " + doraeCheck.Detail);
+        Check(NpcLineChecks.AddressContradiction(NpcNaming.Placeholder + "라는 이름이야.", "도래", false) == null
+                && NpcLineChecks.AddressContradiction(NpcNaming.Placeholder + "라는 이름이야, 도래.", "도래", false) != null, "자리 표시 밖의 닉네임은 그대로 거름");
+
+        // ③ 말로 하는 감탄(해라체 + 느낌표)은 설명문이 아니다. 마침표로 끝나는 설명("설렘을 느낀다.")은 그대로 거른다
+        foreach (string spoken in new[] { "와, 신난다!", "새 이름이라 설렌다!" })
+        {
+            Check(NpcNaming.NarrationIn(spoken) == null, "말로 하는 감탄은 통과: " + spoken);
+        }
+        Check(NpcNaming.NarrationIn("맴돌며 설렘을 느낀다.") != null && NpcNaming.NarrationIn("이 이름 정말 좋아한다.") != null, "설명문은 그대로 거름");
+
+        // ④ 이름을 알리는 말("내 이름은 보리야!" — '야'는 이다)은 부르는 말이 아니다. 받침 있는 이름("별빛이야")과 같게. 자기를 부르는 말은 그대로 거른다
+        foreach (string announce in new[] { "내 이름은 보리야!", "이제 나는 보리야.", "난 보리야!" })
+        {
+            Check(NpcNaming.NameMisuseIn(announce, "보리", false, out ignored) == null, "이름을 알리는 말은 통과: " + announce);
+        }
+        foreach (string call in new[] { "고마워, 보리야!", "보리야, 고마워." })
+        {
+            Check(NpcNaming.NameMisuseIn(call, "보리", false, out ignored) != null, "자기를 부르는 말은 거름: " + call);
+        }
+
+        // ⑤ 이름끼리 견주는 것은 '이름이 더'·'이름보다'만 — 가까이 있는 '더'("새 이름이 생기니 더 기뻐!")는 견줌이 아니다
+        foreach (string fine in new[] { "새 이름이 생기니 더 기뻐!", "그 이름을 들으니 더 설레!" })
+        {
+            Check(NpcNaming.NameMisuseIn(fine, "보리", false, out ignored) == null, "가까운 '더'는 통과: " + fine);
+        }
+        Check(NpcNaming.NameMisuseIn("원래 이름이 더 좋아.", "보리", false, out ignored) != null && ignored == OutputProblem.NameCompare, "이름이 더 좋다는 견줌은 거름");
+
+        // ⑥ 닮은 것을 가리키는 말("내 날개")은 이름이 아니다 — 이름이 닮은 것과 같으면('날개') 둘 다 가려 "내 도래솔랑"을 남처럼 쓴 이름으로 보았다
+        ReactionRequest wing = builder.Build(Naming(5, "날개", "구름결")).Request;
+        Check(wing.FindFact(NpcFactKeys.NameHook) == NpcNaming.HookEcho, "전제: '날개'는 구름결의 날개를 닮은 이름 ← " + wing.FindFact(NpcFactKeys.NameHook));
+        OutputCheck wingCheck = validator.Check(json("날개, 내 날개랑 닮아서 좋아!"), wing);
+        Check(wingCheck.IsValid && wingCheck.Line.StartsWith("날개"), "닮은 것을 가리키는 말은 이름 잘못 씀이 아님 ← " + wingCheck.Problem + " " + wingCheck.Detail);
+        Expect(validator, json("날개와 함께라면 좋겠어."), wing, OutputProblem.NameMisuse, "이름을 남처럼 쓴 말은 그대로 거름");
+
+        // ⑦ 다듬기 전 대사로 이름 잘못 씀을 볼 때도 띄우는 문장만 본다 — 한 문장만 남기며 버린 문장("보리와 함께라면 좋겠어.")에 걸려 첫 문장까지 거절됐다
+        ReactionRequest bori = builder.Build(Naming(5, "보리", "구름결")).Request;
+        OutputCheck kept = validator.Check(json("보리라는 이름, 정말 마음에 들어! 보리와 함께라면 좋겠어."), bori);
+        Check(kept.IsValid && kept.Line == "보리라는 이름, 정말 마음에 들어!", "버린 문장은 보지 않음 ← " + kept.Problem + " " + kept.Detail + " / " + kept.Line);
+
+        // ⑧ 부호와 띄어쓰기가 든 이름('해! 달' — 서버는 받는다)을 문장 끝으로 잘라 이름 조각("해!")만 띄우지 않는다 — 문장은 가린 대사에서 나누고 띄울 길이로 잰다
+        ReactionRequest sunMoon = builder.Build(Naming(5, "해! 달", "구름결")).Request;
+        Check(NpcNaming.SpokenName(sunMoon) == "해! 달", "전제: '해! 달'도 부르는 이름");
+        string longOne = "해! 달이라는 이름이 하늘에 뜬 해와 달처럼 환하게 빛나서 정말 마음에 쏙 드는 이름이야.";
+        Check(longOne.Length > validator.LimitFor(NpcInputs.Name) + NpcOutputValidator.LengthTolerance, "전제: 한 문장이 말풍선보다 김");
+        OutputCheck sun = validator.Check(json(longOne), sunMoon);
+        Check(!sun.IsValid || sun.Line.Contains("해! 달"), "이름 조각만 띄우지 않음 ← " + sun.Problem + " / " + sun.Line);
+        OutputCheck sunFits = validator.Check(json("해! 달이라는 이름, 정말 마음에 들어. 하늘처럼 맑고 환한 이름이라 더욱 좋아, 진짜로 좋아."), sunMoon);
+        Check(sunFits.IsValid && sunFits.Line == "해! 달이라는 이름, 정말 마음에 들어.", "부호 든 이름도 문장 단위로 ← " + sunFits.Problem + " / " + sunFits.Line);
+    }
+
+    // ---------- 처음 깨어남 (S-9, 2026-12-01) ----------
+    // 클라이언트 연결 기획 K-24·K-38: 최초 정화를 마친 도깨비를 전시관에서 처음 탭하면 "처음 깨어남" 감사를 띄운다. 관리 감사(care)는 "오랜만에 관리해 주었다"는
+    // 상황이라 처음 만난 사이에 맞지 않아 입력(awaken)과 행동(thank_awaken)을 따로 둔다. 도깨비마다 한 번뿐인 장면이라 검수한 기본 대사만 쓴다 — 모델·미리 만들기 없음
+    private static void CheckAwaken(ForbiddenCatalog forbidden, PersonaCatalog personas, ActionCatalog actions, DefaultLineCatalog lines)
+    {
+        Console.WriteLine("=== 처음 깨어남 (S-9) ===");
+        var builder = new NpcContextBuilder(personas);
+        var generator = new RuleBasedReactionGenerator(lines, new Random(3));
+
+        // ① 입력 awaken → 후보는 thank_awaken 하나, 모델을 부르지 않는 정해진 대사, 대화 기억에 남기지 않음. 페르소나 도깨비 다섯과 자료 없는 도깨비(3)
+        foreach (int relicId in new[] { 2, 5, 6, 8, 9, 3 })
+        {
+            NpcContextInput input = Owner(relicId, NpcInputs.Awaken, "CLEAR", 0);
+            NpcContext context = builder.Build(input);
+            ReactionRequest request = context.Request;
+            Check(request.Candidates.Count == 1 && request.Candidates[0].ActionId == NpcActions.ThankAwaken
+                    && request.Candidates[0].TargetIds.Contains(NpcTargets.Player), relicId + " 처음 깨어남: 후보는 thank_awaken(player) 하나");
+            Check(NpcActions.OnlyFixedLines(request.Candidates) && NpcActions.SkipsModel(request.Candidates), relicId + " 처음 깨어남은 정해진 대사 — 모델을 부르지 않는다");
+            Check(context.KeyFact == "awaken" && context.MemoryToSave == null, relicId + " 처음 깨어남은 대화 기억에 남기지 않는다 (관리 감사와 같다)");
+            Check(new PromptAssembler(personas, actions).Build(request) == null, relicId + " 처음 깨어남은 프롬프트를 만들지 않는다");
+
+            SpiritLines spirit = lines.spirits.FirstOrDefault(sp => sp.relicId == relicId) ?? lines.fallback;
+            List<string> pool = spirit.FindLines(NpcActions.ThankAwaken, "");
+            Check(pool != null && pool.Count >= 3, spirit.name + " 처음 깨어남 대사 풀 3개 이상 ← " + (pool == null ? 0 : pool.Count));
+            ReactionResult result = generator.Generate(request, CancellationToken.None);
+            Check(result.IsSuccess && result.ActionId == NpcActions.ThankAwaken && result.TargetId == NpcTargets.Player && pool != null && pool.Contains(result.Line),
+                    spirit.name + " 처음 깨어남은 그 도깨비의 풀에서 ← " + result.Line);
+        }
+        Check(builder.Build(new NpcContextInput { RelicId = 8, Mode = InteractionMode.Visitor, Input = NpcInputs.Awaken, Today = Today }).Request.Candidates.Count == 0,
+                "손님 장면에는 처음 깨어남이 없다");
+
+        // ② 처음 만난 사이의 말이다: 지난 관리·오랜만·다시를 말하지 않고 고마움을 말한다, 한 문장 30자 안팎
+        foreach (SpiritLines spirit in lines.spirits.Concat(new[] { lines.fallback }))
+        {
+            foreach (string line in spirit.FindLines(NpcActions.ThankAwaken, "") ?? new List<string>())
+            {
+                Check(!NpcLineChecks.HasLongAbsenceWord(line) && !System.Text.RegularExpressions.Regex.IsMatch(line, "다시|또 |지난|오랜|요즘|여전"),
+                        spirit.name + " 처음 깨어남 대사에 지난 일·다시 만남이 없음 ← " + line);
+                Check(line.Contains("고마"), spirit.name + " 처음 깨어남 대사는 고마움을 말한다 ← " + line);
+                Check(line.Length <= 30, spirit.name + " 처음 깨어남 대사 30자 이하 ← " + line);
+            }
+            Check(spirit.FindLines(NpcActions.ThankAwaken, RuleBasedReactionGenerator.PartialCareVariant) == null, spirit.name + " 처음 깨어남에는 덜 나음(partial) 풀이 없다");
+        }
+
+        // ②-1 관리 감사와 같은 말을 쓰지 않는다 — 따로 둔 까닭이 관리 감사가 처음 만난 사이에 맞지 않아서다 (구름결 "덕분에 무늬가 맑아졌어."가 관리 감사와 같았다, 2026-12-01 점검)
+        Func<string, string> core = text => System.Text.RegularExpressions.Regex.Replace(
+                System.Text.RegularExpressions.Regex.Replace(text, "[\\s.,!?…~]", ""), "(고마워요|고마워)$", "");
+        foreach (SpiritLines spirit in lines.spirits.Concat(new[] { lines.fallback }))
+        {
+            var care = new List<string>();
+            foreach (string thank in new[] { NpcActions.ThankCalm, NpcActions.ThankJoyful })
+            {
+                care.AddRange(spirit.FindLines(thank, "") ?? new List<string>());
+                care.AddRange(spirit.FindLines(thank, RuleBasedReactionGenerator.PartialCareVariant) ?? new List<string>());
+            }
+            foreach (string line in spirit.FindLines(NpcActions.ThankAwaken, "") ?? new List<string>())
+            {
+                string same = care.FirstOrDefault(c => core(c) == core(line));
+                Check(same == null, spirit.name + " 처음 깨어남 대사가 관리 감사와 같지 않음 ← " + line + " / " + same);
+            }
+        }
+
+        // ③ 행동: Positive(감사·기쁨), 입력 awaken
+        ActionDefinition action = actions.Find(NpcActions.ThankAwaken);
+        Check(action != null && action.animation == "Positive" && action.inputs != null && action.inputs.Contains(NpcInputs.Awaken), "thank_awaken 은 Positive, 입력 awaken");
+
+        // ③-1 행동 카탈로그의 모든 행동에 기본 대사가 있다 (README '데이터 고치기'의 규칙인데 검사가 없었다 — 새 행동을 넣으며 풀을 빠뜨리면 조용히 공용 대사로 내려간다).
+        //     대사 없는 행동(끌려갈 때)은 풀이 없어야 하고, 이야기는 페르소나 도깨비가 stories 로만 말한다
+        foreach (ActionDefinition each in actions.actions)
+        {
+            if (NpcActions.IsSilent(each.id))
+            {
+                continue;
+            }
+            foreach (SpiritLines spirit in lines.spirits.Concat(new[] { lines.fallback }))
+            {
+                bool storyOnly = each.id == NpcActions.TellStory && spirit != lines.fallback;
+                bool has = storyOnly ? spirit.stories != null && spirit.stories.Count > 0 : spirit.pools.Any(pool => pool.actionId == each.id && pool.lines != null && pool.lines.Count > 0);
+                Check(has, spirit.name + " 기본 대사에 행동 '" + each.id + "' 이 있음");
+            }
+        }
+
+        // ④ 요청 관리자: 모델을 부르지 않고 정해진 대사로 바로 답한다. 미리 만들기에도 넣지 않는다
+        var backend = new FakeBackend { Reply = "{\"line\":\"고마워.\"}" };
+        var slm = new SlmReactionGenerator(backend, new PromptAssembler(personas, actions), new NpcOutputValidator(new NpcLineFilter(forbidden), personas));
+        slm.LoadAsync(CancellationToken.None).Wait();
+        var manager = new NpcRequestManager(slm, new RuleBasedReactionGenerator(lines, new Random(7)))
+        {
+            SlmTimeout = TimeSpan.FromSeconds(5), PrefetchTimeout = TimeSpan.FromSeconds(5), PrefetchIdleDelay = TimeSpan.Zero
+        };
+        ReactionRequest awaken = builder.Build(Owner(8, NpcInputs.Awaken, "CLEAR", 0)).Request;
+        manager.PrefetchTemplate(awaken, 1);
+        WaitPrefetch(manager);
+        NpcResponse response = Ask(manager, awaken);
+        Check(response.ShouldShow && response.Reaction != null && response.Reaction.ActionId == NpcActions.ThankAwaken && backend.Calls == 0
+                && response.Note == NpcRequestManager.FixedLinesNote, "처음 깨어남: 모델 없이 정해진 대사로 ← " + response.Note + " / 모델 " + backend.Calls + "번");
+        NpcContextInput state = Owner(8, NpcInputs.Tap, "CLEAR", 0);
+        Check(!builder.PrefetchTemplates(state).Concat(builder.PrefetchRequests(state)).Any(r => r.Input == NpcInputs.Awaken), "미리 만들기에 처음 깨어남은 없다");
+    }
+
+    // 제3자 점검 (2026-12-01): 사용자가 지은 이름·닉네임은 사용자가 친 글이다 — 모델 출력의 JSON 틀이나 대사 칸으로 읽히면 안 된다
+    private static void CheckNamingReview(ForbiddenCatalog forbidden, PersonaCatalog personas)
+    {
+        Console.WriteLine("=== 이름 짓기 반응: 제3자 점검 ===");
+        var filter = new NpcLineFilter(forbidden);
+        var validator = new NpcOutputValidator(filter, personas);
+        var builder = new NpcContextBuilder(personas) { NameFilter = filter };
+
+        // ① 이름은 대사 값에서만 자리 표시로 바꾼다. 모델 출력 전체에서 바꾸면 이름이 JSON 키('line')나 행동 ID('like_name')의 일부일 때
+        //    키·행동이 깨져 모든 대사가 거절됐다 (서버는 2~10자의 영문 이름도 받는다: 'in' → "l도래솔e", 'na' → "like_도래솔me")
+        foreach (string name in new[] { "in", "na", "ke", "action" })
+        {
+            ReactionRequest request = builder.Build(Naming(5, name, "구름결")).Request;
+            Check(NpcNaming.SpokenName(request) == name, "전제: 영문 이름 '" + name + "'도 부른다");
+            string raw = "{\"action\":\"like_name\",\"target\":\"player\",\"line\":\"와, " + name + "! 정말 마음에 들어.\"}";
+            OutputCheck check = validator.Check(raw, request);
+            Check(check.IsValid && check.ActionId == NpcActions.LikeName && check.Line != null && check.Line.Contains(name),
+                    "이름이 JSON 키·행동 ID의 일부여도 대사를 읽음: " + name + " ← " + check.Problem + " " + check.Detail + " / " + check.Line);
+        }
+
+        // ② 칸 채우기는 한 번에 바꾼다 — 넣은 값을 다시 칸으로 읽지 않는다. 닉네임 '{이름}'이 지은 이름으로, 이름 '{닮은것}'이 닮은 것 칸으로 읽혔다
+        string owner = NpcLineSlots.Fill("{호칭}, {이름}{조사:이라는} 이름 정말 좋아.", new SlotValues { Address = "{이름}", SpiritName = "보리" });
+        Check(owner == "{이름}, 보리라는 이름 정말 좋아.", "닉네임에 든 칸 모양 글자는 그대로 ← " + owner);
+        string braced = NpcLineSlots.Fill("{이름}{조사:이라는} 이름, 정말 좋아.", new SlotValues { SpiritName = "{닮은것}" });
+        Check(braced == "{닮은것}라는 이름, 정말 좋아.", "이름에 든 칸 모양 글자는 그대로 ← " + (braced ?? "null"));
+        string echo = NpcLineSlots.Fill("{이름}, 내 {닮은것}{것조사:이랑} 닮아서 좋아.", new SlotValues { SpiritName = "구름이", EchoThing = "구름 무늬" });
+        Check(echo == "구름이, 내 구름 무늬랑 닮아서 좋아.", "보통 이름·닮은 것은 예전처럼 채움 ← " + echo);
+        Check(NpcLineSlots.Fill("{이름}{조사:이라는} 이름", new SlotValues()) == null, "넣을 이름이 없으면 못 씀 (null)");
+        Check(NpcLineSlots.Fill("{이름}{조사:모르는꼴} 이름", new SlotValues { SpiritName = "보리" }) == null, "모르는 조사 칸이 남으면 칸 글자를 띄우지 않고 못 씀 (null)");
+    }
+
+    private static void CheckNamingRound5(ForbiddenCatalog forbidden, PersonaCatalog personas, ActionCatalog actions, DefaultLineCatalog lines)
+    {
+        Console.WriteLine("=== 이름 짓기 반응: 다섯째 판 ===");
+        var filter = new NpcLineFilter(forbidden);
+        var validator = new NpcOutputValidator(filter, personas);
+        var builder = new NpcContextBuilder(personas) { NameFilter = filter };
+
+        // ① 어색한 대사: 걸러야 할 것 / 통과할 것
+        Func<int, string, string, ReactionRequest> named = (relicId, name, previous) => builder.Build(Naming(relicId, name, previous)).Request;
+        var bad = new List<KeyValuePair<string, ReactionRequest>>
+        {
+            new KeyValuePair<string, ReactionRequest>("벌써 하얀별빛나래구름이라는 이름이 내 귓가에 맴돌며 설렘을 느낀다.", named(8, "하얀별빛나래구름이", "하얀별빛나래")),   // N15 제 기분을 설명문으로
+            new KeyValuePair<string, ReactionRequest>("이 이름 정말 좋아한다.", named(5, "보리", "구름결")),
+            new KeyValuePair<string, ReactionRequest>("이름이 도윤대장이라니, 받는 사람의 정성이 느껴져.", named(8, "도윤대장", "불꽃이")),   // N07 받는 쪽은 도깨비 자신
+            new KeyValuePair<string, ReactionRequest>("이 이름도 소중한 마음을 담아 줘서 고마워!", named(9, null, "몽몽이")),               // N12 할 일 문장을 옮김
+            new KeyValuePair<string, ReactionRequest>("그 이름을 받아 설레는 마음이야.", named(5, "보리", "구름결")),
+            new KeyValuePair<string, ReactionRequest>("소중히 콩이2를 부르고 싶어.", named(5, "콩이2", "Luna")),                          // N14 자기 이름을 남처럼 부름
+        };
+        bad[3] = new KeyValuePair<string, ReactionRequest>(bad[3].Key, builder.Build(Naming(9, null, "몽몽이", true)).Request);
+        foreach (KeyValuePair<string, ReactionRequest> pair in bad)
+        {
+            OutputCheck check = validator.Check("{\"line\":\"" + pair.Key + "\"}", pair.Value);
+            Check(!check.IsValid, "어색한 이름 대사는 거름: " + pair.Key + " ← " + check.Problem + " " + check.Line);
+        }
+        var good = new List<KeyValuePair<string, ReactionRequest>>
+        {
+            new KeyValuePair<string, ReactionRequest>("하얀별빛나래구름이라는 이름, 정말 근사하다!", named(8, "하얀별빛나래구름이", "하얀별빛나래")),
+            new KeyValuePair<string, ReactionRequest>("보리라는 이름, 정말 좋다!", named(5, "보리", "구름결")),
+            new KeyValuePair<string, ReactionRequest>("이름 지어 줘서 고마운 마음 전할게!", named(5, "보리", "구름결")),
+            new KeyValuePair<string, ReactionRequest>("콩이2로 자주 불러 줘!", named(5, "콩이2", "Luna")),
+            new KeyValuePair<string, ReactionRequest>("이름을 지어 준 마음이 느껴져서 좋아.", named(5, "보리", "구름결")),
+        };
+        foreach (KeyValuePair<string, ReactionRequest> pair in good)
+        {
+            OutputCheck check = validator.Check("{\"line\":\"" + pair.Key + "\"}", pair.Value);
+            Check(check.IsValid, "자연스러운 이름 대사는 통과: " + pair.Key + " ← " + check.Problem + " " + check.Detail);
+        }
+        foreach (SpiritLines spirit in lines.spirits.Concat(new[] { lines.fallback }))
+        {
+            foreach (string variant in NpcNaming.Changes.Concat(NpcNaming.Hooks))
+            {
+                foreach (string line in spirit.FindLines(NpcActions.LikeName, variant) ?? new List<string>())
+                {
+                    string why = NpcNaming.AwkwardIn(line, null, variant == NpcNaming.HookOwner);
+                    Check(why == null, spirit.name + " 기본 이름 대사가 새 규칙에 걸리지 않음: " + line + " ← " + why);
+                }
+            }
+        }
+
+        // ② 견본은 상황별로 하나: 처음은 보통·닉네임·닮음, 바꾸기는 거기에 되돌림. 짧음·긺·되풀이는 보통에 합친다(프롬프트에 거리 문장을 싣지 않는다)
+        foreach (int relicId in new[] { 8, 2, 5, 6, 9 })
+        {
+            NpcContextInput firstScreen = Owner(relicId, NpcInputs.Tap, "CLEAR", 2);
+            firstScreen.PreviousSpiritName = personas.Find(relicId).name;
+            List<ReactionRequest> firstTemplates = builder.PrefetchNamingTemplates(firstScreen);
+            string kinds = string.Join(",", firstTemplates.Select(t => t.FindFact(NpcFactKeys.NameChange) + "/" + (t.FindFact(NpcFactKeys.NameHook) ?? "-")).ToArray());
+            Check(kinds == "first/-,first/owner,first/echo", personas.Find(relicId).name + " 처음 짓기 견본 셋 (보통·닉네임·닮음) ← " + kinds);
+            NpcContextInput renameScreen = Owner(relicId, NpcInputs.Tap, "CLEAR", 2);
+            renameScreen.PreviousSpiritName = "까망이";
+            kinds = string.Join(",", builder.PrefetchNamingTemplates(renameScreen).Select(t => t.FindFact(NpcFactKeys.NameChange) + "/" + (t.FindFact(NpcFactKeys.NameHook) ?? "-")).ToArray());
+            Check(kinds == "rename/-,rename/owner,rename/echo,restore/-", personas.Find(relicId).name + " 이름 바꾸기 견본 넷 (보통·닉네임·닮음·되돌림) ← " + kinds);
+        }
+        NpcContextInput screen = Owner(5, NpcInputs.Tap, "CLEAR", 2);
+        screen.PreviousSpiritName = "구름결";
+        List<ReactionRequest> templates = builder.PrefetchNamingTemplates(screen);
+        Func<string, ReactionRequest> real = name =>
+        {
+            NpcContextInput input = Naming(5, name, "구름결");
+            input.Nickname = "도윤";
+            return builder.Build(input).Request;
+        };
+        string plainKey = NpcLineCache.TemplateKeyOf(templates[0]);
+        Check(NpcLineCache.TemplateKeyOf(real("하늘이")) == plainKey && NpcLineCache.TemplateKeyOf(real("보리")) == plainKey
+                && NpcLineCache.TemplateKeyOf(real("소담나래하람")) == plainKey && NpcLineCache.TemplateKeyOf(real("몽몽이")) == plainKey,
+                "짧음·긺·되풀이 이름도 보통 견본의 열쇠 (거리 문장을 프롬프트에 싣지 않는다)");
+        Check(!real("보리").Situation.Contains("짧") && !real("소담나래하람").Situation.Contains("길") && !real("몽몽이").Situation.Contains("소리"),
+                "짧음·긺·되풀이는 상황 문장에 싣지 않음 (기본 대사의 풀은 그대로 쓴다) ← " + real("보리").Situation);
+        Check(real("보리").FindFact(NpcFactKeys.NameHook) == NpcNaming.HookShort, "기뻐할 거리는 사실로 남아 기본 대사가 그 풀을 쓴다");
+        string echoKey = NpcLineCache.TemplateKeyOf(templates[2]);
+        Check(NpcLineCache.TemplateKeyOf(real("구름이")) == echoKey && NpcLineCache.TemplateKeyOf(real("날개별")) == echoKey && NpcLineCache.TemplateKeyOf(real("머리장식이")) == echoKey,
+                "닮음은 무엇을 닮았든 한 견본의 열쇠 (닮은 것은 {닮은것} 칸)");
+        Check(real("구름이").Situation.Contains("구름 무늬") && real("날개별").Situation.Contains("날개"), "상황 문장에는 실제로 닮은 것을 적는다");
+
+        // ③ 닮은 것 칸: 견본이 닮은 것('구름 무늬')을 칸으로, 채울 때 실제로 닮은 것과 받침에 맞는 조사
+        var sample = new SlotValues { Address = NpcAddress.Stranger, SpiritName = "구름솜", EchoThing = "구름 무늬" };
+        string slotted = NpcLineSlots.Slotify("구름솜이라는 이름, 내 구름 무늬랑 꼭 닮았어.", sample);
+        Check(slotted != null && slotted.Contains(NpcLineSlots.ThingSlot)
+                && NpcLineSlots.Fill(slotted, new SlotValues { Address = NpcAddress.Stranger, SpiritName = "날개별", EchoThing = "날개" }) == "날개별이라는 이름, 내 날개랑 꼭 닮았어."
+                && NpcLineSlots.Fill(slotted, new SlotValues { Address = NpcAddress.Stranger, SpiritName = "향기", EchoThing = "향" }) == "향기라는 이름, 내 향이랑 꼭 닮았어.",
+                "닮은 것 칸: 실제로 닮은 것과 받침에 맞는 조사 ('랑'/'이랑') ← " + slotted);
+        // 닮은 것에 기대는 꾸밈("내 털처럼 보송한")은 보관하지 않는다(Copilot 리뷰 — CheckNamingCopilot). 닮았다는 말로 '처럼'을 본다
+        Check(NpcLineSlots.Fill(NpcLineSlots.Slotify("내 털처럼 꼭 닮은 이름이야.", new SlotValues { Address = NpcAddress.Stranger, SpiritName = "털솜", EchoThing = "털" }),
+                new SlotValues { Address = NpcAddress.Stranger, SpiritName = "꼬리별", EchoThing = "꼬리" }) == "내 꼬리처럼 꼭 닮은 이름이야.", "받침과 상관없는 조사('처럼')는 그대로");
+        Check(NpcLineSlots.Slotify("털어놓자면 정말 좋아.", new SlotValues { Address = NpcAddress.Stranger, SpiritName = "털솜", EchoThing = "털" }) == "털어놓자면 정말 좋아.",
+                "닮은 것이 다른 낱말의 일부('털어놓자면')면 칸으로 만들지 않고 그대로 둔다");
+
+        // ⑤ 첫 낱말 '소중히'는 뺐다 — "소중히 하늘이, …"·"소중히 구름이가 되어줘서"처럼 꾸밀 말 없이 이름이 이어졌다 (2026-11-30 여섯째 판). 되돌림도 같다
+        foreach (ReactionRequest t in templates.Concat(new[] { builder.Build(Naming(5, null, "보리", true)).Request }))
+        {
+            for (int v = 0; v < 12; v++)
+            {
+                string starter = PromptAssembler.StarterAt(t, v);
+                Check(starter != "소중히", "이름 짓기 첫 낱말에 '소중히' 없음 (" + t.FindFact(NpcFactKeys.NameChange) + ")");
+            }
+        }
+
+        // ⑦ 일곱째 판 N12 (묘작이: '몽몽이' → 원래 이름 '묘작이'): "익숙한 묘작이는 원래 이름을 지켜줘서 고마워." — 자기 이름을 화제로 세워 제 마음을 남 얘기하듯 말했고,
+        //    할 일 "원래 이름을 지켜 줘서 고마운 마음"을 옮겼다(되돌린 것은 지킨 게 아니다). 첫 낱말 '익숙한'은 뒤의 이름을 꾸몄다
+        ReactionRequest catBack = builder.Build(Naming(9, null, "몽몽이", true)).Request;
+        foreach (string third in new[] { "익숙한 묘작이는 원래 이름을 지켜줘서 고마워.", "묘작이는 정말 기뻐!", "보리는 너무 설레." })
+        {
+            ReactionRequest target = third.StartsWith("보리") ? builder.Build(Naming(9, "보리", "몽몽이")).Request : catBack;
+            OutputCheck check = validator.Check("{\"line\":\"" + third + "\"}", target);
+            Check(!check.IsValid, "자기 이름을 화제로 세워 제 마음을 남 얘기하듯 말하면 거름: " + third + " ← " + check.Problem + " " + check.Line);
+        }
+        foreach (string fine in new[] { "보리는 정말 예쁜 이름이야.", "보리가 마음에 들어서 기뻐.", "원래 이름으로 돌려줘서 고마워." })
+        {
+            ReactionRequest target = fine.StartsWith("원래") ? catBack : builder.Build(Naming(9, "보리", "몽몽이")).Request;
+            OutputCheck check = validator.Check("{\"line\":\"" + fine + "\"}", target);
+            Check(check.IsValid, "이름을 화제로 한 설명·좋아하는 대상으로 쓴 말은 통과: " + fine + " ← " + check.Problem + " " + check.Detail);
+        }
+        for (int v = 0; v < 12; v++)
+        {
+            catBack.Variation = v;
+            string starter = PromptAssembler.StarterAt(catBack, v);
+            string task = NpcNaming.Task(catBack);
+            Check(starter != "익숙한" && !task.Contains("지켜"), "되돌림: 첫 낱말에 꾸밈말 '익숙한' 없음, 할 일에 '지켜' 없음 ← " + starter + " / " + task);
+        }
+
+        // ⑥ 이름 짓기 화면을 열 때는 그 도깨비를 먼저 미리 읽힌다(PrepareAsync) — 모델이 다른 도깨비를 기억하고 있으면 뒤에서 만들기는 그 도깨비를 30초 쉰 뒤에야 시작한다
+        //    (PrefetchSwitchIdleDelay: 플레이어의 도깨비가 먼저). 여섯째 판 --live-name 은 장면마다 미리 만든 뒤에 미리 읽어, 바뀔 때마다 이 30초를 기다렸다(미리 만들기 590초)
+        var orderBackend = new FakeBackend { Reply = "{\"line\":\"누리봄이라는 이름, 정말 좋아.\"}" };
+        var orderSlm = new SlmReactionGenerator(orderBackend, new PromptAssembler(personas, actions), validator);
+        orderSlm.LoadAsync(CancellationToken.None).Wait();
+        Func<NpcRequestManager> fresh = () => new NpcRequestManager(orderSlm, new RuleBasedReactionGenerator(lines, new Random(7)))
+        {
+            SlmTimeout = TimeSpan.FromSeconds(5), PrefetchTimeout = TimeSpan.FromSeconds(5), PrefetchIdleDelay = TimeSpan.Zero
+        };
+        NpcRequestManager otherFirst = fresh();
+        otherFirst.PrepareAsync(8).Wait();                  // 모델은 말발굽을 기억한다
+        int before = orderBackend.Calls;
+        otherFirst.PrefetchTemplate(templates[0], 1);       // 구름결의 이름 짓기 견본
+        Thread.Sleep(1500);
+        Check(orderBackend.Calls == before, "전제: 다른 도깨비를 기억하는 동안 이름 짓기 견본은 바로 만들지 않는다 (30초 쉰 뒤)");
+        otherFirst.CancelPrefetch();
+        NpcRequestManager sameFirst = fresh();
+        sameFirst.PrepareAsync(5).Wait();                   // 이름 짓기 화면: 구름결을 먼저 미리 읽힌다
+        before = orderBackend.Calls;
+        sameFirst.PrefetchTemplate(templates[0], 1);
+        Check(SpinWait.SpinUntil(() => orderBackend.Calls > before, 3000), "그 도깨비를 먼저 미리 읽히면 이름 짓기 견본을 바로 만든다");
+        WaitPrefetch(sameFirst);
+
+        // ④ 요청 관리자까지: 닮음 견본 하나로 다른 것을 닮은 이름도 바로 띄운다, 쓰면 그 상황만 다시 만든다
+        var assembler = new PromptAssembler(personas, actions);
+        var backend = new FakeBackend();
+        var slm = new SlmReactionGenerator(backend, assembler, validator);
+        slm.LoadAsync(CancellationToken.None).Wait();
+        var manager = new NpcRequestManager(slm, new RuleBasedReactionGenerator(lines, new Random(7)))
+        {
+            SlmTimeout = TimeSpan.FromSeconds(5), PrefetchTimeout = TimeSpan.FromSeconds(5), PrefetchIdleDelay = TimeSpan.Zero, RefillAfterUse = true
+        };
+        // 견본은 그 도깨비의 첫 닮은 것(구름결은 '날개솜' — 날개)으로 만든다. 다른 것(구름 무늬)을 닮은 실제 이름 '구름이'가 그 대사를 쓴다
+        string echoName = templates[2].FindFact(NpcFactKeys.SpiritName);
+        string echoThing = templates[2].FindFact(NpcFactKeys.NameEcho);
+        Check(echoThing != "구름 무늬", "전제: 견본이 닮은 것은 구름 무늬가 아니다 ← " + echoThing);
+        backend.Reply = "{\"line\":\"" + echoName + ", 내 " + echoThing + "랑 꼭 닮아서 좋아.\"}";
+        manager.PrefetchTemplate(templates[2], 1);
+        WaitPrefetch(manager);
+        int calls = backend.Calls;
+        backend.Reply = "{\"line\":\"와, 구름이! 내 구름 무늬를 닮아 설레.\"}";   // 다음 다시 만들기 몫
+        NpcResponse cloud = Ask(manager, real("구름이"));
+        Check(NpcRequestManager.IsPrefetched(cloud) && cloud.Reaction.Line == "구름이, 내 구름 무늬랑 꼭 닮아서 좋아.",
+                "닮음 견본 하나(" + echoThing + ")로 구름 무늬를 닮은 이름도 바로 ← " + (cloud.Reaction != null ? cloud.Reaction.Line : "") + " / " + cloud.Note);
+        WaitPrefetch(manager);
+        Check(backend.Calls == calls + 1 && manager.Cache.TemplateCount(real("날개별")) == 1, "쓴 그 상황(닮음)만 하나 다시 만들어 채움 ← 모델 " + (backend.Calls - calls) + "번");
+    }
+
+    // ---------- 실제 LM Studio 로 이름 짓기 반응 시나리오 (--live-name) ----------
+    // 게임처럼 컨텍스트 구성기(NameFilter 포함) → 요청 관리자 → SLM 생성기 → LM Studio 로 보낸다. 모델 출력은 매번 달라 대사는 보여 주기만 하고,
+    // 연결과 흐름, 그리고 띄운 대사가 늘 긍정적인지(해로운 말 없음)·말풍선 길이 안인지만 검사한다
+    // 형식 제약(JSON 스키마)은 기본으로 끈다 — --live-store 와 같다. Kanana 1.5 2.1B 는 켜면 LM Studio 가 HTTP 400
+    // ("does not match the expected peg-native format")을 돌려줘, 2026-11-30 첫 시험 9건 중 4건이 모델 대사가 아니라 이 오류로 기본 대사가 됐다.
+    // 끄면 사용자 메시지 끝에 형식 설명을 싣는다(DescribeFormat). 기기의 GBNF(한 문장으로 끝내기)는 LM Studio 에 닿지 않아, PC 에서는 두 문장을 써서
+    // 한 문장으로 줄이는 다듬기가 기기보다 잦다. 스키마를 켜고 보려면 마지막에 --format
+    // prefetch: 장면마다 게임처럼 이름 짓기 화면을 열 때 견본으로 미리 만들고(PrefetchNamingTemplates) 끝나기를 기다린 뒤 요청한다 — 사용자가 이름을 치는 동안이다.
+    // --no-prefetch 로 끄면 예전처럼 늘 그 자리에서 만든다 (빠르기를 견준다)
+    private static void CheckLiveName(ForbiddenCatalog forbidden, PersonaCatalog personas, ActionCatalog actions, DefaultLineCatalog lines, string url, string model,
+                                      bool useFormat, bool prefetch)
+    {
+        Console.WriteLine("=== 이름 짓기 반응: 실제 LM Studio (" + url + ", " + model + ", 형식 제약 " + (useFormat ? "JSON 스키마" : "끔")
+                + ", 미리 만들기 " + (prefetch ? "켬" : "끔") + ") ===");
+        var backend = new LmStudioModelBackend(new LmStudioOptions { BaseUrl = url, Model = model, UseJsonSchema = useFormat });
+        try
+        {
+            backend.LoadAsync(CancellationToken.None).Wait();
+        }
+        catch (AggregateException e)
+        {
+            Check(false, "LM Studio 에 연결하지 못함: " + e.GetBaseException().Message);
+            return;
+        }
+        var filter = new NpcLineFilter(forbidden);
+        var validator = new NpcOutputValidator(filter, personas);
+        var assembler = new PromptAssembler(personas, actions, new PromptOptions { DescribeFormat = !useFormat });
+        var manager = new NpcRequestManager(new SlmReactionGenerator(backend, assembler, validator),
+                new RuleBasedReactionGenerator(lines, new Random(7)))
+        {
+            SlmTimeout = TimeSpan.FromSeconds(60),   // PC 시험용
+            PrefetchTimeout = TimeSpan.FromSeconds(60),
+            PrefetchIdleDelay = TimeSpan.Zero,       // 장면마다 미리 만들기가 끝나기를 기다리므로 쉬는 시간이 필요 없다
+            // 게임처럼 쓴 상황을 다시 만든다 (요청 관리자의 기본값은 꺼짐 — 켜지 않으면 아래 요약의 "쓰면 그 상황만 다시 만든다"를 시험하지 못한다, CodeRabbit 리뷰).
+            // --no-prefetch 는 그 자리에서 만드는 것만 재므로 끈다
+            RefillAfterUse = prefetch
+        };
+        var builder = new NpcContextBuilder(personas) { NameFilter = filter };
+        int hits = 0;
+        long prefetchMs = 0;
+        long refillMs = 0;
+        var hitTimes = new List<long>();
+        var spotTimes = new List<long>();
+        // 비율 요약: SLM 을 부른 요청(반응 없음·페르소나 없는 도깨비 빼고) 가운데 몇 건이 SLM 대사로 나왔는지, 그중 다듬어 쓴 것, 다시 만든 것, 거른 이유
+        int asked = 0, fixedLines = 0, retried = 0;
+        var reasons = new Dictionary<string, int>();
+        Action<string> tally = text =>
+        {
+            if (string.IsNullOrEmpty(text))
+            {
+                return;
+            }
+            foreach (string problem in Enum.GetNames(typeof(OutputProblem)).Where(p => p != "None"))
+            {
+                int count = System.Text.RegularExpressions.Regex.Matches(text, "(^|[ (/:])" + problem + ":").Count;
+                if (count > 0)
+                {
+                    reasons[problem] = (reasons.ContainsKey(problem) ? reasons[problem] : 0) + count;
+                }
+            }
+            if (text.Contains("모델 호출 실패"))
+            {
+                reasons["모델 호출 실패"] = (reasons.ContainsKey("모델 호출 실패") ? reasons["모델 호출 실패"] : 0) + 1;
+            }
+        };
+        int shownLimit = validator.LimitFor(NpcInputs.Name) + NpcOutputValidator.LengthTolerance;
+        int slm = 0, fallback = 0, silent = 0, total = 0;
+        bool promptShown = false;
+
+        // 시나리오: (번호, 설명, 도깨비, 저장된 이름, 바꾸기 전 이름, 되돌림, 닉네임, 누적 관리 횟수)
+        Func<string, string, int, string, string, bool, string, int?, KeyValuePair<string, NpcContextInput>> scene =
+                (id, label, relicId, applied, previous, reset, nickname, careCount) =>
+                {
+                    NpcContextInput input = Naming(relicId, applied, previous, reset);
+                    input.Nickname = nickname;
+                    input.CareCount = careCount;
+                    if (personas.Find(relicId) == null)
+                    {
+                        input.DefaultSpiritName = "금동연가7년명여래입상";
+                    }
+                    return new KeyValuePair<string, NpcContextInput>(id + " " + label, input);
+                };
+        var scenes = new List<KeyValuePair<string, NpcContextInput>>
+        {
+            // 처음 지어 줌 + 기뻐할 거리
+            scene("N01", "말발굽 처음·닮음(불꽃)", 8, "불꽃이", "말발굽", false, "도윤", 2),
+            scene("N02", "향산이 처음·닮음(향)", 2, "향기", "향산이", false, "도윤", 2),
+            scene("N03", "구름결 처음·닮음(구름 무늬)", 5, "구름이", "구름결", false, "도윤", 2),
+            scene("N04", "밤바다 처음·거리 없음", 6, "까망이", "밤바다", false, "도윤", 2),
+            scene("N05", "묘작이 처음·되풀이", 9, "몽몽이", "묘작이", false, "도윤", 2),
+            scene("N06", "구름결 바꿈·닉네임(발굴자로 부름)", 5, "도윤이별", "구름이", false, "도윤", 2),
+            scene("N07", "말발굽 바꿈·닉네임(친밀, 닉네임으로 부름)", 8, "도윤대장", "불꽃이", false, "도윤", 14),
+            // 새 이름으로 바꿈
+            scene("N08", "밤바다 바꿈·짧음", 6, "보리", "까망이", false, "도윤", 2),
+            scene("N09", "말발굽 바꿈·긺", 8, "하얀별빛나래", "도윤대장", false, "도윤", 2),
+            scene("N10", "향산이 바꿈·거리 없음", 2, "솜사탕이", "향기", false, "도윤", 2),
+            // 원래 이름으로 되돌림
+            scene("N11", "향산이 원래 이름으로 (name: null, 인사 없이)", 2, null, "솜사탕이", true, "도윤", 2),
+            scene("N12", "묘작이 원래 이름으로 (인사 없이)", 9, "묘작이", "몽몽이", true, "도윤", 2),
+            // 이름의 글자
+            scene("N13", "구름결 영문 이름", 5, "Luna", "도윤이별", false, "도윤", 2),
+            scene("N14", "구름결 숫자 든 이름", 5, "콩이2", "Luna", false, "도윤", 2),
+            scene("N15", "말발굽 긴 이름(9자, 말풍선 길이)", 8, "하얀별빛나래구름이", "하얀별빛나래", false, "도윤", 2),
+            scene("N16", "묘작이 날씨 낱말 이름(서버가 저장함)", 9, "소나기", "묘작이", false, "도윤", 2),
+            // 방어·반응 없음
+            scene("N17", "밤바다 서버가 거절할 이름이 옴(이름 없이)", 6, "바보", "보리", false, "도윤", 2),
+            scene("N18", "구름결 같은 이름 다시 저장(반응 없음)", 5, "콩이2", "콩이2", false, "도윤", 2),
+            scene("N19", "페르소나 없는 도깨비(늘 기본 대사)", 1, "금동이", "금동연가7년명여래입상", false, "도윤", 2),
+        };
+        // 같은 도깨비에게 이름을 거듭 바꿔 줌 — 대사가 갈리는지 본다
+        string before = "콩이2";
+        int number = 20;
+        foreach (string name in new[] { "별이", "달님", "구름빵", "하늘이", "토리토리", "몽실이" })
+        {
+            scenes.Add(scene("N" + number++, "구름결 거듭 바꿈 (" + name + ")", 5, name, before, false, "도윤", 2));
+            before = name;
+        }
+
+        foreach (KeyValuePair<string, NpcContextInput> pair in scenes)
+        {
+            if (prefetch && personas.Find(pair.Value.RelicId) != null)
+            {
+                // 게임: 이름 짓기 화면을 열면 그 도깨비를 먼저 미리 읽히고(PrepareAsync) 지금 보이는 이름으로 견본을 미리 만든다 (사용자가 이름을 치는 동안).
+                // 먼저 미리 읽히지 않으면 모델이 다른 도깨비를 기억해, 뒤에서 만들기가 그 도깨비를 PrefetchSwitchIdleDelay(30초) 쉰 뒤에야 시작한다 (여섯째 판 590초의 대부분)
+                manager.PrepareAsync(pair.Value.RelicId).Wait();
+                NpcContextInput screen = Owner(pair.Value.RelicId, NpcInputs.Tap, "CLEAR", 2);
+                screen.PreviousSpiritName = pair.Value.PreviousSpiritName;
+                screen.DefaultSpiritName = pair.Value.DefaultSpiritName;
+                Stopwatch preparingNames = Stopwatch.StartNew();
+                foreach (ReactionRequest template in builder.PrefetchNamingTemplates(screen))
+                {
+                    manager.PrefetchTemplate(template, 1);
+                }
+                WaitPrefetch(manager);
+                prefetchMs += preparingNames.ElapsedMilliseconds;
+            }
+            NpcContext context = builder.Build(pair.Value);
+            ReactionRequest request = context.Request;
+            if (!promptShown && request.Candidates.Count > 0)
+            {
+                NpcPrompt prompt = assembler.Build(request);
+                Console.WriteLine("--- 예: " + pair.Key + " (사용자 메시지) ---");
+                Console.WriteLine(prompt != null ? prompt.User : "(프롬프트 없음)");
+                Console.WriteLine("---");
+                promptShown = true;
+            }
+            if (request.Candidates.Count > 0 && personas.Find(request.RelicId) != null)
+            {
+                manager.PrepareAsync(request.RelicId).Wait();   // 게임처럼 시스템 메시지를 먼저 읽힌다
+            }
+            Stopwatch watch = Stopwatch.StartNew();
+            NpcResponse response = Ask(manager, request);
+            watch.Stop();
+            if (prefetch)
+            {
+                // 쓴 상황을 다시 만들기가 끝나기를 기다린다 (게임에서는 사용자가 대사를 읽는 동안). 기다리지 않으면 다음 장면이 다른 도깨비일 때
+                // 남은 다시 만들기가 PrefetchSwitchIdleDelay(30초) 쉰 뒤에야 시작해 다음 장면의 미리 만들기 시간에 섞인다
+                Stopwatch refilling = Stopwatch.StartNew();
+                WaitPrefetch(manager);
+                refillMs += refilling.ElapsedMilliseconds;
+            }
+            Check(context.Finish(response) == null, pair.Key + ": 이름을 받은 일은 기억에 남기지 않음");
+            total++;
+            bool fromCache = NpcRequestManager.IsPrefetched(response);
+            string source = !response.ShouldShow ? "없음" : response.UsedFallback ? "기본" : fromCache ? "미리" : "SLM";
+            if (response.ShouldShow && !response.UsedFallback && personas.Find(request.RelicId) != null)
+            {
+                (fromCache ? hitTimes : spotTimes).Add(watch.ElapsedMilliseconds);
+                hits += fromCache ? 1 : 0;
+            }
+            slm += source == "SLM" || source == "미리" ? 1 : 0;
+            fallback += source == "기본" ? 1 : 0;
+            silent += source == "없음" ? 1 : 0;
+            string line = response.ShouldShow ? response.Reaction.Line : "";
+            if (response.ShouldShow && personas.Find(request.RelicId) != null)
+            {
+                asked++;
+                fixedLines += source == "SLM" && response.Note != null && response.Note.Contains(OutputCheck.SpeechFixNote) ? 1 : 0;
+                retried += response.Note != null && response.Note.Contains("앞 시도") ? 1 : 0;
+                tally(response.Note);
+            }
+            string hook = request.FindFact(NpcFactKeys.NameHook);
+            Console.WriteLine("{0,-44} {1,-4} {2}  ({3}ms, {4}자) [{5}{6}]{7}", pair.Key, source, line, watch.ElapsedMilliseconds, line.Length,
+                    context.KeyFact, hook != null ? "/" + hook : "", response.Note != "SLM" ? "  ← " + response.Note : "");
+            if (response.ShouldShow)
+            {
+                Check(!filter.FindAll(line).Any(m => m.BlocksNames), pair.Key + ": 띄운 대사에 해로운 말이 없음 ← " + line);
+                Check(source != "SLM" || line.Length <= shownLimit, pair.Key + ": SLM 대사가 말풍선 길이(" + shownLimit + "자) 안 ← " + line.Length + "자");
+            }
+        }
+
+        // 이름을 지어 준 뒤의 안부: 이름을 받은 일을 지난 대화로 꺼내지 않는다 (시험하며 예전에 저장된 이름 기억이 있어도)
+        Console.WriteLine("--- 이름을 지어 준 뒤의 안부 (이름 이야기를 꺼내지 않아야 함) ---");
+        foreach (int relicId in new[] { 9, 6, 5 })
+        {
+            NpcContextInput ask = Owner(relicId, NpcInputs.AskStatus, "CLEAR", 5, new MemoryEntry(2, NpcActions.LikeName, "주인에게 새 이름을 받았다"));
+            ask.Nickname = "도윤";
+            NpcContext context = builder.Build(ask);
+            Stopwatch watch = Stopwatch.StartNew();
+            NpcResponse response = Ask(manager, context.Request);
+            watch.Stop();
+            Console.WriteLine("{0,-44} {1,-4} {2}  ({3}ms) [{4}]{5}", "R" + relicId + " 안부 " + personas.Find(relicId).name,
+                    !response.ShouldShow ? "없음" : response.UsedFallback ? "기본" : "SLM", response.ShouldShow ? response.Reaction.Line : "",
+                    watch.ElapsedMilliseconds, context.KeyFact, response.UsedFallback ? "  ← " + response.Note : "");
+            Check(context.KeyFact != "recall", "R" + relicId + ": 안부가 이름을 받은 일을 꺼내지 않음");
+        }
+
+        Console.WriteLine("이름 짓기 " + total + "건: SLM " + slm + ", 기본 대사 " + fallback + ", 반응 없음 " + silent
+                + " (N18 은 반응 없음, N19 는 늘 기본 대사가 맞다)");
+        if (asked > 0)
+        {
+            Console.WriteLine("SLM 을 부른 " + asked + "건: SLM 대사 " + slm + "건 (" + (100 * slm / asked) + "%), 그중 다듬어 씀 " + fixedLines + "건"
+                    + (slm > 0 ? " (" + (100 * fixedLines / slm) + "%)" : "") + ", 다시 만든 요청 " + retried + "건");
+            Console.WriteLine("거른 이유 (다시 만든 앞 시도 포함): " + (reasons.Count == 0 ? "없음"
+                    : string.Join(", ", reasons.OrderByDescending(r => r.Value).Select(r => r.Key + " " + r.Value).ToArray())));
+            hitTimes.Sort();
+            spotTimes.Sort();
+            Console.WriteLine("미리 만든 대사로 바로 답함 " + hits + "/" + slm + "건 (응답 중앙값 " + (hitTimes.Count > 0 ? hitTimes[hitTimes.Count / 2] + "ms" : "-")
+                    + "), 그 자리에서 만듦 " + spotTimes.Count + "건 (응답 중앙값 " + (spotTimes.Count > 0 ? spotTimes[spotTimes.Count / 2] + "ms" : "-") + ")"
+                    + (prefetch ? ", 미리 만들기에 쓴 시간 " + prefetchMs + "ms (게임에서는 사용자가 이름을 치는 동안)"
+                            + ", 쓴 뒤 다시 만들기 " + refillMs + "ms (사용자가 대사를 읽는 동안)" : ""));
+            Console.WriteLine("  출처 '미리' = 미리 만든 대사의 이름·호칭 칸을 채움. 견본은 상황별로 하나(처음 셋·바꾸기 넷)"
+                    + (prefetch ? ", 쓰면 그 상황만 다시 만든다(RefillAfterUse)" : ""));
+        }
+        Check(slm > 0, "실제 모델로 이름 짓기 SLM 대사가 하나 이상 나옴");
         backend.Dispose();
     }
 
@@ -6578,8 +7453,456 @@ public static class Program
             new KeyValuePair<string, NpcContextInput>("말발굽 이야기", Owner(8, NpcInputs.ListenStory, "CLEAR", 2)),
             new KeyValuePair<string, NpcContextInput>("묘작이 끌어당기기", Owner(9, NpcInputs.Drag, "CLEAR", 1)),
             new KeyValuePair<string, NpcContextInput>("향산이 첫 손님", Guest(2, NpcInputs.Visit, 1)),
-            new KeyValuePair<string, NpcContextInput>("구름결 단골 손님", Guest(5, NpcInputs.Visit, 4))
+            new KeyValuePair<string, NpcContextInput>("구름결 단골 손님", Guest(5, NpcInputs.Visit, 4)),
+            new KeyValuePair<string, NpcContextInput>("구름결 이름 짓기·닮음", Naming(5, "구름이", "구름결")),
+            new KeyValuePair<string, NpcContextInput>("묘작이 새 이름·되풀이", Naming(9, "몽몽이", "나비")),
+            new KeyValuePair<string, NpcContextInput>("밤바다 원래 이름으로", Naming(6, null, "까망이", true))
         };
+    }
+
+    // 이름 짓기 장면: 서버가 이름을 저장한 뒤 (applied = 응답의 relic.spiritName, previous = 바꾸기 전 이름, reset = name: null 로 되돌림)
+    private static NpcContextInput Naming(int relicId, string applied, string previous, bool reset = false)
+    {
+        NpcContextInput input = Owner(relicId, NpcInputs.Name, "CLEAR", 2);
+        input.SpiritName = applied;
+        input.PreviousSpiritName = previous;
+        input.SpiritNameReset = reset;
+        return input;
+    }
+
+    // ---------- 이름 짓기 반응 (2026-11-30) ----------
+    // 주인이 지어 준 이름이 서버에 저장되면 도깨비가 기뻐한다. 무엇을 기뻐할지(처음·바꿈·되돌림, 이름에서 기뻐할 거리)는 규칙이 정하고,
+    // 이름을 부르는 앞 문장은 코드가 붙이며, 모델·기본 대사는 이어지는 마음만 말한다 (NpcNaming)
+    private static void CheckNaming(ForbiddenCatalog forbidden, PersonaCatalog personas, ActionCatalog actions, DefaultLineCatalog lines)
+    {
+        Console.WriteLine("=== 이름 짓기 반응 ===");
+        var filter = new NpcLineFilter(forbidden);
+
+        // 바뀐 꼴
+        Check(NpcNaming.Change("몽실이", "구름결", "구름결", false) == NpcNaming.First && NpcNaming.Change("몽실이", null, "구름결", false) == NpcNaming.First,
+                "기본 이름(또는 모름)에서 지은 이름은 처음 지어 줌");
+        Check(NpcNaming.Change("콩이", "몽실이", "구름결", false) == NpcNaming.Rename, "지어 준 이름을 다른 이름으로 바꾸면 새 이름");
+        Check(NpcNaming.Change("구름결", "몽실이", "구름결", true) == NpcNaming.Restore && NpcNaming.Change(null, "몽실이", "구름결", true) == NpcNaming.Restore
+                && NpcNaming.Change("구름결", "몽실이", "구름결", false) == NpcNaming.Restore, "기본 이름으로 되돌리면 원래 이름 (name: null 이든 기본 이름을 보냈든)");
+        Check(NpcNaming.Change("몽실이", " 몽실이 ", "구름결", false) == null && NpcNaming.Change("구름결", "구름결", "구름결", true) == null,
+                "이름이 그대로면 반응하지 않음 (null)");
+
+        // 대사에 넣어도 되는 이름
+        Check(NpcNaming.Usable("몽실이", filter) && NpcNaming.Usable("Luna", filter) && NpcNaming.Usable("콩이2", filter), "보통 이름은 부름 (한글·영문·숫자)");
+        Check(!NpcNaming.Usable("바보", filter) && !NpcNaming.Usable("놔놔", filter) && !NpcNaming.Usable("쳇쳇이", filter),
+                "해로운 말(blocksNames 묶음)이 든 이름은 부르지 않음 — 서버가 거절하는 이름이 왔을 때(목록 어긋남)의 방어");
+        // 서버(ForbiddenWordFilter)와 같은 기준: 이름을 막는 묶음은 해로운 말 여섯이고, 그 낱말이 든 이름은 하나도 부르지 않는다
+        var nameGroups = forbidden.groups.Where(g => g.blocksNames).Select(g => g.id).OrderBy(id => id).ToArray();
+        Check(string.Join(",", nameGroups) == "cold,demeaning_address,insult,profanity,push_away,threat",
+                "이름을 막는 묶음(blocksNames)은 해로운 말 여섯 — 서버 ForbiddenWordFilterTest 와 같다 ← " + string.Join(",", nameGroups));
+        foreach (ForbiddenGroup group in forbidden.groups.Where(g => g.blocksNames))
+        {
+            foreach (string word in group.words)
+            {
+                Check(!NpcNaming.Usable("꼬" + word + "미", filter), group.id + " 낱말이 든 이름은 부르지 않음: " + word);
+            }
+        }
+        // 대사 품질용 묶음은 이름을 막지 않는다 — 서버가 저장한 '소나기'(날씨)·'마중이'(어색한 말)·'잘가람'(작별)·'화면이'(설명문)는 사용자가 지은 이름이라 부른다
+        foreach (string name in new[] { "소나기", "마중이", "잘가람", "화면이" })
+        {
+            Check(filter.Find(name) != null && NpcNaming.Usable(name, filter), "대사 품질용 금칙어에만 닿는 이름은 부름: " + name + " ← " + filter.Find(name));
+        }
+        Check(!NpcNaming.Usable("콩'이", filter) && !NpcNaming.Usable("a<b>", filter) && !NpcNaming.Usable("줄\n바꿈", filter) && !NpcNaming.Usable("  ", filter)
+                && !NpcNaming.Usable(new string('가', NpcNaming.MaxNameChars + 1), filter), "따옴표·꺾쇠·제어 문자·빈 이름·너무 긴 이름은 부르지 않음");
+
+        // 기뻐할 거리
+        string thing;
+        Check(NpcNaming.Hook("구름이", personas.Find(5), null, out thing) == NpcNaming.HookEcho && thing == "구름 무늬", "구름결 '구름이' → 내 구름 무늬를 닮음 ← " + thing);
+        Check(NpcNaming.Hook("향기", personas.Find(2), null, out thing) == NpcNaming.HookEcho && thing == "향", "향산이 '향기' → 내 향을 닮음 ← " + thing);
+        Check(NpcNaming.Hook("꼬리별", personas.Find(9), null, out thing) == NpcNaming.HookEcho && thing == "꼬리", "묘작이 '꼬리별' → 내 꼬리를 닮음 ← " + thing);
+        Check(NpcNaming.Hook("도윤이별", personas.Find(5), "도윤", out thing) == NpcNaming.HookOwner, "주인 닉네임이 든 이름 → 주인의 이름이 담김 (닮음보다 먼저)");
+        Check(NpcNaming.Hook("구름도윤", personas.Find(5), "도윤", out thing) == NpcNaming.HookOwner, "닉네임과 내 것이 둘 다 있으면 닉네임 먼저");
+        Check(NpcNaming.Hook("몽몽이", personas.Find(5), null, out thing) == NpcNaming.HookRhythm && NpcNaming.Hook("토리토리", personas.Find(5), null, out thing) == NpcNaming.HookRhythm,
+                "같은 소리가 되풀이되는 이름 (몽몽이·토리토리)");
+        Check(NpcNaming.Hook("보리", personas.Find(5), null, out thing) == NpcNaming.HookShort, "두 글자 이름은 짧아서 부르기 쉬움");
+        Check(NpcNaming.Hook("하얀별빛나래", personas.Find(5), null, out thing) == NpcNaming.HookLong, "여섯 글자 이상은 길고 근사함");
+        Check(NpcNaming.Hook("하늘이", personas.Find(5), null, out thing) == null, "기뻐할 거리가 따로 없으면 null (그냥 기뻐함)");
+        Check(NpcNaming.Hook("몸짱이", personas.Find(5), null, out thing) != NpcNaming.HookEcho, "'몸'·'모습'은 닮았다고 하지 않음");
+
+        // 컨텍스트 구성기
+        var builder = new NpcContextBuilder(personas) { NameFilter = filter };
+        NpcContext first = builder.Build(Naming(5, "구름이", "구름결"));
+        Check(Acts(first) == NpcActions.LikeName && first.KeyFact == "name_first"
+                && first.Request.Situation == "주인이 처음으로 이름을 지어 주었다. 그 이름은 너의 구름 무늬와 닮았다."
+                && FactsOf(first) == "name_change=first, spirit_name=구름이, name_hook=echo, name_echo=구름 무늬",
+                "처음 지어 줌: 후보 like_name, 상황 문장에 기뻐할 거리 ← " + first.Request.Situation + " / " + FactsOf(first));
+        NpcContext rename = builder.Build(Naming(5, "보리", "구름이"));
+        Check(rename.KeyFact == "name_rename" && rename.Request.Situation == "주인이 새 이름을 지어 주었다." && rename.Request.FindFact(NpcFactKeys.NameHook) == NpcNaming.HookShort,
+                "새 이름: 짧음은 상황 문장에 싣지 않고 사실로만 (기본 대사의 풀) ← " + rename.Request.Situation);
+        NpcContext restore = builder.Build(Naming(5, null, "보리", true));
+        Check(restore.KeyFact == "name_restore" && restore.Request.Situation == "주인이 이름을 원래 이름으로 되돌렸다."
+                && FactsOf(restore) == "name_change=restore, spirit_name=구름결",
+                "원래 이름으로: 기뻐할 거리 없이, '다시 불러 주기로'(다시 만난 인사로 이어짐) 없이, 부를 이름은 기본 이름 ← " + restore.Request.Situation + " / " + FactsOf(restore));
+        // 이름을 받은 일은 기억에 남기지 않는다 — 안부에서 지난 대화로 꺼내지 않는다 (2026-11-30 결정)
+        foreach (NpcContext built in new[] { first, rename, restore })
+        {
+            Check(built.MemoryToSave == null, "이름을 받은 일은 대화 기억에 남기지 않음 (" + built.KeyFact + ")");
+        }
+        Check(builder.Build(Naming(5, "보리", "보리")).Request.Candidates.Count == 0, "이름이 그대로면 후보 없음 (반응하지 않음)");
+        NpcContextInput visitorNaming = Guest(5, NpcInputs.Name, 3);
+        visitorNaming.SpiritName = "보리";
+        Check(builder.Build(visitorNaming).Request.Candidates.Count == 0, "손님은 이름을 지을 수 없음 (후보 없음)");
+        NpcContext insult = builder.Build(Naming(5, "바보", "구름결"));
+        Check(Acts(insult) == NpcActions.LikeName && FactsOf(insult) == "name_change=first",
+                "(방어) 서버가 거절해야 할 이름이 오면 기뻐하되 이름은 부르지 않음 ← " + FactsOf(insult));
+        Check(FactsOf(new NpcContextBuilder(personas).Build(Naming(5, "바보", "구름결"))).Contains("spirit_name=바보"),
+                "전제: 필터(NameFilter)를 넣지 않으면 글자만 본다 — 게임은 출력 검사기와 같은 필터를 넣는다");
+        NpcContextInput ownerName = Naming(5, "도윤이별", "구름결");
+        ownerName.Nickname = "도윤";
+        Check(FactsOf(builder.Build(ownerName)).Contains("name_hook=owner") && builder.Build(ownerName).Request.Situation.Contains("지어 준 사람의 이름이 담겨 있다"),
+                "주인 닉네임이 든 이름 → 상황 문장에 지어 준 사람의 이름이 담김");
+        NpcContextInput noPersona = Naming(1, "금동이", "금동연가7년명여래입상");
+        noPersona.DefaultSpiritName = "금동연가7년명여래입상";
+        Check(builder.Build(noPersona).KeyFact == "name_first", "페르소나 없는 도깨비는 기본 이름을 넘기면 처음 지어 줌으로 가름");
+        // 되돌림은 서버가 저장한 이름으로 정한다 — 되돌림 표시가 남아 있어도 지은 이름이 왔으면 원래 이름이 아니다
+        Check(builder.Build(Naming(5, "몽실이", "구름결", true)).KeyFact == "name_first", "되돌림 표시가 남았어도 지은 이름이면 처음 지어 줌");
+        Check(builder.Build(Naming(5, "구름결", "몽실이", false)).KeyFact == "name_restore", "기본 이름이 오면 표시가 없어도 되돌림");
+        Check(builder.Build(Naming(1, null, "금동이", true)).KeyFact == "name_restore", "기본 이름을 모르면 되돌림 표시로 가름 (페르소나 없는 도깨비)");
+
+        // 프롬프트: 코드가 붙이던 이름 부르는 앞 문장("새 이름, '…'!")은 없다 — 이름은 사실 칸('받은 이름')으로 주고 모델이 제 말로 부른다
+        var assembler = new PromptAssembler(personas, actions);
+        NpcPrompt prompt = assembler.Build(first.Request);
+        Check(prompt != null && !prompt.User.Contains("이미 한 말") && prompt.User.Contains("- 받은 이름: 구름이")
+                && prompt.User.Contains("상황: 발굴자가 처음으로 이름을 지어 주었다. 그 이름은 너의 구름 무늬와 닮았다.")
+                && prompt.User.Contains("할 일: " + NpcNaming.Task(first.Request))
+                && prompt.User.Contains(PromptAssembler.StarterLabel + ": "),
+                "이름 짓기 프롬프트: 받은 이름·상황·할 일·첫 낱말, 이미 한 말 없음 ←\n" + (prompt != null ? prompt.User : "null"));
+        Check(prompt != null && !prompt.User.Contains("spirit_name") && !prompt.User.Contains("name_hook") && !prompt.User.Contains("first"),
+                "바뀐 꼴·기뻐할 거리는 사실 칸에 싣지 않음 (영어 값 없음)");
+        Check(prompt != null && prompt.System == assembler.SystemFor(5), "시스템 메시지는 그대로 (도깨비마다 고정 — 미리 읽은 것을 다시 쓴다)");
+        NpcPrompt insultPrompt = assembler.Build(insult.Request);
+        Check(insultPrompt != null && !insultPrompt.User.Contains("바보") && !insultPrompt.User.Contains("받은 이름")
+                && insultPrompt.User.Contains("할 일: " + NpcNaming.Task(insult.Request)) && !NpcNaming.Task(insult.Request).Contains("그 이름"),
+                "부를 수 없는 이름은 프롬프트에 싣지 않음 (할 일에도 '그 이름' 없음)");
+        NpcPrompt restorePrompt = assembler.Build(restore.Request);
+        Check(restorePrompt != null && restorePrompt.User.Contains("할 일: " + NpcNaming.Task(restore.Request)) && NpcNaming.Task(restore.Request).Contains("원래 이름")
+                && !restorePrompt.User.Contains("반가") && !restorePrompt.User.Contains("다시 불러"),
+                "원래 이름으로: 반가운 인사가 아니라 원래 이름도 좋다는 말을 하게 ←\n" + (restorePrompt != null ? restorePrompt.User : "null"));
+        NpcPrompt ownerPrompt = assembler.Build(builder.Build(ownerName).Request);
+        Check(ownerPrompt != null && !ownerPrompt.User.Contains("발굴자의 이름"), "닉네임이 든 이름의 상황 문장이 호칭과 상관없이 맞음");
+        foreach (NpcContext built in new[] { first, rename, restore, insult, builder.Build(ownerName) })
+        {
+            // 작은 모델은 할 일 문장을 대사로 옮긴다 — '~다고'·'~다는 마음' 꼴은 옮기면 "원래 이름도 좋다는 묘작이의 마음"처럼 설명문이 된다 (2026-11-30 Kanana 시험)
+            string task = NpcNaming.Task(built.Request);
+            // '~기뻐한다'는 "마음에 들어서 기뻐해."처럼 옮겨졌다(N04·N07·N23) — 할 일에 감정 움직씨를 적지 않고 '기쁜 마음을 … 말한다'로 쓴다
+            Check(!built.Request.Situation.Contains("너를") && !task.Contains("다고") && !task.Contains("다는") && !task.Contains("기뻐한다") && task.EndsWith("마음을 한 문장으로 말한다"),
+                    "옮겨 써도 말이 되게: 상황 문장에 '너를', 할 일에 '~다고'·'~다는'·'기뻐한다' 없음 ← " + built.Request.Situation + " / " + task);
+        }
+        int recentCount = new NpcRequestManager(null, new RuleBasedReactionGenerator(lines)).RecentLineCount;
+        foreach (NpcContext built in new[] { first, restore })
+        {
+            var starters = new HashSet<string>();
+            for (int v = 0; v < 12; v++)
+            {
+                string starter = PromptAssembler.StarterAt(built.Request, v);
+                starters.Add(starter);
+                // 첫 낱말은 흔한 말과 이어져 금칙어가 되지 않는다 ('덕분에 … 지어 줘서'·'역시 기뻐'는 어색한 말 묶음에 걸린다), 되돌림은 다시 만난 인사로 시작하지 않는다
+                string sample = starter + (built == restore ? " 이 이름도 좋아, 고마워!" : " 이름 지어 줘서 고마워!");
+                Check(filter.Find(sample) == null && (built != restore || NpcNaming.GreetingIn(starter) == null && starter != "다시" && starter != "역시"),
+                        built.KeyFact + " 첫 낱말 '" + starter + "' ← " + filter.Find(sample));
+            }
+            Check(starters.Count > recentCount, built.KeyFact + " 첫 낱말 수 > 최근 대사 기준 (" + starters.Count + ")");
+        }
+
+        // 출력 검사: 모델 대사를 그대로 띄운다 (앞 문장을 붙이지 않는다)
+        var validator = new NpcOutputValidator(filter, personas);
+        int shownLimit = validator.LimitFor(NpcInputs.Name) + NpcOutputValidator.LengthTolerance;
+        OutputCheck ok = validator.Check("{\"line\":\"구름이라니, 정말 마음에 쏙 들어!\"}", first.Request);
+        Check(ok.IsValid && ok.ActionId == NpcActions.LikeName && ok.Line == "구름이라니, 정말 마음에 쏙 들어!", "모델 대사를 앞 문장 없이 그대로 ← " + ok.Line + " " + ok.Problem + " " + ok.Detail);
+        OutputCheck polite = validator.Check("{\"line\":\"정말 마음에 들어요!\"}", first.Request);
+        Check(polite.IsValid && polite.Line == "정말 마음에 들어!", "말투 다듬기도 그대로 ← " + polite.Line);
+        Expect(validator, "{\"line\":\"저리 가, 이름 같은 거!\"}", first.Request, OutputProblem.Forbidden, "모델 대사는 모든 검사를 그대로 거침 (밀어내기)");
+        ReactionRequest again = builder.Build(Naming(5, "구름이", "구름결")).Request;
+        again.RecentLines = new List<string> { "구름이라니, 정말 마음에 쏙 들어!" };
+        Expect(validator, "{\"line\":\"구름이라니, 정말 마음에 쏙 들어!\"}", again, OutputProblem.Repeated, "이름이 든 대사로 최근 대사와 견줌");
+        // 모델이 쓴 이름 때문에 거르지 않는다 — 검사는 이름을 자리 표시로 바꿔 보고, 띄울 때 되돌린다 (2026-11-30 Kanana 시험 N06)
+        NpcContextInput nicknameName = Naming(5, "도윤이별", "구름이");
+        nicknameName.Nickname = "도윤";
+        ReactionRequest nicknameRequest = builder.Build(nicknameName).Request;
+        OutputCheck nicknameCheck = validator.Check("{\"line\":\"도윤이별이라니, 마음이 따뜻해.\"}", nicknameRequest);
+        Check(nicknameCheck.IsValid && nicknameCheck.Line == "도윤이별이라니, 마음이 따뜻해.",
+                "닉네임이 든 이름을 모델이 말해도 호칭 검사에 걸리지 않음 ← " + nicknameCheck.Line + " " + nicknameCheck.Problem + " " + nicknameCheck.Detail);
+        foreach (string outside in new[] { "도윤, 고마워! 마음에 들어.", "도윤 덕분에 정말 마음에 들어." })
+        {
+            OutputCheck guarded = validator.Check("{\"line\":\"" + outside + "\"}", nicknameRequest);
+            Check(!guarded.IsValid || !guarded.Line.Replace("도윤이별", "").Contains("도윤"),
+                    "이름 밖의 닉네임은 예전처럼 호칭 규칙대로 (거르거나 발굴자로 바꿈) ← " + guarded.Line + " " + guarded.Problem);
+        }
+        ReactionRequest latinRequest = builder.Build(Naming(5, "Luna", "구름결")).Request;
+        OutputCheck latinEcho = validator.Check("{\"line\":\"Luna라는 이름, 정말 좋아!\"}", latinRequest);
+        Check(latinEcho.IsValid && latinEcho.Line == "Luna라는 이름, 정말 좋아!", "영문 이름을 말해도 외국어 검사에 걸리지 않음 ← " + latinEcho.Line + " " + latinEcho.Problem);
+        Check(NpcLineChecks.HasForeign(latinEcho.Line), "전제: 이름을 그대로 검사하면 외국어로 걸린다");
+        Expect(validator, "{\"line\":\"정말 nice해!\"}", latinRequest, OutputProblem.Foreign, "이름 밖의 영어는 예전처럼 거름");
+        OutputCheck selfEcho = validator.Check("{\"line\":\"구름결이라는 이름도 정말 좋아.\"}", restore.Request);
+        Check(selfEcho.IsValid && selfEcho.Line == "구름결이라는 이름도 정말 좋아.", "원래 이름(자기 이름)을 말해도 지우거나 거르지 않음 ← " + selfEcho.Line + " " + selfEcho.Problem);
+        ReactionRequest renamedTo = builder.Build(Naming(5, "구름이", "구름결")).Request;
+        OutputCheck selfInPart = validator.Check("{\"line\":\"구름결, 정말 좋아!\"}", renamedTo);
+        Check(!selfInPart.IsValid || !selfInPart.Line.Contains("구름결"), "새 이름을 받았을 때 원래 이름(자기 이름)은 예전처럼 다듬기·검사가 맡음 ← " + selfInPart.Line + " " + selfInPart.Problem);
+        // 원래 이름으로 되돌림: 반가운 인사는 거른다 → 다시 만들거나 기본 대사 (2026-11-30 Kanana 시험 N11 "정말 반가운 향산이!"·N12 "정말 반갑다, 발굴자야!")
+        foreach (string greeting in new[] { "정말 반가운 구름결!", "정말 반갑다, 고마워!", "어서 와, 구름결!", "안녕, 원래 이름!" })
+        {
+            Expect(validator, "{\"line\":\"" + greeting + "\"}", restore.Request, OutputProblem.NameGreeting, "되돌림에 반가운 인사는 거름: " + greeting);
+        }
+        // '다시 만나'는 기록 없는 재회라 그 앞의 기록 검사(WrongHistory)가 먼저 거른다 — 어느 쪽이든 띄우지 않는다
+        Check(!validator.Check("{\"line\":\"다시 만나서 반가워.\"}", restore.Request).IsValid, "되돌림에 '다시 만나서 반가워'는 거름");
+        OutputCheck restoreOk = validator.Check("{\"line\":\"원래 이름도 정말 마음에 들어.\"}", restore.Request);
+        Check(restoreOk.IsValid, "되돌림에 원래 이름도 좋다는 말은 통과 ← " + restoreOk.Problem + " " + restoreOk.Detail);
+        Check(validator.Check("{\"line\":\"정말 반가운 이름이야!\"}", first.Request).IsValid, "처음·바꿈에는 '반가운'을 거르지 않음 (되돌림만)");
+        // 아직 불러 준 적 없는 이름을 불러 준 것처럼 고마워하지 않는다 — "앞으로 까망이로 불러줘서 고마워"는 이미 부른 일을 전제로 한다 (2026-11-30 Kanana 시험)
+        ReactionRequest kkamang = builder.Build(Naming(6, "까망이", "밤바다")).Request;
+        foreach (string called in new[] { "앞으로 까망이로 불러줘서 고마워.", "까망이로 불러 줘서 기뻐.", "까망이라고 불러 주니 좋아.", "까망이로 불러 준 이름, 마음에 들어.",
+                                          "이렇게 불러 줬구나.", "까망이로 불렀네, 고마워." })
+        {
+            OutputCheck calledCheck = validator.Check("{\"line\":\"" + called + "\"}", kkamang);
+            Check(!calledCheck.IsValid, "이미 불러 준 것처럼 말하면 거름: " + called + " ← " + calledCheck.Problem + " " + calledCheck.Line);
+        }
+        foreach (string asked in new[] { "앞으로 까망이로 불러 줘!", "까망이로 자주 불러 줄래?", "이름 지어 줘서 고마워, 마음에 들어.", "까망이라고 불러 주면 좋겠어." })
+        {
+            OutputCheck askedCheck = validator.Check("{\"line\":\"" + asked + "\"}", kkamang);
+            Check(askedCheck.IsValid, "앞으로 불러 달라는 말·지어 준 것에 고마워하는 말은 통과: " + asked + " ← " + askedCheck.Problem + " " + askedCheck.Detail);
+        }
+        Check(!validator.Check("{\"line\":\"원래 이름으로 불러 줘서 고마워.\"}", restore.Request).IsValid, "되돌림도 불러 준 것처럼 말하면 거름");
+        // 할 일 문장을 옮긴 설명문("~다는 …의 마음")은 거른다
+        ReactionRequest restoreCat = builder.Build(Naming(9, null, "몽몽이", true)).Request;
+        foreach (string echoed in new[] { "원래 이름도 좋다는 묘작이의 마음.", "이름이 마음에 든다는 기쁜 마음이야.", "그 이름이 마음에 드는 기쁜 마음을 전해." })
+        {
+            OutputCheck echoedCheck = validator.Check("{\"line\":\"" + echoed + "\"}", echoed.StartsWith("원래") ? restoreCat : first.Request);
+            Check(!echoedCheck.IsValid, "할 일 문장을 옮긴 설명문은 거름: " + echoed + " ← " + echoedCheck.Problem + " " + echoedCheck.Line);
+        }
+        Check(validator.Check("{\"line\":\"원래 이름도 정말 마음에 들어.\"}", restoreCat).IsValid && validator.Check("{\"line\":\"기쁜 마음이 가득해!\"}", first.Request).IsValid,
+                "'마음에 들어'·'기쁜 마음이 가득해' 같은 보통 말은 통과");
+        foreach (SpiritLines spirit in lines.spirits.Concat(new[] { lines.fallback }))
+        {
+            foreach (string variant in NpcNaming.Changes.Concat(NpcNaming.Hooks))
+            {
+                foreach (string line in spirit.FindLines(NpcActions.LikeName, variant) ?? new List<string>())
+                {
+                    Check(NpcNaming.MisreadIn(line) == null, spirit.name + " 기본 이름 대사가 불러 준 일·할 일 옮김 검사에 걸리지 않음: " + line + " ← " + NpcNaming.MisreadIn(line));
+                }
+            }
+        }
+
+        // ---------- 2026-11-30 Kanana 시험(셋째 판) 반영: 어색하거나 틀린 이름 대사 ----------
+        // 오타 '드러서'(들어서)는 고쳐서 쓴다 (N02) — '드러나다'는 그대로
+        OutputCheck typoFixed = validator.Check("{\"line\":\"마음에 드러서 기뻐.\"}", first.Request);
+        Check(typoFixed.IsValid && typoFixed.Line == "마음에 들어서 기뻐.", "'드러서'는 '들어서'로 고침 ← " + typoFixed.Line + " " + typoFixed.Problem);
+        Check(NpcLineChecks.Typo("구름 무늬가 드러나서 좋아.") == null && NpcLineChecks.NormalizeSpeech("구름 무늬가 드러나서 좋아.", "반말") == "구름 무늬가 드러나서 좋아.", "'드러나서'는 오타가 아님");
+        var awkward = new List<KeyValuePair<string, ReactionRequest>>
+        {
+            // 자기 이름을 다른 사람·물건처럼 씀 (N21 "달님과 함께라면", N03 "구름이처럼")
+            new KeyValuePair<string, ReactionRequest>("앞으로 달님과 함께라면 어떤 일도 두렵지 않을 것 같아.", builder.Build(Naming(5, "달님", "별이")).Request),
+            new KeyValuePair<string, ReactionRequest>("구름이처럼 내 마음에도 새롭게 피어났어.", builder.Build(Naming(5, "구름이", "구름결")).Request),
+            new KeyValuePair<string, ReactionRequest>("보리랑 같이 놀고 싶어!", builder.Build(Naming(9, "보리", "몽몽이")).Request),
+            // 자기 이름을 부르는 말처럼 씀 (N01 "…, 불꽃이.", N11 "…, 향산이!")
+            new KeyValuePair<string, ReactionRequest>("마음에 드는 이름이야, 불꽃이.", builder.Build(Naming(8, "불꽃이", "말발굽")).Request),
+            new KeyValuePair<string, ReactionRequest>("원래 이름도 좋잖아, 향산이!", builder.Build(Naming(2, null, "솜사탕이", true)).Request),
+            // 내 이름을 '너의 이름'이라고 함 (N03·N22 다듬기 전)
+            new KeyValuePair<string, ReactionRequest>("벌써 네 이름이 마음에 들어서 기뻐.", builder.Build(Naming(5, "구름빵", "구름이")).Request),
+            new KeyValuePair<string, ReactionRequest>("벌써 너의 이름이 정말 좋아.", builder.Build(Naming(5, "구름빵", "구름이")).Request),
+            // 할 일의 '기뻐한다'를 옮김 (N04·N07·N23)
+            new KeyValuePair<string, ReactionRequest>("까망이가 마음에 들어서 기뻐해.", builder.Build(Naming(6, "까망이", "밤바다")).Request),
+            // 이름끼리 견줘 다른 이름을 깎아내림 (N12 "원래 이름이 더 좋아서")
+            new KeyValuePair<string, ReactionRequest>("원래 이름이 더 좋아서 기뻐!", builder.Build(Naming(9, null, "몽몽이", true)).Request),
+            new KeyValuePair<string, ReactionRequest>("전 이름보다 훨씬 좋아!", builder.Build(Naming(9, "보리", "몽몽이")).Request),
+        };
+        foreach (KeyValuePair<string, ReactionRequest> pair in awkward)
+        {
+            OutputCheck awkwardCheck = validator.Check("{\"line\":\"" + pair.Key + "\"}", pair.Value);
+            Check(!awkwardCheck.IsValid, "어색하거나 틀린 이름 대사는 거름: " + pair.Key + " ← " + awkwardCheck.Problem + " " + awkwardCheck.Line);
+        }
+        var natural = new List<KeyValuePair<string, ReactionRequest>>
+        {
+            new KeyValuePair<string, ReactionRequest>("달님이 정말 마음에 들어!", builder.Build(Naming(5, "달님", "별이")).Request),
+            new KeyValuePair<string, ReactionRequest>("달님이라는 이름, 정말 좋아.", builder.Build(Naming(5, "달님", "별이")).Request),
+            new KeyValuePair<string, ReactionRequest>("불꽃이, 정말 마음에 드는 이름이야!", builder.Build(Naming(8, "불꽃이", "말발굽")).Request),
+            new KeyValuePair<string, ReactionRequest>("까망이가 마음에 들어서 기뻐.", builder.Build(Naming(6, "까망이", "밤바다")).Request),
+            new KeyValuePair<string, ReactionRequest>("원래 이름도 정말 좋아!", builder.Build(Naming(9, null, "몽몽이", true)).Request),
+            new KeyValuePair<string, ReactionRequest>("구름 무늬랑 닮아서 좋아.", builder.Build(Naming(5, "구름이", "구름결")).Request),
+            new KeyValuePair<string, ReactionRequest>("네 이름이 들어 있어서 더 좋아.", nicknameRequest),
+        };
+        foreach (KeyValuePair<string, ReactionRequest> pair in natural)
+        {
+            OutputCheck naturalCheck = validator.Check("{\"line\":\"" + pair.Key + "\"}", pair.Value);
+            Check(naturalCheck.IsValid, "자연스러운 이름 대사는 통과: " + pair.Key + " ← " + naturalCheck.Problem + " " + naturalCheck.Detail);
+        }
+        // 첫 낱말 '앞으로'·'자꾸'는 "앞으로 … 마음에 들어서", "자꾸 … 마음에 들어서"처럼 때가 어긋난 말로 이어졌다 (N04·N05·N07·N10·N20·N21)
+        for (int v = 0; v < 12; v++)
+        {
+            string starter = PromptAssembler.StarterAt(first.Request, v);
+            Check(starter != "앞으로" && starter != "자꾸" && starter != "마음에" && starter != "소중히", "이름 짓기 첫 낱말에 '앞으로'·'자꾸'·'마음에'·'소중히' 없음 ← " + starter);
+        }
+        foreach (SpiritLines spirit in lines.spirits.Concat(new[] { lines.fallback }))
+        {
+            foreach (string variant in NpcNaming.Changes.Concat(NpcNaming.Hooks))
+            {
+                foreach (string line in spirit.FindLines(NpcActions.LikeName, variant) ?? new List<string>())
+                {
+                    string why = NpcNaming.AwkwardIn(line, null, variant == NpcNaming.HookOwner);
+                    Check(why == null, spirit.name + " 기본 이름 대사가 어색한 말 검사에 걸리지 않음: " + line + " ← " + why);
+                }
+            }
+        }
+
+        // 대사 품질용 금칙어에 닿는 이름: 이름 안에서만 걸린 것이면 거르지 않는다
+        ReactionRequest shower = builder.Build(Naming(5, "소나기", "구름결")).Request;
+        OutputCheck showerCheck = validator.Check("{\"line\":\"소나기라는 이름, 정말 마음에 들어!\"}", shower);
+        Check(filter.Find(showerCheck.Line) != null && showerCheck.IsValid,
+                "'소나기'(날씨 낱말)라는 이름도 말함 — 대사 전체를 금칙어로 보면 날씨로 걸린다 ← " + showerCheck.Line + " " + showerCheck.Problem + " " + showerCheck.Detail);
+        Expect(validator, "{\"line\":\"오늘 날씨 좋아!\"}", shower, OutputProblem.Forbidden, "이름 밖의 날씨 이야기는 예전처럼 거름");
+        // 이름과 이어져 해로운 말이 되면 거른다 — 검사는 이름을 자리 표시로 보므로 이름을 되돌린 대사로 한 번 더 본다
+        ReactionRequest joined = builder.Build(Naming(5, "저리", "구름결")).Request;
+        Check(NpcNaming.Usable("저리", filter), "전제: '저리'는 그 자체로는 부를 수 있는 이름");
+        Expect(validator, "{\"line\":\"저리 가는 길이 떠오르는 이름이야!\"}", joined, OutputProblem.Forbidden, "이름과 이어져 생긴 밀어내기('저리 가')는 거름");
+        OutputCheck noName = validator.Check("{\"line\":\"정말 고마워, 마음에 들어!\"}", insult.Request);
+        Check(noName.IsValid && noName.Line == "정말 고마워, 마음에 들어!", "부를 수 없는 이름은 이름 없이 ← " + noName.Line);
+        ReactionRequest longEcho = builder.Build(Naming(8, "하얀별빛나래구름이", "하얀별빛나래")).Request;
+        OutputCheck longEchoCheck = validator.Check("{\"line\":\"하얀별빛나래구름이라니 정말 근사하고 멋지고 늠름한 이름이야!\"}", longEcho);
+        Check(longEchoCheck.IsValid ? longEchoCheck.Line.Length <= shownLimit : longEchoCheck.Problem == OutputProblem.TooLong,
+                "이름을 되돌려 넣은 길이도 말풍선 제한을 지킴 ← " + longEchoCheck.Line.Length + "자 " + longEchoCheck.Line + " " + longEchoCheck.Problem);
+
+        // 기본 대사: 모든 도깨비·변형에 풀이 있고, 되돌림 풀에는 반가운 인사가 없고, 말투·금칙어를 지킴
+        foreach (SpiritLines spirit in lines.spirits.Concat(new[] { lines.fallback }))
+        {
+            foreach (string variant in NpcNaming.Changes.Concat(NpcNaming.Hooks))
+            {
+                List<string> pool = spirit.FindLines(NpcActions.LikeName, variant);
+                Check(pool != null && pool.Count >= (Array.IndexOf(NpcNaming.Changes, variant) >= 0 && spirit != lines.fallback ? 3 : 1),
+                        spirit.name + " like_name '" + variant + "' 풀 있음");
+            }
+            foreach (string line in spirit.FindLines(NpcActions.LikeName, NpcNaming.Restore) ?? new List<string>())
+            {
+                Check(NpcNaming.GreetingIn(line) == null, spirit.name + " 되돌림 기본 대사에 반가운 인사 없음: " + line);
+            }
+        }
+        var rule = new RuleBasedReactionGenerator(lines, new Random(7));
+        string[][] names = { new[] { "구름이", "구름결" }, new[] { "보리", "구름이" }, new[] { "몽몽이", "나비" }, new[] { "하얀별빛나래", null }, new[] { "하늘이", null }, new[] { "바보", null }, new[] { "소나기", null } };
+        foreach (SpiritLines spirit in lines.spirits.Concat(new[] { lines.fallback }))
+        {
+            int relicId = spirit == lines.fallback ? 1 : spirit.relicId;
+            Persona persona = personas.Find(relicId);
+            foreach (string[] pair in names)
+            {
+                foreach (NpcContextInput input in new[] { Naming(relicId, pair[0], pair[1]), Naming(relicId, null, pair[0], true) })
+                {
+                    input.DefaultSpiritName = persona != null ? null : "금동연가7년명여래입상";
+                    ReactionRequest request = builder.Build(input).Request;
+                    if (request.Candidates.Count == 0)
+                    {
+                        continue;
+                    }
+                    ReactionResult result = rule.Generate(request, CancellationToken.None);
+                    string wrong = null;
+                    bool good = result.IsSuccess && result.ActionId == NpcActions.LikeName && result.Line.Length > 0 && !result.Line.Contains("'")
+                            && filter.IsAllowed(result.Line) && (persona == null || NpcLineChecks.SpeechMatches(result.Line, persona.endingHint, out wrong));
+                    Check(good, spirit.name + " 기본 이름 대사 (" + (pair[0] ?? "되돌림") + "): " + result.Line + (wrong != null ? " ← " + wrong : ""));
+                }
+            }
+        }
+        string echoLine = Line(rule, builder.Build(Naming(5, "구름이", "구름결")).Request);
+        Check(lines.Find(5).FindLines(NpcActions.LikeName, NpcNaming.HookEcho).Contains(echoLine), "기뻐할 거리가 있으면 그 풀을 먼저 ← " + echoLine);
+
+        // 다채로움: 같은 도깨비에게 이름을 거듭 지어 줘도 대사가 갈리고, 바로 앞과 같은 말을 하지 않는다
+        var manager = new NpcRequestManager(null, rule);
+        var said = new List<string>();
+        string before = "구름결";
+        foreach (string name in new[] { "보리", "콩이", "몽실이", "구름이", "토리토리", "하늘이", "별이", "달님" })
+        {
+            NpcResponse response = Ask(manager, builder.Build(Naming(5, name, before)).Request);
+            before = name;
+            Check(response.ShouldShow && response.Reaction.ActionId == NpcActions.LikeName, "이름을 거듭 바꿔도 반응 (" + name + ")");
+            said.Add(response.ShouldShow ? response.Reaction.Line : "");
+        }
+        bool repeatedNext = Enumerable.Range(1, said.Count - 1).Any(i => said[i] == said[i - 1]);
+        Check(said.Distinct().Count() >= 5 && !repeatedNext, "이름 반응이 다채로움 (" + said.Distinct().Count() + "가지, 바로 앞과 같은 말 없음): " + string.Join(" / ", said.ToArray()));
+
+        // 요청 관리자까지: SLM 이 통과하면 모델 대사 그대로, 걸리면 기본 대사 — 어느 쪽이든 늘 긍정
+        var backend = new FakeBackend();
+        var slm = new SlmReactionGenerator(backend, assembler, validator);
+        slm.LoadAsync(CancellationToken.None).Wait();
+        var slmManager = new NpcRequestManager(slm, rule) { SlmTimeout = TimeSpan.FromSeconds(2) };
+        backend.Reply = "{\"line\":\"몽몽이, 앞으로 자주 불러 줘!\"}";
+        NpcContext viaSlm = builder.Build(Naming(9, "몽몽이", "나비"));
+        NpcResponse slmResponse = Ask(slmManager, viaSlm.Request);
+        Check(slmResponse.ShouldShow && !slmResponse.UsedFallback && slmResponse.Reaction.Line == "몽몽이, 앞으로 자주 불러 줘!",
+                "SLM: 모델 대사 그대로 ← " + (slmResponse.ShouldShow ? slmResponse.Reaction.Line : "") + " / " + slmResponse.Note);
+        Check(backend.LastPrompt != null && backend.LastPrompt.User.Contains("받은 이름: 몽몽이") && !backend.LastPrompt.User.Contains("이미 한 말"),
+                "SLM 프롬프트에 받은 이름이 실리고 앞 문장은 없음");
+        backend.Reply = "{\"line\":\"귀찮아, 저리 가.\"}";
+        NpcResponse fallback = Ask(slmManager, builder.Build(Naming(9, "콩이", "몽몽이")).Request);
+        Check(fallback.ShouldShow && fallback.UsedFallback && filter.IsAllowed(fallback.Reaction.Line),
+                "모델 대사가 걸리면 기본 대사 (늘 긍정) ← " + (fallback.ShouldShow ? fallback.Reaction.Line : "") + " / " + fallback.Note);
+        Check(viaSlm.Finish(slmResponse) == null, "띄워도 남길 기억이 없음");
+
+        // 안부에서 이름을 받은 일을 꺼내지 않는다 — 시험하며 예전에 저장된 이름 기억이 있어도
+        var oldNamingMemory = new MemoryEntry(2, NpcActions.LikeName, "주인에게 '몽몽이'라는 이름을 받았다");
+        NpcContext ask = builder.Build(Owner(9, NpcInputs.AskStatus, "CLEAR", 5, oldNamingMemory));
+        Check(ask.KeyFact != "recall" && Acts(ask) == NpcActions.AnswerStatus && ask.Request.Memory.Count == 0,
+                "안부: 이름을 받은 일은 지난 대화로 꺼내지 않음 ← " + ask.KeyFact + " / " + ask.Request.Situation);
+        var story = new MemoryEntry(3, NpcActions.TellStory, "주인에게 암행어사 이야기를 들려줬다");
+        NpcContext askStory = builder.Build(Owner(8, NpcInputs.AskStatus, "CLEAR", 5, oldNamingMemory, story));
+        Check(askStory.KeyFact == "recall" && askStory.Request.Memory.Count == 1 && askStory.Request.Memory[0] == story,
+                "이름 기억이 있어도 다른 지난 대화(이야기)는 예전처럼 꺼냄 ← " + askStory.Request.Situation);
+
+        // 자기 이름은 이름 전체가 겹칠 때만 건다 (2026-11-30). 예전에는 어간('향산이'→'향산', '묘작이'→'묘작')이 어디에 있든 걸어,
+        // 묘작이가 제 실화의 그림 '묘작도'를 말하거나 향산이가 '향산'을 말해도 자기 이름으로 걸렀다
+        Check(!NpcLineChecks.ContainsSelfName("묘작도에 나오는 고양이가 나야!", "묘작이") && !NpcLineChecks.ContainsSelfName("향산 냄새가 좋아.", "향산이")
+                && !NpcLineChecks.ContainsSelfName("바다가 반짝여.", "밤바다"), "이름의 일부만 겹치면 자기 이름이 아님 (묘작도·향산·바다)");
+        Check(NpcLineChecks.ContainsSelfName("묘작이 기분 좋아!", "묘작이") && NpcLineChecks.ContainsSelfName("반가워향산이야", "향산이")
+                && NpcLineChecks.ContainsSelfName("밤바다처럼 반짝여.", "밤바다") && NpcLineChecks.ContainsSelfName("묘작 이 왔어!", "묘작이"),
+                "이름 전체가 겹치면 자기 이름 (조사가 붙어도, 띄어 써도)");
+        // 말투 다듬기가 지우는 자기 이름도 이름 전체(또는 부르는 꼴 '향산아')일 때만 — '묘작도'의 '묘작'+'도'를 이름 + 조사로 보고 지웠다
+        Check(NpcLineChecks.NormalizeSpeech("왔구나, 묘작도 속 참새도 반가워해!", "반말", "묘작이") == "왔구나, 묘작도 속 참새도 반가워해!"
+                && NpcLineChecks.NormalizeSpeech("향산 냄새가 좋아.", "반말", "향산이") == "향산 냄새가 좋아.",
+                "말투 다듬기: 이름의 일부만 겹치는 말('묘작도'·'향산')은 지우지 않음 ← " + NpcLineChecks.NormalizeSpeech("왔구나, 묘작도 속 참새도 반가워해!", "반말", "묘작이"));
+        Check(NpcLineChecks.NormalizeSpeech("향산아, 오셨어? 닦아주시면 좋겠어.", "반말", "향산이") == "왔어? 닦아줘."
+                && NpcLineChecks.NormalizeSpeech("묘작아, 놀자!", "반말", "묘작이") == "놀자!",
+                "말투 다듬기: 이름을 부르는 꼴('향산아'·'묘작아')은 예전처럼 지움");
+        OutputCheck catPainting = new NpcOutputValidator(filter, personas).Check(Out("greet", "player", "왔구나, 묘작도 속 참새도 반가워해!"), Request(9, InteractionMode.Owner, NpcInputs.Tap, NpcActions.Greet));
+        Check(catPainting.IsValid && catPainting.Line.Contains("묘작도"), "출력 검사(다듬기 켬): '묘작도'가 대사에 남음 ← " + catPainting.Line + " " + catPainting.Problem + " " + catPainting.Detail);
+        var selfNameValidator = new NpcOutputValidator(filter, personas) { NormalizeSpeech = false };
+        ReactionRequest catTap = Request(9, InteractionMode.Owner, NpcInputs.Tap, NpcActions.Greet);
+        catTap.Situation = "주인이 찾아왔다.";
+        Check(selfNameValidator.Check(Out("greet", "player", "왔구나, 묘작도 속 참새도 반가워해!"), catTap).Problem != OutputProblem.SelfName,
+                "출력 검사: '묘작도'를 말해도 자기 이름으로 거르지 않음");
+        Expect(selfNameValidator, Out("greet", "player", "왔구나, 묘작이가 반가워해!"), catTap, OutputProblem.SelfName, "출력 검사: 이름 전체('묘작이')는 예전처럼 거름");
+
+        // 같은 말 줄이기 (2026-11-30 Kanana 시험 넷째 판: 22건 중 13건이 "… 마음에 들어(서 기뻐)" — 할 일 문장 "그 이름이 마음에 드는 기쁜 마음을 …"을 옮기고 첫 낱말 '마음에'가 거들었다).
+        // 할 일 문장을 요청 번호(Variation)와 도깨비로 돌린다 — 같은 도깨비가 거듭 받아도, 같은 날 여러 도깨비가 받아도 할 일이 갈린다
+        foreach (NpcContext built in new[] { first, restore, insult })
+        {
+            var tasks = new HashSet<string>();
+            int saved = built.Request.Variation;
+            for (int v = 0; v < 8; v++)
+            {
+                built.Request.Variation = v;
+                string task = NpcNaming.Task(built.Request);
+                tasks.Add(task);
+                Check(!task.Contains("다고") && !task.Contains("다는") && !task.Contains("기뻐한다") && task.EndsWith("마음을 한 문장으로 말한다")
+                        && (built != restore || task.Contains("원래 이름")) && (built != insult || !task.Contains("그 이름")) && NpcNaming.GreetingIn(task) == null,
+                        built.KeyFact + " 할 일 '" + task + "'은 옮겨 써도 말이 되는 꼴");
+                Check(filter.Find(task.Replace(" 한 문장으로 말한다", "")) == null, built.KeyFact + " 할 일을 옮긴 말이 금칙어에 걸리지 않음: " + task);
+            }
+            built.Request.Variation = saved;
+            Check(tasks.Count >= (built == insult ? 3 : 4), built.KeyFact + " 할 일이 요청마다 갈림 (" + tasks.Count + "가지): " + string.Join(" / ", tasks.ToArray()));
+        }
+        var sameDay = new HashSet<string>();
+        foreach (int relicId in new[] { 8, 2, 5, 6, 9 })
+        {
+            ReactionRequest r = builder.Build(Naming(relicId, "보리", personas.Find(relicId).name)).Request;
+            r.Variation = 100;
+            sameDay.Add(NpcNaming.Task(r));
+        }
+        Check(sameDay.Count >= 4, "같은 요청 번호라도 도깨비마다 할 일이 갈림 (" + sameDay.Count + "가지)");
+
+        // '성가'는 '성가시다'의 꼴로만 거른다 — '성가람' 같은 이름·닉네임은 막지 않는다 (서버 ForbiddenWordFilterTest 와 같다)
+        Check(filter.Find("정말 성가셔.") != null && filter.Find("성가신 일이야.") != null && filter.Find("성가시게 굴지 마.") != null && filter.Find("성가셨어.") != null,
+                "'성가시다'의 꼴은 대사에서 계속 거름");
+        Check(NpcNaming.Usable("성가람", filter) && filter.Find("성가람") == null, "'성가람'은 이름으로 부름");
     }
 
     private static void CheckContextBuilder(PersonaCatalog personas, ActionCatalog actions, DefaultLineCatalog lines, ForbiddenCatalog forbidden)

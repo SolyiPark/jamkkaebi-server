@@ -235,7 +235,7 @@ namespace Jamkkaebi.Npc
             }
             if (NpcActions.OnlyFixedLines(request.Candidates))
             {
-                return ReactionResult.Failed(id, FailReason.Unsupported, ReactionSource.Slm, "이야기는 정해진 대사를 쓴다");
+                return ReactionResult.Failed(id, FailReason.Unsupported, ReactionSource.Slm, "이야기·처음 깨어남은 정해진 대사를 쓴다");
             }
             if (NpcActions.OnlySilent(request.Candidates))
             {
