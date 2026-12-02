@@ -8220,6 +8220,27 @@ public static class Program
 
     // ---------- 실화 되돌리기 ----------
 
+    // 첫 표를 이 메서드 안에서만 쥐고 반납한다. 돌아간 뒤에는 첫 표를 쥔 곳이 없어 GC 가 거둘 수 있다
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static StoryTicket[] TakeFourAndReturnFirst(StoryRotation rotation)
+    {
+        StoryTicket first = rotation.Take(8, 3);
+        var rest = new[] { rotation.Take(8, 3), rotation.Take(8, 3), rotation.Take(8, 3) };
+        Check(first.Index == 0 && rest[2].Index == 0 && !rotation.Return(first), "첫 표는 기록에서 이미 빠져 있어 반납해도 false");
+        return rest;
+    }
+
+    // 같은 실화(하나뿐)를 세 번 고르고 가운데 표만 반납한다. 돌아간 뒤에는 가운데 표를 쥔 곳이 없다
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static StoryTicket[] TakeThreeAndReturnMiddle(StoryRotation rotation)
+    {
+        StoryTicket first = rotation.Take(8, 1);
+        StoryTicket middle = rotation.Take(8, 1);
+        StoryTicket last = rotation.Take(8, 1);
+        Check(!rotation.Return(middle), "가운데 표도 기록에서 이미 빠져 있어 반납해도 false");
+        return new[] { first, last };
+    }
+
     private static void CheckStoryReturn(PersonaCatalog personas, ActionCatalog actions, DefaultLineCatalog lines, ForbiddenCatalog forbidden)
     {
         Console.WriteLine("=== 실화 되돌리기 ===");
@@ -8305,6 +8326,26 @@ public static class Program
         StoryTicket retaken = rotation.Take(8, 3);   // 0번 다시
         Check(retaken.Index == 0 && rotation.Return(retaken) && Order(rotation) == "0,1,2",
                 "앞의 예약을 실제로 들려줬으면 뒤의 예약만 되돌림 ← " + Order(rotation));
+
+        // 반납한 앞 표가 사라져도(쥔 곳이 없어 GC 가 거둠) 뒤의 표는 그 예약으로 되돌리지 않는다
+        rotation = new StoryRotation();
+        rotation.Restore(8, new[] { 0, 1, 2 });
+        StoryTicket[] kept = TakeFourAndReturnFirst(rotation);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        Check(rotation.Return(kept[0]) && rotation.Return(kept[1]) && rotation.Return(kept[2]) && Order(rotation) == "0,1,2" && rotation.Next(8, 3) == 0,
+                "반납한 앞 표가 사라진 뒤 나머지를 되돌려도 원래 순서 → 다음은 0번 ← " + Order(rotation));
+
+        // 겹친 예약 셋 가운데 가운데 것부터 반납하고 그 표가 사라져도, 맨 앞 예약의 반납이 맨 뒤 표까지 전해진다
+        rotation = new StoryRotation();
+        rotation.Restore(8, new[] { 0 });
+        StoryTicket[] ends = TakeThreeAndReturnMiddle(rotation);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        Check(!rotation.Return(ends[0]) && rotation.Return(ends[1]) && Order(rotation) == "0" && !rotation.Return(ends[1]) && Order(rotation) == "0",
+                "가운데 예약을 먼저 반납해도 맨 앞 예약의 반납이 맨 뒤 표에 전해짐, 두 번 반납은 무시 ← " + Order(rotation));
 
         // NpcContext.Finish
         var builder = new NpcContextBuilder(personas);
