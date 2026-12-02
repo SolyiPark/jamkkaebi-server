@@ -33,6 +33,7 @@ import com.example.jamkkaebi.relic.service.BuildingAwardService;
 import com.example.jamkkaebi.relic.service.ClarityPolicy;
 import com.example.jamkkaebi.relic.service.RelicOwnership;
 import com.example.jamkkaebi.user.domain.User;
+import com.example.jamkkaebi.user.dto.response.SuccessStreakView;
 import com.example.jamkkaebi.user.repository.UserRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -257,6 +258,10 @@ public class PurificationService {
         if (session.getEntryRoute() == EntryRoute.CARE) {
             userRelic.recordPerfect(perfect);
         }
+        if (success) {
+            // 최초 정화든 관리 플레이든 성공으로 정산한 판은 그날의 연속 기록을 채운다. 사용자 행은 이미 잠겨 있다.
+            user.recordPurificationSuccess(now.toLocalDate());
+        }
         if (reward.jeongseong() > 0) {
             userRepository.addJeongseong(user.getId(), reward.jeongseong());
         }
@@ -279,7 +284,7 @@ public class PurificationService {
                 .orElse(null)
                 : null;
 
-        return render(session, userRelic, master, awarded);
+        return render(session, user, userRelic, master, awarded);
     }
 
     /**
@@ -313,10 +318,10 @@ public class PurificationService {
         UserRelic userRelic = userRelicRepository.findById(session.getUserRelicId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.RELIC_NOT_OWNED));
         RelicMaster master = ownership.require(user.getId(), userRelic.getRelicId()).master();
-        return render(session, userRelic, master, null);
+        return render(session, user, userRelic, master, null);
     }
 
-    private PurificationResultResponse render(PlaySession session, UserRelic userRelic,
+    private PurificationResultResponse render(PlaySession session, User user, UserRelic userRelic,
                                               RelicMaster master, BuildingView buildingAwarded) {
         LocalDateTime now = gameClock.now();
         boolean success = session.getResult() == PlayResult.SUCCESS;
@@ -338,7 +343,8 @@ public class PurificationService {
                 userRelic.isCompleted() ? userRelic.getLastPurifiedAt() : null,
                 clarityPolicy.nextChangeAt(userRelic, now),
                 buildingAwarded,
-                null);
+                null,
+                SuccessStreakView.of(user, now.toLocalDate()));
     }
 
     /**
