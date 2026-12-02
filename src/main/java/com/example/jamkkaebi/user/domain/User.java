@@ -106,6 +106,27 @@ public class User extends BaseTimeEntity {
     @Column(nullable = false)
     private int jeongseong;
 
+    /**
+     * 정화에 마지막으로 성공한 게임 일자(KST 자정 경계). 한 번도 성공하지 않았으면 {@code null}.
+     *
+     * <p>접속 연속({@link #streakDays})과 따로 센다. 접속만 하고 정화하지 않은 날은 이 기록을 잇지 않는다.
+     */
+    @Column(name = "last_success_date")
+    private LocalDate lastSuccessDate;
+
+    /**
+     * 마지막으로 이어진 연속 정화 성공 일수. 하루에 한 판이라도 성공으로 정산하면 그날을 채운 것으로 센다.
+     * 끊겼는지는 {@link #currentSuccessStreak(LocalDate)} 로 판단한다 — 성공하지 않은 날에는 이 값을 고칠 주체가 없다.
+     */
+    @ColumnDefault("0")
+    @Column(name = "success_streak_days", nullable = false)
+    private int successStreakDays;
+
+    /** 지금까지 가장 길었던 연속 정화 성공 일수. 줄어들지 않는다. */
+    @ColumnDefault("0")
+    @Column(name = "best_success_streak_days", nullable = false)
+    private int bestSuccessStreakDays;
+
     @Builder
     private User(AuthProvider provider, String providerUserId, String friendCode, String nickname) {
         this.provider = provider;
@@ -156,5 +177,40 @@ public class User extends BaseTimeEntity {
             return 0;
         }
         return lastActiveAt.toLocalDate().plusDays(1).isBefore(today) ? 0 : streakDays;
+    }
+
+    /**
+     * 정화 한 판의 성공을 기록한다. 성공 정산과 같은 트랜잭션에서, 사용자 행을 잠근 채 부른다.
+     *
+     * <p>같은 날 두 번째 성공부터는 아무것도 바꾸지 않는다. 어제 성공했으면 연속 일수를 잇고, 하루 이상
+     * 비었으면 1부터 다시 센다. 마지막 성공일보다 앞선 날짜가 들어오면(시계가 뒤로 감) 건드리지 않는다.
+     *
+     * @param today 정산 시점의 게임 일자
+     */
+    public void recordPurificationSuccess(LocalDate today) {
+        if (lastSuccessDate != null && !today.isAfter(lastSuccessDate)) {
+            return;
+        }
+        successStreakDays = lastSuccessDate != null && lastSuccessDate.plusDays(1).equals(today)
+                ? successStreakDays + 1
+                : 1;
+        lastSuccessDate = today;
+        bestSuccessStreakDays = Math.max(bestSuccessStreakDays, successStreakDays);
+    }
+
+    /**
+     * 오늘 기준으로 이어지고 있는 연속 정화 성공 일수. 어제도 오늘도 성공하지 않았으면 이미 끊긴 것이므로
+     * 저장된 값과 무관하게 0 이다. 어제까지 이었고 오늘 아직 성공하지 않았으면 어제까지의 값이다.
+     */
+    public int currentSuccessStreak(LocalDate today) {
+        if (lastSuccessDate == null) {
+            return 0;
+        }
+        return lastSuccessDate.plusDays(1).isBefore(today) ? 0 : successStreakDays;
+    }
+
+    /** 오늘 정화에 성공했는지. */
+    public boolean succeededOn(LocalDate today) {
+        return today.equals(lastSuccessDate);
     }
 }

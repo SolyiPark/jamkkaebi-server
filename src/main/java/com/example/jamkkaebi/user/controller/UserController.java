@@ -2,6 +2,7 @@ package com.example.jamkkaebi.user.controller;
 
 import com.example.jamkkaebi.global.response.ApiResponse;
 import com.example.jamkkaebi.global.security.AuthPrincipal;
+import com.example.jamkkaebi.global.time.GameClock;
 import com.example.jamkkaebi.user.domain.User;
 import com.example.jamkkaebi.user.dto.request.AvatarUpdateRequest;
 import com.example.jamkkaebi.user.dto.request.NicknameUpdateRequest;
@@ -26,10 +27,12 @@ public class UserController {
 
     private final UserProfileService userProfileService;
     private final AvatarService avatarService;
+    private final GameClock gameClock;
 
-    public UserController(UserProfileService userProfileService, AvatarService avatarService) {
+    public UserController(UserProfileService userProfileService, AvatarService avatarService, GameClock gameClock) {
         this.userProfileService = userProfileService;
         this.avatarService = avatarService;
+        this.gameClock = gameClock;
     }
 
     @GetMapping("/me")
@@ -38,7 +41,7 @@ public class UserController {
     ) {
         User user = userProfileService.getByFriendCode(principal.friendCode());
         return ResponseEntity.ok(ApiResponse.success(
-                "OK", "프로필을 조회했습니다.", MyProfileResponse.from(user)));
+                "OK", "프로필을 조회했습니다.", MyProfileResponse.from(user, gameClock.today())));
     }
 
     /**
@@ -51,7 +54,7 @@ public class UserController {
     ) {
         User user = userProfileService.updateNickname(principal.friendCode(), request.nickname());
         return ResponseEntity.ok(ApiResponse.success(
-                "NICKNAME_UPDATED", "닉네임을 변경했습니다.", MyProfileResponse.from(user)));
+                "NICKNAME_UPDATED", "닉네임을 변경했습니다.", MyProfileResponse.from(user, gameClock.today())));
     }
 
     /**
@@ -64,6 +67,6 @@ public class UserController {
     ) {
         User user = avatarService.change(principal.friendCode(), request.spiritId());
         return ResponseEntity.ok(ApiResponse.success(
-                "AVATAR_UPDATED", "프로필 아바타를 바꿨습니다.", MyProfileResponse.from(user)));
+                "AVATAR_UPDATED", "프로필 아바타를 바꿨습니다.", MyProfileResponse.from(user, gameClock.today())));
     }
 }
