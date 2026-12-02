@@ -67,3 +67,10 @@ desktop.ini
 *.bak
 /docs/
 HELP.md
+
+### 클라이언트의 로컬 검증 서버(jamkkaebi-client의 Tools/serve-workbench-contract.sh) ###
+# 스크립트가 떠 있는 동안 여기에 놓았다가 끝나면 지운다. 세션 파일에는 검증용 토큰이 들어 있다.
+# 스크립트가 비정상으로 끝나면 남으므로, 커밋에 섞이지 않게 막아 둔다.
+/workbench-session.json
+/workbench-stop
+/src/test/java/com/example/jamkkaebi/workbench/UnityWorkbenchHarnessTest.java
