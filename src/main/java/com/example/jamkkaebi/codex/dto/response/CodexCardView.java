@@ -13,13 +13,15 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  * @param relicId     슬롯 위치용. 항상 싣는다
  * @param relic       유물 카드. {@code LOCKED} 면 생략
  * @param clarity        선명도 배지. {@code FULL_COLOR} 만
+ * @param codexUnread 등록된 뒤 아직 열어 보지 않은 카드인지("새로 등록" 표시). {@code FULL_COLOR} 만
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record CodexCardView(
         Integer relicId,
         CodexCardState cardState,
         RelicCard relic,
-        Clarity clarity
+        Clarity clarity,
+        Boolean codexUnread
 ) {
 
     /**
@@ -29,10 +31,10 @@ public record CodexCardView(
     public static CodexCardView of(RelicMaster master, UserRelic owned, Clarity clarity) {
         CodexCardState state = CodexCardState.of(owned);
         if (state == CodexCardState.LOCKED) {
-            return new CodexCardView(master.getId(), state, null, null);
+            return new CodexCardView(master.getId(), state, null, null, null);
         }
         boolean completed = state == CodexCardState.FULL_COLOR;
         return new CodexCardView(master.getId(), state, RelicCard.of(master, owned),
-                completed ? clarity : null);
+                completed ? clarity : null, completed ? owned.isCodexUnread() : null);
     }
 }
