@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace Jamkkaebi.Npc
@@ -8,13 +9,14 @@ namespace Jamkkaebi.Npc
     /// </summary>
     public sealed class StoryTicket
     {
-        internal StoryTicket(int relicId, int index, long seq, long previousSeq, int previousPosition)
+        internal StoryTicket(int relicId, int index, long seq, long previousSeq, int previousPosition, WeakReference previousOwner)
         {
             RelicId = relicId;
             Index = index;
             Seq = seq;
             PreviousSeq = previousSeq;
             PreviousPosition = previousPosition;
+            PreviousOwner = previousOwner;
         }
 
         public int RelicId { get; private set; }
@@ -24,9 +26,21 @@ namespace Jamkkaebi.Npc
 
         internal long Seq { get; private set; }
 
-        // 이번에 고르기 전의 기록 (없었으면 -1). 되돌릴 때 그 자리로 돌려놓는다
-        internal long PreviousSeq { get; private set; }
+        // 이번에 고르기 전의 기록 (없었으면 -1). 되돌릴 때 그 자리로 돌려놓는다.
+        // 그 기록이 반납된 예약으로 밝혀지면(Return 참고) 그 예약이 고르기 전의 기록으로 바뀐다
+        internal long PreviousSeq { get; set; }
         internal int PreviousPosition { get; private set; }
+
+        // 고르기 전의 기록을 만든 표 (기록을 Restore 로 되살렸거나 그런 기록이 없었으면 null).
+        // 약한 참조다: 그 표를 쥔 곳이 없어지면(반응을 띄우고 끝난 요청) 함께 사라져, 표가 표를 줄줄이 붙잡아 두지 않는다
+        internal WeakReference PreviousOwner { get; set; }
+
+        // 이 표의 기록을 빼고 같은 실화를 다시 고른 표 (없으면 null). 이 표가 그 뒤에 반납되면 그 표에게 바로 알린다.
+        // 약한 참조다: 그 표를 쥔 곳이 없으면 반납될 수도 없어 알릴 필요가 없다
+        internal WeakReference Next { get; set; }
+
+        // 이미 반납했다. 두 번째 반납은 아무것도 하지 않는다
+        internal bool Returned { get; set; }
     }
 
     /// <summary>
@@ -40,7 +54,8 @@ namespace Jamkkaebi.Npc
     ///
     /// <para>되돌리기: 화면을 닫거나 다른 도깨비로 바꿔 반응이 버려지면 Return(ticket) 으로 그 실화를
     /// "안 들려줌"(고르기 전 자리)으로 되돌린다. 그사이 다른 요청이 고른 실화는 건드리지 않고,
-    /// 같은 실화를 그 뒤에 다시 들려줬으면 되돌리지 않는다.</para>
+    /// 같은 실화를 그 뒤에 다시 들려줬으면 되돌리지 않는다. 그 뒤의 예약까지 버려지면, 뒤의 표는 앞서 버려진 예약이 아니라
+    /// 실제로 들려준 마지막 기록의 자리로 되돌린다.</para>
     ///
     /// <para>앱을 껐다 켜도 이어 가려면 History 를 저장했다가 Restore 로 되돌린다.</para>
     /// </summary>
@@ -101,20 +116,30 @@ namespace Jamkkaebi.Npc
 
                 int position = Find(history, pick);
                 long previousSeq = -1;
+                WeakReference previousOwner = null;
                 if (position >= 0)
                 {
                     previousSeq = history[position].Seq;
+                    previousOwner = history[position].Owner;
                     history.RemoveAt(position);
                 }
                 long seq = ++nextSeq;
-                history.Add(new Entry(pick, seq));
-                return new StoryTicket(relicId, pick, seq, previousSeq, position);
+                var ticket = new StoryTicket(relicId, pick, seq, previousSeq, position, previousOwner);
+                var self = new WeakReference(ticket);
+                // 앞의 예약을 쥔 곳이 아직 있으면, 그 예약이 나중에 반납될 때 이 표에게 알릴 수 있게 이어 둔다
+                StoryTicket previous = Target(previousOwner);
+                if (previous != null)
+                {
+                    previous.Next = self;
+                }
+                history.Add(new Entry(pick, seq, self));
+                return ticket;
             }
         }
 
         /// <summary>
         /// 들려주지 못한 실화를 고르기 전 상태로 되돌린다. 되돌렸으면 true.
-        /// 이미 되돌렸거나, 같은 실화를 그 뒤에 다시 들려줬으면 false (아무것도 바꾸지 않는다).
+        /// 이미 되돌렸거나, 같은 실화를 그 뒤에 다시 골랐으면 false (기록은 바꾸지 않는다. 뒤의 표가 반납될 때 이 예약으로 되돌리지 않도록 뒤의 표에 알려만 둔다).
         /// </summary>
         public bool Return(StoryTicket ticket)
         {
@@ -124,6 +149,12 @@ namespace Jamkkaebi.Npc
             }
             lock (gate)
             {
+                if (ticket.Returned)
+                {
+                    return false;
+                }
+                ticket.Returned = true;
+
                 List<Entry> history = HistoryOf(ticket.RelicId);
                 int position = -1;
                 for (int i = 0; i < history.Count; i++)
@@ -136,14 +167,33 @@ namespace Jamkkaebi.Npc
                 }
                 if (position < 0)
                 {
+                    // 같은 실화를 그 뒤에 다시 골라 이 표의 기록이 이미 빠져 있다. 기록은 바꿀 것이 없지만,
+                    // 뒤의 표가 반납될 때 이 예약을 "들려준 기록"으로 되살리면 안 된다. 그래서 뒤의 표가 든 "고르기 전 기록"을
+                    // 지금 바로 이 표가 고르기 전의 기록으로 바꿔 둔다. 뒤의 표에 적어 두므로 이 표가 사라져도(GC) 잃지 않고,
+                    // 따로 모아 두는 목록이 없어 쌓이지도 않는다. 뒤의 표를 쥔 곳이 없으면 반납될 수 없으니 할 일이 없다
+                    StoryTicket next = Target(ticket.Next);
+                    if (next != null && !next.Returned && next.PreviousSeq == ticket.Seq)
+                    {
+                        next.PreviousSeq = ticket.PreviousSeq;
+                        next.PreviousOwner = ticket.PreviousOwner;
+                        // 더 앞의 예약도 나중에 반납되면 이 표를 건너뛰고 뒤의 표에게 알리도록 잇는다
+                        StoryTicket previous = Target(ticket.PreviousOwner);
+                        if (previous != null)
+                        {
+                            previous.Next = ticket.Next;
+                        }
+                    }
                     return false;
                 }
                 history.RemoveAt(position);
+                // 고르기 전의 기록이 -1 이면 한 번도 들려준 적이 없는 실화다 ("안 들려줌"으로 둔다).
+                // 그사이 반납된 예약은 위에서 이미 건너뛰어 두었으므로, 여기 남은 것은 실제로 들려준 마지막 기록이다
                 if (ticket.PreviousSeq >= 0)
                 {
                     // 전에 들려준 적이 있던 실화면 원래 자리(오래된 순서)로 돌려놓는다
-                    int restoredPosition = history.FindIndex(entry => entry.Seq > ticket.PreviousSeq);
-                    history.Insert(restoredPosition < 0 ? history.Count : restoredPosition, new Entry(ticket.Index, ticket.PreviousSeq));
+                    long seq = ticket.PreviousSeq;
+                    int restoredPosition = history.FindIndex(entry => entry.Seq > seq);
+                    history.Insert(restoredPosition < 0 ? history.Count : restoredPosition, new Entry(ticket.Index, seq, ticket.PreviousOwner));
                 }
                 return true;
             }
@@ -175,7 +225,7 @@ namespace Jamkkaebi.Npc
                     {
                         if (i >= 0 && Find(restored, i) < 0)
                         {
-                            restored.Add(new Entry(i, ++nextSeq));
+                            restored.Add(new Entry(i, ++nextSeq, null));
                         }
                     }
                 }
@@ -192,6 +242,11 @@ namespace Jamkkaebi.Npc
                 told[relicId] = history;
             }
             return history;
+        }
+
+        private static StoryTicket Target(WeakReference reference)
+        {
+            return reference != null ? reference.Target as StoryTicket : null;
         }
 
         private static int Find(List<Entry> history, int index)
@@ -211,10 +266,14 @@ namespace Jamkkaebi.Npc
             public readonly int Index;
             public readonly long Seq;
 
-            public Entry(int index, long seq)
+            // 이 기록을 만든 표 (Restore 로 되살린 기록이면 null). 약한 참조라 기록이 표를 붙잡아 두지 않는다
+            public readonly WeakReference Owner;
+
+            public Entry(int index, long seq, WeakReference owner)
             {
                 Index = index;
                 Seq = seq;
+                Owner = owner;
             }
         }
     }
