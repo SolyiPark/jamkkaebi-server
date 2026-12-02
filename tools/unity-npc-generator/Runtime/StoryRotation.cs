@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace Jamkkaebi.Npc
@@ -8,13 +9,14 @@ namespace Jamkkaebi.Npc
     /// </summary>
     public sealed class StoryTicket
     {
-        internal StoryTicket(int relicId, int index, long seq, long previousSeq, int previousPosition)
+        internal StoryTicket(int relicId, int index, long seq, long previousSeq, int previousPosition, WeakReference previousOwner)
         {
             RelicId = relicId;
             Index = index;
             Seq = seq;
             PreviousSeq = previousSeq;
             PreviousPosition = previousPosition;
+            PreviousOwner = previousOwner;
         }
 
         public int RelicId { get; private set; }
@@ -27,6 +29,15 @@ namespace Jamkkaebi.Npc
         // 이번에 고르기 전의 기록 (없었으면 -1). 되돌릴 때 그 자리로 돌려놓는다
         internal long PreviousSeq { get; private set; }
         internal int PreviousPosition { get; private set; }
+
+        // 고르기 전의 기록을 만든 표 (기록을 Restore 로 되살렸거나 그런 기록이 없었으면 null).
+        // 약한 참조다: 그 표를 쥔 곳이 없어지면(반응을 띄우고 끝난 요청) 함께 사라져, 표가 표를 줄줄이 붙잡아 두지 않는다
+        internal WeakReference PreviousOwner { get; private set; }
+
+        // 반납했는데, 같은 실화를 그 뒤에 다시 골라 이 표의 기록이 이미 빠져 있었다.
+        // 뒤의 표까지 반납되면 이 표의 예약으로 되돌릴 것이 아니라 이 표가 고르기 전의 기록까지 거슬러 올라간다.
+        // 표 자신에게 적어 두므로, 표가 사라지면 이 표시도 함께 사라진다 (따로 모아 두는 목록이 없다)
+        internal bool Voided { get; set; }
     }
 
     /// <summary>
@@ -52,12 +63,6 @@ namespace Jamkkaebi.Npc
         // 도깨비별로 들려준 기록. 앞이 오래된 것, 뒤가 최근 것. 번호마다 한 번만 들어 있다
         private readonly Dictionary<int, List<Entry>> told = new Dictionary<int, List<Entry>>();
         private long nextSeq;
-
-        // 반납했지만, 같은 실화를 그 뒤에 다시 골라 기록에서 이미 빠져 있던 표: 그 표의 Seq → 그 표의 PreviousSeq.
-        // 뒤의 표는 이 Seq 를 "고르기 전 기록"으로 들고 있다. 뒤의 표까지 반납되면 이 Seq 로 되돌릴 것이 아니라
-        // (이 표의 예약도 버려졌으므로) 이 표가 고르기 전의 기록까지 거슬러 올라가 되돌려야 한다.
-        // Seq 는 도깨비를 가리지 않고 한 번씩만 쓰므로 도깨비별로 나누지 않는다.
-        private readonly Dictionary<long, long> voided = new Dictionary<long, long>();
 
         /// <summary>
         /// 다음에 들려줄 이야기 번호를 고르고, 들려준 것으로 기록한다. storyCount 가 0 이하면 -1.
@@ -108,14 +113,17 @@ namespace Jamkkaebi.Npc
 
                 int position = Find(history, pick);
                 long previousSeq = -1;
+                WeakReference previousOwner = null;
                 if (position >= 0)
                 {
                     previousSeq = history[position].Seq;
+                    previousOwner = history[position].Owner;
                     history.RemoveAt(position);
                 }
                 long seq = ++nextSeq;
-                history.Add(new Entry(pick, seq));
-                return new StoryTicket(relicId, pick, seq, previousSeq, position);
+                var ticket = new StoryTicket(relicId, pick, seq, previousSeq, position, previousOwner);
+                history.Add(new Entry(pick, seq, new WeakReference(ticket)));
+                return ticket;
             }
         }
 
@@ -144,29 +152,32 @@ namespace Jamkkaebi.Npc
                 if (position < 0)
                 {
                     // 같은 실화를 그 뒤에 다시 골라 이 표의 기록이 이미 빠져 있다. 지금은 바꿀 것이 없지만,
-                    // 뒤의 표도 반납되면 이 표의 예약을 "들려준 기록"으로 되살리지 않도록 적어 둔다
-                    if (!voided.ContainsKey(ticket.Seq))
-                    {
-                        voided[ticket.Seq] = ticket.PreviousSeq;
-                    }
+                    // 뒤의 표도 반납되면 이 표의 예약을 "들려준 기록"으로 되살리지 않도록 표에 적어 둔다
+                    ticket.Voided = true;
                     return false;
                 }
                 history.RemoveAt(position);
                 // 고르기 전의 기록이 그사이 반납된 예약이면, 그 예약이 고르기 전의 기록으로 거슬러 올라간다.
+                // 그 표가 이미 사라졌으면(쥔 곳이 없음) 반납될 수 없던 표라 그 기록을 그대로 믿는다.
                 // 끝까지 올라가 -1 이면 한 번도 들려준 적이 없는 실화다 ("안 들려줌"으로 둔다)
-                long previousSeq = ticket.PreviousSeq;
-                long earlierSeq;
-                while (previousSeq >= 0 && voided.TryGetValue(previousSeq, out earlierSeq))
+                long restoredSeq = ticket.PreviousSeq;
+                WeakReference restoredOwner = ticket.PreviousOwner;
+                while (restoredSeq >= 0 && restoredOwner != null)
                 {
-                    voided.Remove(previousSeq);
-                    previousSeq = earlierSeq;
+                    var owner = restoredOwner.Target as StoryTicket;
+                    if (owner == null || !owner.Voided)
+                    {
+                        break;
+                    }
+                    restoredSeq = owner.PreviousSeq;
+                    restoredOwner = owner.PreviousOwner;
                 }
-                if (previousSeq >= 0)
+                if (restoredSeq >= 0)
                 {
                     // 전에 들려준 적이 있던 실화면 원래 자리(오래된 순서)로 돌려놓는다
-                    long restoredSeq = previousSeq;
-                    int restoredPosition = history.FindIndex(entry => entry.Seq > restoredSeq);
-                    history.Insert(restoredPosition < 0 ? history.Count : restoredPosition, new Entry(ticket.Index, restoredSeq));
+                    long seq = restoredSeq;
+                    int restoredPosition = history.FindIndex(entry => entry.Seq > seq);
+                    history.Insert(restoredPosition < 0 ? history.Count : restoredPosition, new Entry(ticket.Index, seq, restoredOwner));
                 }
                 return true;
             }
@@ -198,7 +209,7 @@ namespace Jamkkaebi.Npc
                     {
                         if (i >= 0 && Find(restored, i) < 0)
                         {
-                            restored.Add(new Entry(i, ++nextSeq));
+                            restored.Add(new Entry(i, ++nextSeq, null));
                         }
                     }
                 }
@@ -234,10 +245,14 @@ namespace Jamkkaebi.Npc
             public readonly int Index;
             public readonly long Seq;
 
-            public Entry(int index, long seq)
+            // 이 기록을 만든 표 (Restore 로 되살린 기록이면 null). 약한 참조라 기록이 표를 붙잡아 두지 않는다
+            public readonly WeakReference Owner;
+
+            public Entry(int index, long seq, WeakReference owner)
             {
                 Index = index;
                 Seq = seq;
+                Owner = owner;
             }
         }
     }
