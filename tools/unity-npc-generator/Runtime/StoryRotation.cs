@@ -40,7 +40,8 @@ namespace Jamkkaebi.Npc
     ///
     /// <para>되돌리기: 화면을 닫거나 다른 도깨비로 바꿔 반응이 버려지면 Return(ticket) 으로 그 실화를
     /// "안 들려줌"(고르기 전 자리)으로 되돌린다. 그사이 다른 요청이 고른 실화는 건드리지 않고,
-    /// 같은 실화를 그 뒤에 다시 들려줬으면 되돌리지 않는다.</para>
+    /// 같은 실화를 그 뒤에 다시 들려줬으면 되돌리지 않는다. 그 뒤의 예약까지 버려지면, 뒤의 표는 앞서 버려진 예약이 아니라
+    /// 실제로 들려준 마지막 기록의 자리로 되돌린다.</para>
     ///
     /// <para>앱을 껐다 켜도 이어 가려면 History 를 저장했다가 Restore 로 되돌린다.</para>
     /// </summary>
@@ -51,6 +52,12 @@ namespace Jamkkaebi.Npc
         // 도깨비별로 들려준 기록. 앞이 오래된 것, 뒤가 최근 것. 번호마다 한 번만 들어 있다
         private readonly Dictionary<int, List<Entry>> told = new Dictionary<int, List<Entry>>();
         private long nextSeq;
+
+        // 반납했지만, 같은 실화를 그 뒤에 다시 골라 기록에서 이미 빠져 있던 표: 그 표의 Seq → 그 표의 PreviousSeq.
+        // 뒤의 표는 이 Seq 를 "고르기 전 기록"으로 들고 있다. 뒤의 표까지 반납되면 이 Seq 로 되돌릴 것이 아니라
+        // (이 표의 예약도 버려졌으므로) 이 표가 고르기 전의 기록까지 거슬러 올라가 되돌려야 한다.
+        // Seq 는 도깨비를 가리지 않고 한 번씩만 쓰므로 도깨비별로 나누지 않는다.
+        private readonly Dictionary<long, long> voided = new Dictionary<long, long>();
 
         /// <summary>
         /// 다음에 들려줄 이야기 번호를 고르고, 들려준 것으로 기록한다. storyCount 가 0 이하면 -1.
@@ -114,7 +121,7 @@ namespace Jamkkaebi.Npc
 
         /// <summary>
         /// 들려주지 못한 실화를 고르기 전 상태로 되돌린다. 되돌렸으면 true.
-        /// 이미 되돌렸거나, 같은 실화를 그 뒤에 다시 들려줬으면 false (아무것도 바꾸지 않는다).
+        /// 이미 되돌렸거나, 같은 실화를 그 뒤에 다시 골랐으면 false (기록은 바꾸지 않는다. 뒤의 표가 반납될 때 이 예약으로 되돌리지 않도록 적어만 둔다).
         /// </summary>
         public bool Return(StoryTicket ticket)
         {
@@ -136,14 +143,30 @@ namespace Jamkkaebi.Npc
                 }
                 if (position < 0)
                 {
+                    // 같은 실화를 그 뒤에 다시 골라 이 표의 기록이 이미 빠져 있다. 지금은 바꿀 것이 없지만,
+                    // 뒤의 표도 반납되면 이 표의 예약을 "들려준 기록"으로 되살리지 않도록 적어 둔다
+                    if (!voided.ContainsKey(ticket.Seq))
+                    {
+                        voided[ticket.Seq] = ticket.PreviousSeq;
+                    }
                     return false;
                 }
                 history.RemoveAt(position);
-                if (ticket.PreviousSeq >= 0)
+                // 고르기 전의 기록이 그사이 반납된 예약이면, 그 예약이 고르기 전의 기록으로 거슬러 올라간다.
+                // 끝까지 올라가 -1 이면 한 번도 들려준 적이 없는 실화다 ("안 들려줌"으로 둔다)
+                long previousSeq = ticket.PreviousSeq;
+                long earlierSeq;
+                while (previousSeq >= 0 && voided.TryGetValue(previousSeq, out earlierSeq))
+                {
+                    voided.Remove(previousSeq);
+                    previousSeq = earlierSeq;
+                }
+                if (previousSeq >= 0)
                 {
                     // 전에 들려준 적이 있던 실화면 원래 자리(오래된 순서)로 돌려놓는다
-                    int restoredPosition = history.FindIndex(entry => entry.Seq > ticket.PreviousSeq);
-                    history.Insert(restoredPosition < 0 ? history.Count : restoredPosition, new Entry(ticket.Index, ticket.PreviousSeq));
+                    long restoredSeq = previousSeq;
+                    int restoredPosition = history.FindIndex(entry => entry.Seq > restoredSeq);
+                    history.Insert(restoredPosition < 0 ? history.Count : restoredPosition, new Entry(ticket.Index, restoredSeq));
                 }
                 return true;
             }
