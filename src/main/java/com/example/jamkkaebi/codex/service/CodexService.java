@@ -33,10 +33,11 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * 도감 — 열람 전용.
+ * 도감 — 열람과 "카드를 열어 봤다"는 표시.
  *
  * 성장·강화 확정은 전부 작업대에서 하고, 수집률도 조회할 때 보유 현황에서 집계한다.
  * 카드 상태도 마찬가지로 유물을 보유했는지·완료했는지에서 조회할 때 읽는다.
+ * 여기서 바꾸는 것은 "새로 등록" 표시 하나뿐이다({@link #markViewed}).
  */
 @Service
 @Transactional(readOnly = true)
@@ -123,6 +124,29 @@ public class CodexService {
                         List.of(new FieldError("relicId", "존재하지 않는 유물입니다."))));
         UserRelic owned = userRelicRepository.findByUserIdAndRelicId(user.getId(), relicId)
                 .orElse(null);
+        return CodexRelicResponse.of(master, owned, clarityOf(owned, gameClock.now()));
+    }
+
+    /**
+     * 완료한 카드를 열어 봤다고 적는다("새로 등록" 표시를 끈다). 이미 본 카드에 다시 보내도 결과가 같다.
+     *
+     * <p>조회와 달리 가려진 카드는 거절한다. 없는 유물 번호는 {@code C001}, 보유하지 않았으면 {@code W001},
+     * 완료하지 않았으면 {@code W002}. 등록되지 않은 카드에는 끌 표시가 없다.
+     *
+     * @return 표시를 끈 뒤의 카드 상세
+     */
+    @Transactional
+    public CodexRelicResponse markViewed(String friendCode, Integer relicId) {
+        User user = userProfileService.getByFriendCode(friendCode);
+        RelicMaster master = catalog.findRelic(relicId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.INVALID_INPUT,
+                        List.of(new FieldError("relicId", "존재하지 않는 유물입니다."))));
+        UserRelic owned = userRelicRepository.findByUserIdAndRelicId(user.getId(), relicId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.RELIC_NOT_OWNED));
+        if (!owned.isCompleted()) {
+            throw new BusinessException(ErrorCode.RELIC_NOT_COMPLETED);
+        }
+        owned.markCodexViewed();
         return CodexRelicResponse.of(master, owned, clarityOf(owned, gameClock.now()));
     }
 
