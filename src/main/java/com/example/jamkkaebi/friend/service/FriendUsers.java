@@ -7,7 +7,9 @@ import com.example.jamkkaebi.user.domain.User;
 import com.example.jamkkaebi.user.repository.UserRepository;
 import com.example.jamkkaebi.user.service.FriendCodeFormat;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.sql.Connection;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
@@ -44,8 +46,23 @@ public class FriendUsers {
                 .collect(Collectors.toMap(User::getId, Function.identity()));
     }
 
-    // 사용자 행을 잠근다
+    /**
+     * 사용자 행을 id 오름차순으로 잠근다. <b>READ COMMITTED 트랜잭션에서만 부를 수 있다.</b>
+     *
+     * <p>친구 기능은 상대의 친구 코드를 읽어야 누구를 잠글지 알기 때문에 잠그기 전에 읽는다. MySQL 의 기본 격리 수준(REPEATABLE READ)에서는
+     * 그 첫 읽기가 스냅샷을 만들어, 잠금을 얻은 뒤의 셈(보낸 요청 수·오늘 보상 받았는지·오늘 보낸 선물…)이 먼저 끝난 요청이 커밋한 행을
+     * 보지 못한다({@link UserRepository#findByFriendCodeForUpdate} 참고). 그러면 다른 친구에게 동시에 보낸 두 요청이 둘 다 "오늘 아직
+     * 안 받음"을 보고 하루 1회 보상을 두 번 준다. READ COMMITTED 는 문장마다 최신 커밋을 읽으므로 잠금을 얻은 뒤의 셈이 앞선 요청을
+     * 본다. 잠금 순서(id 오름차순)는 그대로라 교착도 생기지 않는다.
+     *
+     * @throws IllegalStateException 격리 수준을 정하지 않은 트랜잭션에서 불렀다 — 그 메서드에
+     *                               {@code @Transactional(isolation = Isolation.READ_COMMITTED)} 를 단다
+     */
     public void lock(Long... userIds) {
+        Integer isolation = TransactionSynchronizationManager.getCurrentTransactionIsolationLevel();
+        if (isolation == null || isolation != Connection.TRANSACTION_READ_COMMITTED) {
+            throw new IllegalStateException("친구 사용자 행 잠금은 READ COMMITTED 트랜잭션에서만 합니다 — 지금 격리 수준: " + isolation);
+        }
         List<Long> ordered = Arrays.stream(userIds).distinct().sorted().toList();
         userRepository.lockAllByIds(ordered);
     }

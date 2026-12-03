@@ -54,8 +54,10 @@ namespace Jamkkaebi.Npc
         // 따옴표는 대사가 이름을 감싸는 데 쓰고(칸 만들기가 이름 뒤의 따옴표를 건너뛴다), 역슬래시·따옴표는 작은 모델이 JSON 에 제대로 이스케이프하지 못한다
         private const string BlockedChars = "'\"‘’“”`<>\\";
 
-        // 닮았다고 하기 어려운 것 — 상대의 것일 수도 있고, 거의 모든 이름이 닮았다고 하게 된다
-        private static readonly HashSet<string> NotEchoed = new HashSet<string> { "몸", "모습" };
+        // 닮았다고 하기 어려운 것 — 상대의 것일 수도 있고, 거의 모든 이름이 닮았다고 하게 된다.
+        // '귀'·'배'·'볼'(석류동이·개굴이, 2026-12-01)은 흔한 낱말의 첫 글자라 이름 속 글자로는 그 것인지 가를 수 없다: 석류동이 '귀염둥이'·'귀요미', 개굴이 '배추'·'배꽃'·'볼빨간'이
+        // "그 이름은 너의 귀와 닮았다"가 됐다. '다리'(개굴이)는 '다리미'·건너는 다리처럼 다른 뜻이 흔해 같이 뺀다(대사의 NpcLineChecks.HomonymThings 와 같은 까닭). 이름은 띄어 쓰지 않아 낱말 끝(대사의 NpcLineChecks.OwnThingEnd)으로도 가르지 못해 닮음에서만 뺀다 — 대사의 '내 귀'·'내 배' 고치기는 그대로
+        private static readonly HashSet<string> NotEchoed = new HashSet<string> { "몸", "모습", "귀", "배", "볼", "다리" };
 
         // 원래 이름으로 되돌렸을 때 쓰지 않는 반가운 인사 (다시 만난 것처럼 들린다). 띄어쓰기를 지운 대사에서 찾는다
         private static readonly Regex Greeting = new Regex("반갑|반가|어서와|안녕|다시만나|보고싶었", RegexOptions.CultureInvariant);

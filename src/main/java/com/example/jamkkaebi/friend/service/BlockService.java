@@ -7,6 +7,7 @@ import com.example.jamkkaebi.friend.repository.FriendRequestRepository;
 import com.example.jamkkaebi.friend.repository.FriendshipRepository;
 import com.example.jamkkaebi.user.domain.User;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
@@ -37,7 +38,7 @@ public class BlockService {
     }
 
     //차단
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED) // FriendUsers.lock 참고
     public void block(String myFriendCode, String rawFriendCode) {
         User me = friendUsers.me(myFriendCode);
         String code = FriendUsers.requireFormat(rawFriendCode);

@@ -268,7 +268,27 @@ FN_SAMPLES = [
     ("selfName", "묘작도에 나오는 고양이가 나야!", "묘작이"), ("selfName", "향산 냄새가 좋아.", "향산이"), ("selfName", "밤바다처럼 반짝여.", "밤바다"),
     ("selfName", "반가워향산이야, 편히 구경해.", "향산이"), ("selfName", "묘작 이 왔어!", "묘작이"), ("selfName", "바다가 반짝여.", "밤바다"),
     ("selfName", "구름이 예뻐.", "구름결"), ("selfName", "말발굽 소리 들려?", "말발굽"),
+    # 2026-12-01 새 4종의 한 글자 것('배'·'볼'·'귀'): 남의 낱말 첫 글자("배려"·"귀여운"·"볼일")는 고치지 않고, 낱말로 끝난 자기 것("네 배가")만 '내'로
+    ("ownShort", "네 배려 덕분에 개운해!", ""), ("ownShort", "그 귀여운 친구가 또 왔네.", ""), ("ownShort", "니 볼일 다 봤어?", ""),
+    ("ownShort", "배려 담아 정성껏 닦아 줬구나.", ""), ("ownShort", "네 배가 볼록해!", ""), ("ownShort", "이 귀는 석류 씨만큼 작아.", ""),
+    ("ownShort", "너의 볼처럼 빨개졌어.", ""), ("ownShort", "석류 정성껏 빚었어.", ""),
+    # 조사 보강·'다리'(같은 꼴 다른 뜻) — 2026-12-01
+    ("ownShort", "네 배부터 볼록해!", ""), ("ownShort", "이 귀까지도 빨개졌어.", ""), ("ownShort", "그 귀요미 친구가 왔어.", ""),
+    ("ownShort", "이 다리 건너자.", ""), ("ownShort", "네 다리 아프지?", ""), ("ownShort", "다리 정성껏 놓았구나.", ""),
+    ("craft", "네 자개부터 닦아 줘.", ""), ("craft", "너의 옻칠에도 무늬가 있어.", ""), ("craft", "이 자개만은 반짝여.", ""),
+    # 잡음씨 꼴(인데·라고·였어…) 뒤의 자기 것도 고친다 — CodeRabbit 리뷰. 한 글자 것의 남의 낱말("네 배려인데")은 그대로
+    ("craft", "네 자개인데 정말 반짝여.", ""), ("craft", "이 자개라고 자랑했지.", ""), ("craft", "너의 옻칠이었어요.", ""), ("craft", "네 자개는 반짝여.", ""),
+    ("ownShort", "네 배인데 볼록하지?", ""), ("ownShort", "이 귀라서 잘 들려.", ""), ("ownShort", "네 배려인데 고마워.", ""), ("ownShort", "네 배려라고 생각해.", ""),
+    # 흔한 잡음씨 꼴(였구나·입니다·구나·이지)과 자기 것의 다른 이름(향산이 '향'→'향기', 봉이 '깃'→'깃털') — Copilot 리뷰
+    ("craft", "네 자개였구나.", ""), ("craft", "너의 옻칠입니다.", ""), ("craft", "네 자개구나!", ""), ("craft", "네 옻칠이지?", ""),
+    ("ownShort", "네 배였구나!", ""), ("ownShort", "네 배려였구나.", ""), ("ownShort", "네 배려입니다.", ""), ("ownShort", "네 배지였어.", ""),
+    ("ownAlias", "네 향기가 좋아.", ""), ("ownAlias", "그 향기는 연꽃에서 와.", ""), ("ownAlias", "네 향이 은은해.", ""), ("ownAlias", "네 깃털이 반짝여.", ""),
+    ("ownAlias", "너의 깃털처럼 고와.", ""), ("ownAlias", "네 향기로운 마음.", ""), ("ownAlias", "향기로운 차야.", ""),
 ]
+# 새 4종(개굴이·석류동이)의 것 가운데 한 글자 것이 든 목록. C# Program 의 ownShort 와 같다
+OWN_SHORT = ["몸", "모자", "볼", "배", "다리", "석류", "귀", "모습"]
+# 다른 이름이 있는 것(향산이 '향', 봉이 '깃')이 든 목록. C# Program 의 ownAlias 와 같다
+OWN_ALIAS = ["몸", "향", "연꽃", "깃", "리본", "모습"]
 
 
 def run_fn(kind, line, arg):
@@ -280,6 +300,10 @@ def run_fn(kind, line, arg):
         return run.drop_player_reference(line, arg)
     if kind == "craft":
         return run.fix_craft_spectator(run.fix_own_possessive(line, OWN_THINGS))
+    if kind == "ownShort":
+        return run.fix_own_possessive(line, OWN_SHORT)
+    if kind == "ownAlias":
+        return run.fix_own_possessive(line, OWN_ALIAS)
     if kind == "incomplete":
         return run.incomplete_ending(line, arg or None) or ""
     if kind == "thirdPerson":

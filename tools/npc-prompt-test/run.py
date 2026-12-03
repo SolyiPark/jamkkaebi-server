@@ -2382,7 +2382,7 @@ def subject_contradiction(line, own_things):
     (공들·정성껏·정성스럽게·빚어·새겨·만들어…)과 구경하는 끝맺음(~거네·~거구나, 입음꼴 ~어졌네·~됐네)이 함께 있고, 앞에 '내'·'나의'·'우리'가 없을 때만 건다
     ("자개가 정성스럽게 만들어졌네." — 2026-11-18 시험 S14). '몸'·'모습'은 거의 모든 문장에 나오는 낱말이라 뺀다. C# NpcLineChecks.SubjectContradiction 과 같다."""
     for thing in own_things or []:
-        if not thing or thing in ("몸", "모습"):
+        if not thing or thing in ("몸", "모습") or thing in HOMONYM_THINGS:
             continue
         start = 0
         while True:
@@ -2425,7 +2425,7 @@ def fix_bare_own_thing(line, own_things):
     if not line or not own_things or not CRAFT_RE.search(line) or SELF_MARKER_RE.search(line):
         return line  # 이미 '내·나·우리'로 자기 것이라고 했으면 그대로
     # 가장 앞의 자기 것 하나에만 붙인다. 주어(이·가·은·는)로 쓴 것은 붙이지 않고 주체 검사(SubjectContradiction)가 거르게 둔다. '빛·반짝임'은 속성이라 뺀다("빛이 비쳐"를 "내 빛이"로 바꾸지 않는다)
-    things = [t for t in own_things if t and t not in ("몸", "모습", "빛", "반짝임")]
+    things = [t for t in own_things if t and t not in ("몸", "모습", "빛", "반짝임") and t not in HOMONYM_THINGS]
     found = [m for t in things for m in [re.search("(?<![가-힣])" + re.escape(t) + "(?=(?:을|를|도|의|과|와|랑|만|에|처럼)?(?![가-힣]))", line)] if m]
     if not found:
         return line
@@ -2442,23 +2442,47 @@ def fix_craft_spectator(line):
     return " ".join(parts) if parts else line
 
 
+# 자기 것 낱말이 거기서 끝나야 고친다: 바로 뒤가 조사(이·가·을·처럼…)이거나 한글이 아닌 글자·끝. 끝을 보지 않으면 한 글자 것('배'·'귀'·'볼' — 개굴이·석류동이,
+# 2026-12-01)이 남의 낱말의 첫 글자에 걸려 "네 배려 덕분에"를 "내 배려 덕분에"로, "그 귀여운 친구"를 "내 귀여운 친구"로 뜻을 뒤집었다. C# NpcLineChecks.OwnThingEnd 와 같다
+# 조사 뒤에 '도·은·는·만·요'가 하나 더 붙는 꼴("자개까지도", "자개부터는", "자개에도")도 본다. 붙여 쓴 겹낱말("자개빛")은 고치지 않는다 — 다른 낱말일 수 있다.
+# 잡음씨 꼴(인데·인지·입니다·이라고·라고·였어·였구나·이지…, "네 자개인데 정말 반짝여", "네 자개였구나")도 끝으로 본다 — 끝 검사를 넣으며 빠졌던 것을 정해 둔 꼴만 되살린다 (CodeRabbit·Copilot 리뷰).
+# 다른 뜻이 있는 것(HOMONYM_THINGS)은 어떤 꼴로도 고치지 않는다
+OWN_THING_END = "(?=(?:인데|인지|인가|입니다|입니까|이라고|이라서|이라니|이지만|이니까|이었어|이었구나|이었네|이었지|이었다|이었고|이구나|이네|이지|이군|라고|라서|라니|였어|였구나|였네|였지|였다|였고|구나|이랑|이야|이나|이든|이라도|이에요|에서|에게|한테|으로|처럼|까지|부터|보다|하고|마저|조차|밖에|마다|만큼|라도|예요|이|가|은|는|을|를|도|의|과|와|랑|만|에|로|야|나|든|께|뿐)?(?:도|은|는|만|요)?(?![가-힣]))"
+# 도깨비의 것이지만 같은 꼴로 다른 뜻이 흔한 낱말 — 개굴이의 '다리'(다리·건너는 다리). "이 다리 건너자"를 "내 다리 건너자"로,
+# 상대의 다리를 묻는 "네 다리 아프지?"를 "내 다리 아프지?"로 바꾸게 되어 '네'·'그·이·저'·맨 이름 고치기와 주체 검사에서 모두 뺀다 (2026-12-01). C# NpcLineChecks.HomonymThings 와 같다
+HOMONYM_THINGS = ("다리",)
+# 자기 것의 다른 이름. 끝 검사를 넣기 전에는 '향'·'깃'이 '향기'·'깃털'의 앞 글자에 걸려 고쳐졌는데, 끝 검사로 빠졌다(Copilot 리뷰).
+# 앞 글자로 맞추면 '배'가 '배려'에 걸리므로, 같은 것을 가리키는 낱말만 여기에 따로 적는다. C# NpcLineChecks.OwnThingAliases 와 같다
+OWN_THING_ALIASES = {"향": ("향기",), "깃": ("깃털",)}
+
+
+def with_aliases(things):
+    """자기 것 목록에 다른 이름(OWN_THING_ALIASES)을 더한다. 다른 이름을 먼저 둔다."""
+    out = []
+    for t in things:
+        out.extend(a for a in OWN_THING_ALIASES.get(t, ()) if a not in out)
+        if t not in out:
+            out.append(t)
+    return out
+
+
 def fix_own_possessive(line, own_things):
     """자기 것(ownThings: 자개·옻칠·몸…)을 '네'라고 부르면 '내'로 고친다 ("네 자개는 반짝여" → "내 자개는 반짝여", "너의"→"나의").
     주체를 바꾸지 않는다 — 밤바다가 자기 자개를 "네 자개"라고 했다(2026-11-13). 상대의 것("네 덕분에")은 고치지 않는다.
     C# NpcLineChecks.FixOwnPossessive 와 같다."""
-    things = [t for t in (own_things or []) if t]
+    things = with_aliases([t for t in (own_things or []) if t and t not in HOMONYM_THINGS])
     if not line or not things:
         return line
-    rx = re.compile("(?<![가-힣])(네|니|너의)(\\s?)(" + "|".join(re.escape(t) for t in things) + ")")
+    rx = re.compile("(?<![가-힣])(네|니|너의)(\\s?)(" + "|".join(re.escape(t) for t in things) + ")" + OWN_THING_END)
     line = rx.sub(lambda m: ("나의" if m.group(1) == "너의" else "내") + m.group(2) + m.group(3), line)
     # "그 자개 공들여 만들었네"·"이 자개는…"처럼 '그·이·저'로 말하면 자개 주인을 플레이어로 가정한 말처럼 들린다(2026-11-17 22:27 시험 S14). 도깨비 자신의 것은 '내'로 말한다.
     # '몸'·'모습'은 상대의 것을 가리킬 수도 있어("그 모습이 보기 좋아") 고치지 않는다
     demo = [t for t in things if t not in ("몸", "모습")]
     if demo:
-        line = re.sub("(?<![가-힣])(?:그|이|저)(\\s?)(" + "|".join(re.escape(t) for t in demo) + ")", lambda m: "내" + m.group(1) + m.group(2), line)
+        line = re.sub("(?<![가-힣])(?:그|이|저)(\\s?)(" + "|".join(re.escape(t) for t in demo) + ")" + OWN_THING_END, lambda m: "내" + m.group(1) + m.group(2), line)
         # 앞에 아무것도 없이 자기 것을 말하며 솜씨를 이야기하면("기억난다, 자개 공들여 만들었다고 자랑했던 일") 자개 주인이 남처럼 들린다 (2026-11-19). 같은 마디에 만든 솜씨 낱말이 있으면 '내'를 붙인다. 주어(자개가·자개는)로 쓴 것은 붙이지 않는다 — 남의 솜씨처럼 말한 "자개가 정성스럽게 만들어졌네"는 고치지 않고 주체 검사가 거른다
-        bare = re.compile("(?<![가-힣])(?<!내 )(?<!나의 )(?<!우리 )(?<!제 )(" + "|".join(re.escape(t) for t in demo) + ")(?![이가은는](?![가-힣]))"
-                          "(?=[^,.!?…~]*?(?:" + CRAFT_RE.pattern + "))")
+        bare = re.compile("(?<![가-힣])(?<!내 )(?<!나의 )(?<!우리 )(?<!제 )(" + "|".join(re.escape(t) for t in demo) + ")(?![이가은는](?![가-힣]))" + OWN_THING_END
+                          + "(?=[^,.!?…~]*?(?:" + CRAFT_RE.pattern + "))")
         line = bare.sub(lambda m: "내 " + m.group(1), line, count=1)
     return line
 

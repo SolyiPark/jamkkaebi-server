@@ -11,6 +11,7 @@ import com.example.jamkkaebi.global.time.GameClock;
 import com.example.jamkkaebi.user.domain.User;
 import com.example.jamkkaebi.user.repository.UserRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
@@ -60,7 +61,7 @@ public class FriendVisitService {
      *
      * 아무것도 놓이지 않은 전시관은 오류가 아니라 <b>기본 빈 전시관</b>이다. (그리드만 싣는다)
      */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED) // FriendUsers.lock 참고
     public FriendExhibitionResponse exhibition(String myFriendCode, String rawFriendCode) {
         User me = friendUsers.me(myFriendCode);
         User friend = requireFriend(me, rawFriendCode);
@@ -91,7 +92,7 @@ public class FriendVisitService {
      * <p>먼저 오늘의 방문 행을 확보하고(열람 때 이미 남았으면 그 행을 쓴다) 그 뒤에 보상을 판단한다.
      * 열람과 보상 요청이 동시에 와도 사용자 행 잠금으로 하나씩 처리되고, 어느 쪽이 먼저 와도 결과가 같다.
      */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED) // FriendUsers.lock 참고
     public VisitRewardResponse claimReward(String myFriendCode, String rawFriendCode) {
         User me = friendUsers.me(myFriendCode);
         User friend = requireFriend(me, rawFriendCode);
