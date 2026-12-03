@@ -15,6 +15,8 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  *
  * @param relic       유물 카드. {@code LOCKED} 면 생략
  * @param clarity        선명도 배지. {@code FULL_COLOR} 만
+ * @param codexUnread    등록된 뒤 아직 열어 보지 않은 카드인지. {@code FULL_COLOR} 만. 조회로는 바뀌지 않고
+ *                       {@code PUT /api/codex/relics/{relicId}/viewed} 로 꺼진다
  * @param record         실화 기록. {@code FULL_COLOR} 가 아니면 생략
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -23,6 +25,7 @@ public record CodexRelicResponse(
         CodexCardState cardState,
         RelicCard relic,
         Clarity clarity,
+        Boolean codexUnread,
         CodexRecordView record
 ) {
 
@@ -36,6 +39,6 @@ public record CodexRelicResponse(
                 ? new CodexRecordView(master.getRealStory(), master.getHeritageUrl(), master.getReportUrl())
                 : null;
         return new CodexRelicResponse(card.relicId(), card.cardState(), card.relic(),
-                card.clarity(), record);
+                card.clarity(), card.codexUnread(), record);
     }
 }

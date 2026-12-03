@@ -8,6 +8,7 @@ import com.example.jamkkaebi.relic.domain.RelicStatus;
 import com.example.jamkkaebi.relic.domain.RevealLevel;
 import com.example.jamkkaebi.relic.dto.response.BuildingView;
 import com.example.jamkkaebi.relic.dto.response.RelicCard;
+import com.example.jamkkaebi.user.dto.response.SuccessStreakView;
 import com.fasterxml.jackson.annotation.JsonInclude;
 
 import java.time.LocalDateTime;
@@ -23,6 +24,7 @@ import java.util.List;
  * @param clarity          정산 뒤 지금 선명도. 완료 전이면 {@code null}
  * @param lastPurifiedAt   마지막으로 정화에 성공한 시각. 완료 전이면 {@code null}
  * @param clarityChangesAt 이대로 두면 선명도가 한 칸 떨어지는 시각. 완료 전이거나 재봉인이면 {@code null}
+ * @param successStreak    정산 뒤의 연속 정화 성공 기록. 같은 결과를 다시 보고하면 그때의 값이다(다시 세지 않는다)
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record PurificationResultResponse(
@@ -39,7 +41,8 @@ public record PurificationResultResponse(
         LocalDateTime lastPurifiedAt,
         LocalDateTime clarityChangesAt,
         BuildingView buildingAwarded,
-        List<String> badgesEarned
+        List<String> badgesEarned,
+        SuccessStreakView successStreak
 ) {
 
     /**
