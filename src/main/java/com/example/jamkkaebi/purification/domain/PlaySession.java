@@ -131,6 +131,20 @@ public class PlaySession extends BaseTimeEntity {
     @Column(name = "ended_at")
     private LocalDateTime endedAt;
 
+    /**
+     * 이 정산으로 시대가 완성되어 지급한 건물. 없으면 {@code null}. 같은 내용의 재보고가 처음 정산과 같은 {@code buildingAwarded} 를
+     * 돌려주려고 남긴다 — 건물은 한 번만 지급되므로 재보고 때 다시 계산하면 늘 "이미 있음"이 되어 빠진다.
+     */
+    @Column(name = "awarded_building_id")
+    private Integer awardedBuildingId;
+
+    /**
+     * 지급할 때의 건물 레벨. 재보고는 지금 레벨이 아니라 이 값을 싣는다 — 지급 뒤 건물을 올렸어도 처음 응답과 같아야 한다.
+     * 레벨을 남기기 전에 지급을 기록한 세션은 {@code null} 이다.
+     */
+    @Column(name = "awarded_building_level")
+    private Integer awardedBuildingLevel;
+
     @Builder
     private PlaySession(String sessionToken, Long userId, Long userRelicId, Phase phase, Clarity planClarity,
                         Difficulty difficulty, EntryRoute entryRoute, long boardSeed, int tapBudget, int scoutLimit,
@@ -172,6 +186,12 @@ public class PlaySession extends BaseTimeEntity {
         if (status == SessionStatus.ISSUED) {
             status = SessionStatus.SUPERSEDED;
         }
+    }
+
+    // 이 정산으로 지급한 건물과 그때의 레벨을 남긴다. 정산과 같은 트랜잭션에서 부른다
+    public void recordAwardedBuilding(Integer buildingId, int level) {
+        this.awardedBuildingId = buildingId;
+        this.awardedBuildingLevel = level;
     }
 
     // 결과를 기록하고 정산 완료로 넘긴다.

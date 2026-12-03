@@ -16,6 +16,7 @@ import com.example.jamkkaebi.user.domain.User;
 import com.example.jamkkaebi.user.repository.UserRepository;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
@@ -88,7 +89,7 @@ public class FriendRecommendationService {
      * 
      * <p>뽑기 전에 내 사용자 행을 잠근다 — 조회가 동시에 두 번 오면 같은 빈 자리를 두 번 채울 수 있다.
      */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED) // FriendUsers.lock 참고
     public RecommendationsResponse today(String myFriendCode) {
         User me = friendUsers.me(myFriendCode);
         LocalDate today = gameClock.today();
@@ -149,6 +150,9 @@ public class FriendRecommendationService {
             List<User> scanned = userRepository.findRecentlyActiveFirst(
                     myId, PageRequest.of(page, CANDIDATE_SCAN_LIMIT));
             open.addAll(openCandidates(scanned, excluded, now, friendCounts));
+            // 쪽마다 따로 조회해 그 사이 접속한 사람은 순서가 바뀌어 다음 쪽에 또 나올 수 있다(READ_COMMITTED).
+            // 한 번 훑은 사람은 다음 쪽에서 빼야 같은 사람을 두 번 뽑지 않는다 — 두 번째 저장이 uk_friend_recommendations_day 에 걸린다
+            scanned.forEach(user -> excluded.add(user.getId()));
             if (scanned.size() < CANDIDATE_SCAN_LIMIT
                     || open.stream().filter(notRecentlyRecommended).count() >= needed) {
                 break;

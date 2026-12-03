@@ -19,6 +19,7 @@ import com.example.jamkkaebi.global.exception.ErrorCode;
 import com.example.jamkkaebi.global.time.GameClock;
 import com.example.jamkkaebi.user.domain.User;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
@@ -88,7 +89,7 @@ public class FriendRequestService {
      * 내가 예전에 거절한 상대의 요청도 여기에 포함된다
      *
      */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED) // FriendUsers.lock 참고
     public SendResult send(String myFriendCode, String rawFriendCode) {
         User me = friendUsers.me(myFriendCode);
         lookupLimiter.acquire(me.getId());
@@ -184,7 +185,7 @@ public class FriendRequestService {
     }
 
     // 받은 요청 수락
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED) // FriendUsers.lock 참고
     public FriendRequestResponse accept(String myFriendCode, String rawSenderCode) {
         User me = friendUsers.me(myFriendCode);
         User sender = friendUsers.findByCode(rawSenderCode)
@@ -221,7 +222,7 @@ public class FriendRequestService {
     }
 
     // 보낸 요청 취소
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED) // FriendUsers.lock 참고
     public FriendRequestCancelResponse cancel(String myFriendCode, String rawTargetCode) {
         User me = friendUsers.me(myFriendCode);
         String code = FriendUsers.requireFormat(rawTargetCode);

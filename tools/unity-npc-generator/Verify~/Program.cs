@@ -14,7 +14,7 @@
 // 9) 컨텍스트 구성기: 선택지별 후보, 가장 중요한 사실 고르기(우선순위), 사실·기억 고르기, 실화 돌리기, 손님 장면
 // 10) 실화 되돌리기: 반응을 띄우지 못한 요청의 실화를 '안 들려줌'으로 되돌리는지 (화면 종료·새 요청으로 밀림)
 //
-//   verify.exe ... --live [주소] [모델]  → 위 검사 뒤에 실제 LM Studio 로 18장면을 요청 관리자에 통과시켜 본다
+//   verify.exe ... --live [주소] [모델]  → 위 검사 뒤에 실제 LM Studio 로 45장면을 요청 관리자에 통과시켜 본다
 //   verify.exe ... --live-store [주소] [모델] [반복]  → 실제 LM Studio 로 미리 만든 대사 파일·쓴 만큼 다시 만들기를 두 판(처음 설치·다시 켬) 돌려 본다
 //   verify.exe ... --device [옵션]  → 검사 없이 실기기 시험(NpcDeviceTestRunner)과 같은 흐름을 LM Studio 로 돌리고 CSV 를 쓴다 (DeviceRun.cs)
 using System;
@@ -2764,6 +2764,66 @@ public static class Program
                 && NpcLineChecks.FixOwnPossessive("너의 옻칠이 곱지?", night.ownThings) == "나의 옻칠이 곱지?"
                 && NpcLineChecks.FixOwnPossessive("네 덕분에 자개가 반짝여.", night.ownThings) == "네 덕분에 자개가 반짝여."
                 && NpcLineChecks.FixOwnPossessive("네!", night.ownThings) == "네!", "'네 자개'→'내 자개', '너의 옻칠'→'나의 옻칠', 상대의 것('네 덕분에')은 그대로");
+        // 한 글자 것(개굴이 '배'·'볼', 석류동이 '귀' — 2026-12-01)은 낱말로 끝날 때만 자기 것이다. 남의 낱말의 첫 글자("네 배려"·"그 귀여운")를 '내'로 바꾸면 뜻이 뒤집힌다
+        Persona frog = personas.Find(3);
+        Persona monkey = personas.Find(4);
+        Check(NpcLineChecks.FixOwnPossessive("네 배려 덕분에 개운해!", frog.ownThings) == "네 배려 덕분에 개운해!"
+                && NpcLineChecks.FixOwnPossessive("니 볼일 다 봤어?", frog.ownThings) == "니 볼일 다 봤어?"
+                && NpcLineChecks.FixOwnPossessive("배려 담아 정성껏 닦아 줬구나.", frog.ownThings) == "배려 담아 정성껏 닦아 줬구나."
+                && NpcLineChecks.FixOwnPossessive("그 귀여운 친구가 또 왔네.", monkey.ownThings) == "그 귀여운 친구가 또 왔네.",
+                "한 글자 것('배'·'볼'·'귀')이 남의 낱말 첫 글자면 그대로 ('네 배려'·'니 볼일'·'그 귀여운')");
+        Check(NpcLineChecks.FixOwnPossessive("네 배가 볼록해!", frog.ownThings) == "내 배가 볼록해!"
+                && NpcLineChecks.FixOwnPossessive("너의 볼처럼 빨개졌어.", frog.ownThings) == "나의 볼처럼 빨개졌어."
+                && NpcLineChecks.FixOwnPossessive("이 귀는 석류 씨만큼 작아.", monkey.ownThings) == "내 귀는 석류 씨만큼 작아.",
+                "낱말로 끝난 한 글자 것은 '내'로 ('네 배가'·'너의 볼처럼'·'이 귀는')");
+        // 조사 보강 (2026-12-01): '부터·까지도·에도'처럼 목록에 없던 조사·겹친 조사 뒤의 자기 것도 고친다. '요'는 조사 뒤에만 — '귀요미'는 그대로
+        Check(NpcLineChecks.FixOwnPossessive("네 자개부터 닦아 줘.", night.ownThings) == "내 자개부터 닦아 줘."
+                && NpcLineChecks.FixOwnPossessive("네 자개까지도 반짝여.", night.ownThings) == "내 자개까지도 반짝여."
+                && NpcLineChecks.FixOwnPossessive("너의 옻칠에도 무늬가 있어.", night.ownThings) == "나의 옻칠에도 무늬가 있어."
+                && NpcLineChecks.FixOwnPossessive("네 배마저 볼록해!", frog.ownThings) == "내 배마저 볼록해!"
+                && NpcLineChecks.FixOwnPossessive("그 귀요미 친구가 왔어.", monkey.ownThings) == "그 귀요미 친구가 왔어.",
+                "보강한 조사('부터'·'까지도'·'에도'·'마저') 뒤의 자기 것도 '내'로, '귀요미'는 그대로");
+        // 잡음씨 꼴(인데·라고·이었어요…) 뒤의 자기 것도 고친다 — 끝 검사를 넣으며 "네 자개인데"가 그대로 남았다 (CodeRabbit 리뷰). 남의 낱말("네 배려인데")은 그대로
+        Check(NpcLineChecks.FixOwnPossessive("네 자개인데 정말 반짝여.", night.ownThings) == "내 자개인데 정말 반짝여."
+                && NpcLineChecks.FixOwnPossessive("이 자개라고 자랑했지.", night.ownThings) == "내 자개라고 자랑했지."
+                && NpcLineChecks.FixOwnPossessive("너의 옻칠이었어요.", night.ownThings) == "나의 옻칠이었어요."
+                && NpcLineChecks.FixOwnPossessive("네 자개는 반짝여.", night.ownThings) == "내 자개는 반짝여."
+                && NpcLineChecks.FixOwnPossessive("네 배인데 볼록하지?", frog.ownThings) == "내 배인데 볼록하지?"
+                && NpcLineChecks.FixOwnPossessive("이 귀라서 잘 들려.", monkey.ownThings) == "내 귀라서 잘 들려.",
+                "잡음씨 꼴('인데'·'라고'·'이었어요'·'라서') 뒤의 자기 것도 '내'로");
+        Check(NpcLineChecks.FixOwnPossessive("네 배려인데 고마워.", frog.ownThings) == "네 배려인데 고마워."
+                && NpcLineChecks.FixOwnPossessive("네 배려라고 생각해.", frog.ownThings) == "네 배려라고 생각해.",
+                "잡음씨 꼴이 붙어도 남의 낱말('네 배려인데'·'네 배려라고')은 그대로");
+        // 흔한 잡음씨 꼴(였구나·입니다·구나·이지)도 끝으로 본다 — "네 자개였구나."·"너의 옻칠입니다."가 그대로 남았다 (Copilot 리뷰)
+        Check(NpcLineChecks.FixOwnPossessive("네 자개였구나.", night.ownThings) == "내 자개였구나."
+                && NpcLineChecks.FixOwnPossessive("너의 옻칠입니다.", night.ownThings) == "나의 옻칠입니다."
+                && NpcLineChecks.FixOwnPossessive("네 자개구나!", night.ownThings) == "내 자개구나!"
+                && NpcLineChecks.FixOwnPossessive("네 옻칠이지?", night.ownThings) == "내 옻칠이지?"
+                && NpcLineChecks.FixOwnPossessive("네 배였구나!", frog.ownThings) == "내 배였구나!",
+                "잡음씨 꼴('였구나'·'입니다'·'구나'·'이지') 뒤의 자기 것도 '내'·'나의'로");
+        Check(NpcLineChecks.FixOwnPossessive("네 배려였구나.", frog.ownThings) == "네 배려였구나."
+                && NpcLineChecks.FixOwnPossessive("네 배려입니다.", frog.ownThings) == "네 배려입니다."
+                && NpcLineChecks.FixOwnPossessive("네 배지였어.", frog.ownThings) == "네 배지였어.",
+                "새 잡음씨 꼴이 붙어도 남의 낱말('네 배려였구나'·'네 배지였어')은 그대로");
+        // 자기 것의 다른 이름: 끝 검사 전에는 '향'·'깃'이 '향기'·'깃털'의 앞 글자로 고쳐졌다 — 다른 이름을 따로 적어 되살린다 (Copilot 리뷰)
+        Persona hyangsan = personas.Find(2);
+        Persona bong = personas.Find(7);
+        Check(NpcLineChecks.FixOwnPossessive("네 향기가 좋아.", hyangsan.ownThings) == "내 향기가 좋아."
+                && NpcLineChecks.FixOwnPossessive("그 향기는 연꽃에서 와.", hyangsan.ownThings) == "내 향기는 연꽃에서 와."
+                && NpcLineChecks.FixOwnPossessive("네 향이 은은해.", hyangsan.ownThings) == "내 향이 은은해."
+                && NpcLineChecks.FixOwnPossessive("네 깃털이 반짝여.", bong.ownThings) == "내 깃털이 반짝여."
+                && NpcLineChecks.FixOwnPossessive("너의 깃털처럼 고와.", bong.ownThings) == "나의 깃털처럼 고와.",
+                "향산이 '향기'·봉이 '깃털'(다른 이름)도 '내'·'나의'로");
+        Check(NpcLineChecks.FixOwnPossessive("네 향기로운 마음.", hyangsan.ownThings) == "네 향기로운 마음."
+                && NpcLineChecks.FixOwnPossessive("향기로운 차야.", hyangsan.ownThings) == "향기로운 차야.",
+                "다른 이름도 낱말로 끝날 때만 ('향기로운'은 그대로)");
+        // '다리'는 건너는 다리·상대의 다리일 수 있어 어떤 꼴로도 고치지 않는다 (개굴이, 2026-12-01)
+        Check(NpcLineChecks.FixOwnPossessive("이 다리 건너자.", frog.ownThings) == "이 다리 건너자."
+                && NpcLineChecks.FixOwnPossessive("네 다리 아프지?", frog.ownThings) == "네 다리 아프지?"
+                && NpcLineChecks.FixOwnPossessive("다리 정성껏 놓았구나.", frog.ownThings) == "다리 정성껏 놓았구나."
+                && NpcLineChecks.FixBareOwnThing("다리 정성껏 놓았구나.", frog.ownThings) == "다리 정성껏 놓았구나."
+                && NpcLineChecks.SubjectContradiction("다리가 정말 공들여 만든 거네.", frog.ownThings) == null,
+                "'다리'는 '이 다리'·'네 다리'·맨 '다리' 모두 고치지 않고 주체 검사도 하지 않음");
         ReactionRequest nightTap = Request(6, InteractionMode.Owner, NpcInputs.Tap, NpcActions.Greet);
         OutputCheck swapped = validator.Check(Out("greet", "player", "네 자개는 오늘도 반짝여."), nightTap);
         Check(swapped.IsValid && swapped.Line == "내 자개는 오늘은 반짝여." && swapped.LineBeforeSpeechFix == "네 자개는 오늘도 반짝여.",
@@ -4685,6 +4745,8 @@ public static class Program
                 case "cleanAsk": got = NpcLineChecks.IsCleanAsk(line) ? "true" : "false"; break;
                 case "dropPlayer": got = NpcLineChecks.DropPlayerReference(line, arg); break;
                 case "craft": got = NpcLineChecks.FixCraftSpectator(NpcLineChecks.FixOwnPossessive(line, ownThings)); break;
+                case "ownShort": got = NpcLineChecks.FixOwnPossessive(line, new List<string> { "몸", "모자", "볼", "배", "다리", "석류", "귀", "모습" }); break;
+                case "ownAlias": got = NpcLineChecks.FixOwnPossessive(line, new List<string> { "몸", "향", "연꽃", "깃", "리본", "모습" }); break;
                 case "incomplete": got = NpcLineChecks.IncompleteEnding(line, arg.Length == 0 ? null : arg) ?? ""; break;
                 case "thirdPerson": got = NpcLineChecks.PlayerThirdPerson(line, arg) ?? ""; break;
                 case "reversed": got = NpcLineChecks.ReversedCall(line, arg) ?? ""; break;
@@ -5916,7 +5978,7 @@ public static class Program
                     input.CareCount = careCount;
                     if (personas.Find(relicId) == null)
                     {
-                        input.DefaultSpiritName = "금동연가7년명여래입상";
+                        input.DefaultSpiritName = "무명이";   // 페르소나 없는 도깨비는 페르소나 이름이 없어 기본 이름을 넘긴다
                     }
                     return new KeyValuePair<string, NpcContextInput>(id + " " + label, input);
                 };
@@ -5945,7 +6007,8 @@ public static class Program
             // 방어·반응 없음
             scene("N17", "밤바다 서버가 거절할 이름이 옴(이름 없이)", 6, "바보", "보리", false, "도윤", 2),
             scene("N18", "구름결 같은 이름 다시 저장(반응 없음)", 5, "콩이2", "콩이2", false, "도윤", 2),
-            scene("N19", "페르소나 없는 도깨비(늘 기본 대사)", 1, "금동이", "금동연가7년명여래입상", false, "도윤", 2),
+            // 유물 1~9 는 모두 페르소나가 있다 (2026-12-01 4종 추가 — 예전 1번 '금동연가7년명여래입상'은 지금 '거북이'라 모델을 불렀다). 서버에 없는 번호를 쓴다
+            scene("N19", "페르소나 없는 도깨비(늘 기본 대사)", NoPersonaRelic, "금동이", "무명이", false, "도윤", 2),
         };
         // 같은 도깨비에게 이름을 거듭 바꿔 줌 — 대사가 갈리는지 본다
         string before = "콩이2";
@@ -7644,6 +7707,15 @@ public static class Program
         Check(NpcNaming.Hook("구름이", personas.Find(5), null, out thing) == NpcNaming.HookEcho && thing == "구름 무늬", "구름결 '구름이' → 내 구름 무늬를 닮음 ← " + thing);
         Check(NpcNaming.Hook("향기", personas.Find(2), null, out thing) == NpcNaming.HookEcho && thing == "향", "향산이 '향기' → 내 향을 닮음 ← " + thing);
         Check(NpcNaming.Hook("꼬리별", personas.Find(9), null, out thing) == NpcNaming.HookEcho && thing == "꼬리", "묘작이 '꼬리별' → 내 꼬리를 닮음 ← " + thing);
+        // 흔한 낱말의 첫 글자인 한 글자 것('귀'·'배'·'볼' — 2026-12-01 새 4종)은 닮음으로 잡지 않는다: '귀염둥이'가 "너의 귀와 닮았다"가 됐다
+        foreach (KeyValuePair<string, int> common in new Dictionary<string, int> { { "귀염둥이", 4 }, { "귀요미", 4 }, { "배추", 3 }, { "배꽃이", 3 }, { "볼빨간", 3 }, { "다리미", 3 } })
+        {
+            Check(NpcNaming.Hook(common.Key, personas.Find(common.Value), null, out thing) != NpcNaming.HookEcho,
+                    personas.Find(common.Value).name + " '" + common.Key + "' → 닮음 아님 ← " + thing);
+        }
+        Check(NpcNaming.Hook("석류알", personas.Find(4), null, out thing) == NpcNaming.HookEcho && thing == "석류"
+                && NpcNaming.Hook("모자솜", personas.Find(3), null, out thing) == NpcNaming.HookEcho && thing == "모자",
+                "새 4종도 두 글자 것은 닮음 ('석류알' → 석류, '모자솜' → 모자)");
         Check(NpcNaming.Hook("도윤이별", personas.Find(5), "도윤", out thing) == NpcNaming.HookOwner, "주인 닉네임이 든 이름 → 주인의 이름이 담김 (닮음보다 먼저)");
         Check(NpcNaming.Hook("구름도윤", personas.Find(5), "도윤", out thing) == NpcNaming.HookOwner, "닉네임과 내 것이 둘 다 있으면 닉네임 먼저");
         Check(NpcNaming.Hook("몽몽이", personas.Find(5), null, out thing) == NpcNaming.HookRhythm && NpcNaming.Hook("토리토리", personas.Find(5), null, out thing) == NpcNaming.HookRhythm,
@@ -7685,13 +7757,17 @@ public static class Program
         ownerName.Nickname = "도윤";
         Check(FactsOf(builder.Build(ownerName)).Contains("name_hook=owner") && builder.Build(ownerName).Request.Situation.Contains("지어 준 사람의 이름이 담겨 있다"),
                 "주인 닉네임이 든 이름 → 상황 문장에 지어 준 사람의 이름이 담김");
-        NpcContextInput noPersona = Naming(1, "금동이", "금동연가7년명여래입상");
-        noPersona.DefaultSpiritName = "금동연가7년명여래입상";
+        // 전제: 페르소나 없는 도깨비 검사는 정말 페르소나가 없는 번호로 본다 — 예전에는 1번을 썼는데 1번은 2026-12-01 '거북이' 페르소나가 생겨, 검사가 다른 까닭으로 통과했다
+        Check(personas.Find(NoPersonaRelic) == null && PersonaRelics.All(r => personas.Find(r) != null),
+                "전제: " + NoPersonaRelic + "번은 페르소나가 없고 유물 1~9 는 모두 있음");
+        NpcContextInput noPersona = Naming(NoPersonaRelic, "금동이", "무명이");
+        noPersona.DefaultSpiritName = "무명이";
         Check(builder.Build(noPersona).KeyFact == "name_first", "페르소나 없는 도깨비는 기본 이름을 넘기면 처음 지어 줌으로 가름");
         // 되돌림은 서버가 저장한 이름으로 정한다 — 되돌림 표시가 남아 있어도 지은 이름이 왔으면 원래 이름이 아니다
         Check(builder.Build(Naming(5, "몽실이", "구름결", true)).KeyFact == "name_first", "되돌림 표시가 남았어도 지은 이름이면 처음 지어 줌");
         Check(builder.Build(Naming(5, "구름결", "몽실이", false)).KeyFact == "name_restore", "기본 이름이 오면 표시가 없어도 되돌림");
-        Check(builder.Build(Naming(1, null, "금동이", true)).KeyFact == "name_restore", "기본 이름을 모르면 되돌림 표시로 가름 (페르소나 없는 도깨비)");
+        Check(builder.Build(Naming(NoPersonaRelic, null, "금동이", true)).KeyFact == "name_restore", "기본 이름을 모르면 되돌림 표시로 가름 (페르소나 없는 도깨비)");
+        Check(builder.Build(Naming(NoPersonaRelic, "금동이", "무명이")).KeyFact == "name_rename","페르소나 없는 도깨비에 기본 이름을 넘기지 않으면 처음 지어 줘도 바꿈으로 봄 (그래서 넘긴다)");
 
         // 프롬프트: 코드가 붙이던 이름 부르는 앞 문장("새 이름, '…'!")은 없다 — 이름은 사실 칸('받은 이름')으로 주고 모델이 제 말로 부른다
         var assembler = new PromptAssembler(personas, actions);

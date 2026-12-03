@@ -11,7 +11,11 @@ import com.example.jamkkaebi.relic.domain.UserBuilding;
 public record BuildingView(Integer buildingId, Era era, String name, int level, int maxLevel) {
 
     public static BuildingView of(BuildingMaster master, UserBuilding owned) {
-        return new BuildingView(master.getId(), master.getEra(), master.getName(),
-                owned.getLevel(), BuildingMaster.MAX_LEVEL);
+        return of(master, owned.getLevel());
+    }
+
+    // 지금 레벨이 아니라 남겨 둔 레벨로 만든다 (정산 재보고가 지급 때의 레벨을 싣는다)
+    public static BuildingView of(BuildingMaster master, int level) {
+        return new BuildingView(master.getId(), master.getEra(), master.getName(), level, BuildingMaster.MAX_LEVEL);
     }
 }

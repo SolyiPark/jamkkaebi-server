@@ -22,5 +22,13 @@ public record ClarityProperties(
         fadedAfter = fadedAfter == null ? Duration.ofDays(7) : fadedAfter;
         resealedAfter = resealedAfter == null ? Duration.ofDays(14) : resealedAfter;
         resealWarningBefore = resealWarningBefore == null ? Duration.ofDays(3) : resealWarningBefore;
+        // 흐려짐이 재봉인보다 늦거나 같으면 흐려짐 구간이 없어진다 — 흐려짐으로 복구한 정령(기준 시각 = 지금 - 흐려짐 기간)이 곧바로 재봉인으로 계산된다
+        if (!fadedAfter.isPositive() || resealedAfter.compareTo(fadedAfter) <= 0) {
+            throw new IllegalArgumentException("선명도 기간은 0 < 흐려짐(faded-after) < 재봉인(resealed-after) 이어야 합니다: %s · %s"
+                    .formatted(fadedAfter, resealedAfter));
+        }
+        if (resealWarningBefore.isNegative()) {
+            throw new IllegalArgumentException("재봉인 예고(reseal-warning-before)는 0 이상이어야 합니다: " + resealWarningBefore);
+        }
     }
 }
