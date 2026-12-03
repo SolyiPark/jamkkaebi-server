@@ -80,37 +80,37 @@ public class UserRegistrationService {
         if (existing.isPresent()) {
             return new Registration(existing.get(), false);
         }
-        try {
-            return new Registration(Objects.requireNonNull(registrationTransaction.execute(
-                    status -> register(provider, providerUserId, rawNickname))), true);
-        } catch (DataIntegrityViolationException exception) {
-            User raced = userRepository.findByProviderAndProviderUserId(provider, providerUserId)
-                    .orElseThrow(() -> exception);
-            return new Registration(raced, false);
-        }
-    }
-
-    private User register(AuthProvider provider, String providerUserId, String rawNickname) {
         String nickname = nicknamePolicy.sanitize(rawNickname);
-
+        // 시도마다 새 트랜잭션에서 저장한다. 저장이 제약 위반으로 실패하면 그 트랜잭션은 롤백 전용이 되고 Hibernate 세션도
+        // 더 쓸 수 없어(실패한 엔티티가 남는다), 같은 트랜잭션 안에서 다시 저장하면 친구 코드를 새로 뽑아도 가입이 실패했다.
         for (int attempt = 1; attempt <= FRIEND_CODE_MAX_ATTEMPTS; attempt++) {
             try {
-                return userRepository.saveAndFlush(User.builder()
-                        .provider(provider)
-                        .providerUserId(providerUserId)
-                        .friendCode(friendCodeGenerator.generate())
-                        .nickname(nickname)
-                        .build());
+                return new Registration(Objects.requireNonNull(registrationTransaction.execute(
+                        status -> register(provider, providerUserId, nickname))), true);
             } catch (DataIntegrityViolationException exception) {
-                // 친구 코드가 겹친 경우에만 다시 뽑는다. provider 유니크 위반은 "이미 가입된 계정"
-                // 이라 바깥의 재조회로 넘겨야 한다.
-                if (!isFriendCodeCollision(exception) || attempt == FRIEND_CODE_MAX_ATTEMPTS) {
+                if (!isFriendCodeCollision(exception)) {
+                    // provider 유니크 위반 — 같은 계정의 동시 첫 로그인이 먼저 가입시켰다
+                    User raced = userRepository.findByProviderAndProviderUserId(provider, providerUserId)
+                            .orElseThrow(() -> exception);
+                    return new Registration(raced, false);
+                }
+                if (attempt == FRIEND_CODE_MAX_ATTEMPTS) {
                     throw exception;
                 }
                 log.warn("친구 코드가 충돌해 다시 발급합니다. attempt={}", attempt);
             }
         }
         throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR);
+    }
+
+    // 한 번의 가입 시도. 친구 코드는 시도마다 새로 뽑는다
+    private User register(AuthProvider provider, String providerUserId, String nickname) {
+        return userRepository.saveAndFlush(User.builder()
+                .provider(provider)
+                .providerUserId(providerUserId)
+                .friendCode(friendCodeGenerator.generate())
+                .nickname(nickname)
+                .build());
     }
 
     /**
