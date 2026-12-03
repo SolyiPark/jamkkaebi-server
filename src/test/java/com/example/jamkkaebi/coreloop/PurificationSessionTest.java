@@ -2,6 +2,7 @@ package com.example.jamkkaebi.coreloop;
 
 import com.example.jamkkaebi.purification.domain.SessionStatus;
 import com.example.jamkkaebi.relic.domain.Difficulty;
+import com.example.jamkkaebi.relic.domain.Era;
 import com.example.jamkkaebi.relic.domain.UserRelic;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -335,6 +336,52 @@ class PurificationSessionTest extends CoreLoopApiTestSupport {
         post(player, "/api/purifications/{token}/result", SUCCESS_BODY, unseal)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.revealed").value("FORM"));
+    }
+
+    @Test
+    @DisplayName("다음 페이즈를 진행한 뒤 이전 판을 다시 보고해도 그 판의 다음 단계 안내를 그대로 준다")
+    void 정산_멱등_다음_단계() throws Exception {
+        Player player = player("늦은안내");
+        give(player, 1);
+        String unseal = startPurification(player, 1, null);
+        clock.advance(Duration.ofMinutes(1));
+        post(player, "/api/purifications/{token}/result", SUCCESS_BODY, unseal)
+                .andExpect(jsonPath("$.data.next.action").value("NEXT_PHASE"))
+                .andExpect(jsonPath("$.data.next.phase").value("RECALL"));
+
+        // 기억 회복까지 진행해 지금 유물의 다음 페이즈는 GUARD 다.
+        clearPhase(player, 1, null).andExpect(jsonPath("$.data.next.phase").value("GUARD"));
+
+        post(player, "/api/purifications/{token}/result", SUCCESS_BODY, unseal)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.next.action").value("NEXT_PHASE"))
+                .andExpect(jsonPath("$.data.next.phase").value("RECALL"))
+                .andExpect(jsonPath("$.data.next.remainingPhases[0]").value("RECALL"));
+    }
+
+    @Test
+    @DisplayName("시대를 완성해 건물을 받은 판을 다시 보고해도 받은 건물을 그대로 준다 — 첫 응답을 놓친 클라이언트도 지급 연출을 띄운다")
+    void 정산_멱등_건물_지급() throws Exception {
+        Player player = player("건물재시도");
+        List<Integer> goryeo = relicIdsOf(Era.GORYEO);
+        for (int i = 0; i < 2; i++) {
+            give(player, goryeo.get(i));
+            completeFirstPurification(player, goryeo.get(i));
+        }
+        int last = goryeo.get(2);
+        give(player, last);
+        clearPhase(player, last, null);
+        clearPhase(player, last, null);
+        String guard = startPurification(player, last, null);
+        clock.advance(Duration.ofMinutes(1));
+        post(player, "/api/purifications/{token}/result", SUCCESS_BODY, guard)
+                .andExpect(jsonPath("$.data.buildingAwarded.era").value("GORYEO"));
+
+        post(player, "/api/purifications/{token}/result", SUCCESS_BODY, guard)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.buildingAwarded.era").value("GORYEO"))
+                .andExpect(jsonPath("$.data.buildingAwarded.level").value(1));
+        assertThat(userBuildingRepository.findAllByUserId(player.id())).hasSize(1);
     }
 
     @Test

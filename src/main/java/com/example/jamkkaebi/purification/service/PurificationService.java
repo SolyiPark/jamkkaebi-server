@@ -28,9 +28,11 @@ import com.example.jamkkaebi.relic.domain.RevealLevel;
 import com.example.jamkkaebi.relic.domain.UserRelic;
 import com.example.jamkkaebi.relic.dto.response.BuildingView;
 import com.example.jamkkaebi.relic.dto.response.RelicCard;
+import com.example.jamkkaebi.relic.repository.UserBuildingRepository;
 import com.example.jamkkaebi.relic.repository.UserRelicRepository;
 import com.example.jamkkaebi.relic.service.BuildingAwardService;
 import com.example.jamkkaebi.relic.service.ClarityPolicy;
+import com.example.jamkkaebi.relic.service.RelicCatalog;
 import com.example.jamkkaebi.relic.service.RelicOwnership;
 import com.example.jamkkaebi.user.domain.User;
 import com.example.jamkkaebi.user.repository.UserRepository;
@@ -60,6 +62,8 @@ public class PurificationService {
     private final SessionTokens sessionTokens;
     private final PurificationProperties properties;
     private final GameClock gameClock;
+    private final UserBuildingRepository userBuildingRepository;
+    private final RelicCatalog catalog;
 
     public PurificationService(UserRepository userRepository,
                                UserRelicRepository userRelicRepository,
@@ -73,7 +77,9 @@ public class PurificationService {
                                BuildingAwardService buildingAwardService,
                                SessionTokens sessionTokens,
                                PurificationProperties properties,
-                               GameClock gameClock) {
+                               GameClock gameClock,
+                               UserBuildingRepository userBuildingRepository,
+                               RelicCatalog catalog) {
         this.userRepository = userRepository;
         this.userRelicRepository = userRelicRepository;
         this.sessionRepository = sessionRepository;
@@ -87,6 +93,8 @@ public class PurificationService {
         this.sessionTokens = sessionTokens;
         this.properties = properties;
         this.gameClock = gameClock;
+        this.userBuildingRepository = userBuildingRepository;
+        this.catalog = catalog;
     }
 
     // 난이도 파라미터 목록
@@ -272,10 +280,13 @@ public class PurificationService {
                 .jeongseongEarned(reward.jeongseong())
                 .build(), now);
 
-        // 시대의 마지막 유물을 끝냈다면 건물 지급
+        // 시대의 마지막 유물을 끝냈다면 건물 지급. 재보고가 같은 응답을 주도록 지급한 건물을 세션에 남긴다
         BuildingView awarded = completedNow
                 ? buildingAwardService.awardIfEraCompleted(user.getId(), master.getEra(), now)
-                .map(building -> BuildingView.of(building.master(), building.owned()))
+                .map(building -> {
+                    session.recordAwardedBuilding(building.master().getId());
+                    return BuildingView.of(building.master(), building.owned());
+                })
                 .orElse(null)
                 : null;
 
@@ -309,11 +320,16 @@ public class PurificationService {
         return planned.stepUp();
     }
 
+    // 같은 내용의 재보고. 그 정산이 지급한 건물도 처음 응답처럼 싣는다
     private PurificationResultResponse render(PlaySession session, User user) {
         UserRelic userRelic = userRelicRepository.findById(session.getUserRelicId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.RELIC_NOT_OWNED));
         RelicMaster master = ownership.require(user.getId(), userRelic.getRelicId()).master();
-        return render(session, userRelic, master, null);
+        BuildingView awarded = session.getAwardedBuildingId() == null ? null
+                : userBuildingRepository.findByUserIdAndBuildingId(user.getId(), session.getAwardedBuildingId())
+                .map(owned -> BuildingView.of(catalog.building(owned.getBuildingId()), owned))
+                .orElse(null);
+        return render(session, userRelic, master, awarded);
     }
 
     private PurificationResultResponse render(PlaySession session, UserRelic userRelic,
@@ -359,10 +375,11 @@ public class PurificationService {
             return PurificationResultResponse.NextStep.of(NextAction.RETRY);
         }
         if (session.getEntryRoute() == EntryRoute.FIRST) {
-            if (userRelic.isCompleted()) {
+            // 유물의 지금 페이즈가 아니라 이 판의 페이즈로 정한다 — 다음 페이즈를 진행한 뒤 이 판을 다시 보고해도 처음 정산과 같은 안내가 나온다
+            Phase next = session.getPhase().next();
+            if (next == null) {
                 return PurificationResultResponse.NextStep.of(NextAction.DONE);
             }
-            Phase next = userRelic.getCurrentPhase();
             return new PurificationResultResponse.NextStep(NextAction.NEXT_PHASE, next, Phase.from(next));
         }
         // 선명이 되면 복구가 끝난다. 아니면(재봉인 → 흐려짐) 오른 선명도의 페이즈를 이어서 한다.
