@@ -41,6 +41,23 @@ public record BoxProperties(
         purchasePrice = orDefault(purchasePrice, 50);
         purchaseDailyLimit = orDefault(purchaseDailyLimit, 3);
         logRetention = logRetention == null ? Duration.ofDays(30) : logRetention;
+        // 잘못된 값은 상자를 여는 순간에야 드러난다(가중치 합 0 이면 뽑기에서 예외, 작업대 0칸이면 아무도 못 연다). 기동에서 막는다.
+        // 구매가·구매 상한은 범위 밖 값을 스위치로 쓰므로(음수 = 구매 닫힘, 0 이하 = 상한 없음) 검사하지 않는다
+        require(workbenchCapacity >= 1, "작업대 칸 수(workbench-capacity)는 1 이상이어야 합니다: " + workbenchCapacity);
+        require(newCardWeight >= 0 && duplicateWeight >= 0 && newCardWeight + duplicateWeight > 0,
+                "카드 가중치(new-card-weight · duplicate-weight)는 0 이상이고 합이 1 이상이어야 합니다: %d · %d"
+                        .formatted(newCardWeight, duplicateWeight));
+        require(pityThreshold >= 1, "천장(pity-threshold)은 1 이상이어야 합니다 — 0 이면 모든 상자가 확정 등장이 됩니다: " + pityThreshold);
+        require(duplicateJeongseong >= 0 && duplicateCrystal >= 0,
+                "중복 환전량(duplicate-jeongseong · duplicate-crystal)은 0 이상이어야 합니다: %d · %d"
+                        .formatted(duplicateJeongseong, duplicateCrystal));
+        require(!logRetention.isNegative() && !logRetention.isZero(), "상자 기록 보관 기간(log-retention)은 0보다 길어야 합니다: " + logRetention);
+    }
+
+    private static void require(boolean valid, String message) {
+        if (!valid) {
+            throw new IllegalArgumentException(message);
+        }
     }
 
     // 음수면 구매 불가능
