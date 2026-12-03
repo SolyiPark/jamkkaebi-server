@@ -46,4 +46,11 @@ class SpiritNamePolicyTest {
                     .isInstanceOf(BusinessException.class);
         }
     }
+
+    @Test
+    @DisplayName("전각 공백·줄 바꿈 없는 공백도 앞뒤에서 떼고, 그것뿐이면 기본 이름으로 되돌린다")
+    void trimsUnicodeSpaces() {
+        assertThat(policy.validate("　향로지기 ")).isEqualTo("향로지기");
+        assertThat(policy.validate("　 ")).isNull();
+    }
 }

@@ -35,7 +35,7 @@ public class SpiritNamePolicy {
         if (name == null) {
             return null;
         }
-        String trimmed = name.trim();
+        String trimmed = NameCharacters.trimSpaces(name);
         if (trimmed.isEmpty()) {
             return null;
         }

@@ -295,7 +295,8 @@ public class PurificationService {
                 .orElse(null)
                 : null;
 
-        return render(session, user, userRelic, master, awarded);
+        // 정산과 같은 시각으로 응답을 만든다 — 다시 읽으면 자정을 넘긴 응답이 방금 채운 오늘의 성공을 어제 것으로 보인다
+        return render(session, user, userRelic, master, awarded, now);
     }
 
     /**
@@ -331,7 +332,7 @@ public class PurificationService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.RELIC_NOT_OWNED));
         RelicMaster master = ownership.require(user.getId(), userRelic.getRelicId()).master();
         BuildingView awarded = awardedOf(session, user);
-        return render(session, user, userRelic, master, awarded);
+        return render(session, user, userRelic, master, awarded, gameClock.now());
     }
 
     // 그 정산이 지급한 건물. 레벨은 지급 때 남긴 값이고, 레벨을 남기기 전에 기록한 세션만 지금 레벨로 대신한다
@@ -349,8 +350,7 @@ public class PurificationService {
     }
 
     private PurificationResultResponse render(PlaySession session, User user, UserRelic userRelic,
-                                              RelicMaster master, BuildingView buildingAwarded) {
-        LocalDateTime now = gameClock.now();
+                                              RelicMaster master, BuildingView buildingAwarded, LocalDateTime now) {
         boolean success = session.getResult() == PlayResult.SUCCESS;
         boolean first = session.getEntryRoute() == EntryRoute.FIRST;
         Clarity clarity = clarityPolicy.clarityOf(userRelic, now);
