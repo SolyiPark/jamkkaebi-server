@@ -268,7 +268,17 @@ FN_SAMPLES = [
     ("selfName", "묘작도에 나오는 고양이가 나야!", "묘작이"), ("selfName", "향산 냄새가 좋아.", "향산이"), ("selfName", "밤바다처럼 반짝여.", "밤바다"),
     ("selfName", "반가워향산이야, 편히 구경해.", "향산이"), ("selfName", "묘작 이 왔어!", "묘작이"), ("selfName", "바다가 반짝여.", "밤바다"),
     ("selfName", "구름이 예뻐.", "구름결"), ("selfName", "말발굽 소리 들려?", "말발굽"),
+    # 2026-12-01 새 4종의 한 글자 것('배'·'볼'·'귀'): 남의 낱말 첫 글자("배려"·"귀여운"·"볼일")는 고치지 않고, 낱말로 끝난 자기 것("네 배가")만 '내'로
+    ("ownShort", "네 배려 덕분에 개운해!", ""), ("ownShort", "그 귀여운 친구가 또 왔네.", ""), ("ownShort", "니 볼일 다 봤어?", ""),
+    ("ownShort", "배려 담아 정성껏 닦아 줬구나.", ""), ("ownShort", "네 배가 볼록해!", ""), ("ownShort", "이 귀는 석류 씨만큼 작아.", ""),
+    ("ownShort", "너의 볼처럼 빨개졌어.", ""), ("ownShort", "석류 정성껏 빚었어.", ""),
+    # 조사 보강·'다리'(같은 꼴 다른 뜻) — 2026-12-01
+    ("ownShort", "네 배부터 볼록해!", ""), ("ownShort", "이 귀까지도 빨개졌어.", ""), ("ownShort", "그 귀요미 친구가 왔어.", ""),
+    ("ownShort", "이 다리 건너자.", ""), ("ownShort", "네 다리 아프지?", ""), ("ownShort", "다리 정성껏 놓았구나.", ""),
+    ("craft", "네 자개부터 닦아 줘.", ""), ("craft", "너의 옻칠에도 무늬가 있어.", ""), ("craft", "이 자개만은 반짝여.", ""),
 ]
+# 새 4종(개굴이·석류동이)의 것 가운데 한 글자 것이 든 목록. C# Program 의 ownShort 와 같다
+OWN_SHORT = ["몸", "모자", "볼", "배", "다리", "석류", "귀", "모습"]
 
 
 def run_fn(kind, line, arg):
@@ -280,6 +290,8 @@ def run_fn(kind, line, arg):
         return run.drop_player_reference(line, arg)
     if kind == "craft":
         return run.fix_craft_spectator(run.fix_own_possessive(line, OWN_THINGS))
+    if kind == "ownShort":
+        return run.fix_own_possessive(line, OWN_SHORT)
     if kind == "incomplete":
         return run.incomplete_ending(line, arg or None) or ""
     if kind == "thirdPerson":

@@ -1080,7 +1080,7 @@ namespace Jamkkaebi.Npc
             }
             foreach (string thing in ownThings)
             {
-                if (string.IsNullOrEmpty(thing) || thing == "몸" || thing == "모습")
+                if (string.IsNullOrEmpty(thing) || thing == "몸" || thing == "모습" || HomonymThings.Contains(thing))
                 {
                     continue;
                 }
@@ -1113,10 +1113,20 @@ namespace Jamkkaebi.Npc
             return null;
         }
 
+        // 자기 것 낱말이 거기서 끝나야 고친다: 바로 뒤가 조사(이·가·을·처럼…)이거나 한글이 아닌 글자·끝. 끝을 보지 않으면 한 글자 것('배'·'귀'·'볼' — 개굴이·석류동이,
+        // 2026-12-01)이 남의 낱말의 첫 글자에 걸려 "네 배려 덕분에"를 "내 배려 덕분에"로, "그 귀여운 친구"를 "내 귀여운 친구"로 뜻을 뒤집었다. run.py 의 OWN_THING_END 와 같다
+        // 조사 뒤에 '도·은·는·만·요'가 하나 더 붙는 꼴("자개까지도", "자개부터는", "자개에도")도 본다. 붙여 쓴 겹낱말("자개빛")은 고치지 않는다 — 다른 낱말일 수 있다.
+        // 다른 뜻이 있는 것(HomonymThings)은 어떤 꼴로도 고치지 않는다
+        private const string OwnThingEnd = "(?=(?:이랑|이야|이나|이든|이라도|이에요|에서|에게|한테|으로|처럼|까지|부터|보다|하고|마저|조차|밖에|마다|만큼|라도|예요|이|가|은|는|을|를|도|의|과|와|랑|만|에|로|야|나|든|께|뿐)?(?:도|은|는|만|요)?(?![가-힣]))";
+
+        // 도깨비의 것이지만 같은 꼴로 다른 뜻이 흔한 낱말 — 개굴이의 '다리'(다리·건너는 다리). "이 다리 건너자"를 "내 다리 건너자"로,
+        // 상대의 다리를 묻는 "네 다리 아프지?"를 "내 다리 아프지?"로 바꾸게 되어 '네'·'그·이·저'·맨 이름 고치기와 주체 검사에서 모두 뺀다 (2026-12-01). run.py 의 HOMONYM_THINGS 와 같다
+        private static readonly HashSet<string> HomonymThings = new HashSet<string> { "다리" };
+
         /// <summary>
         /// 자기 것(ownThings: 자개·옻칠·몸…)을 '네'라고 부르면 '내'로 고친다 ("네 자개는 반짝여" → "내 자개는 반짝여", "너의"→"나의").
         /// 주체를 바꾸지 않는다 — 밤바다가 자기 자개를 "네 자개"라고 했다(2026-11-13). 상대의 것("네 덕분에")은 고치지 않는다.
-        /// run.py 의 fix_own_possessive 와 같다.
+        /// 자기 것 낱말이 거기서 끝날 때만 고친다(OwnThingEnd). run.py 의 fix_own_possessive 와 같다.
         /// </summary>
         public static string FixOwnPossessive(string line, IList<string> ownThings)
         {
@@ -1133,12 +1143,16 @@ namespace Jamkkaebi.Npc
                     var things = new List<string>();
                     foreach (string thing in ownThings)
                     {
-                        if (!string.IsNullOrEmpty(thing))
+                        if (!string.IsNullOrEmpty(thing) && !HomonymThings.Contains(thing))
                         {
                             things.Add(Regex.Escape(thing));
                         }
                     }
-                    rx = new Regex("(?<![가-힣])(네|니|너의)(\\s?)(" + string.Join("|", things.ToArray()) + ")", RegexOptions.CultureInvariant);
+                    if (things.Count == 0)
+                    {
+                        things.Add("(?!)"); // 고칠 것이 없으면 아무것에도 맞지 않는다
+                    }
+                    rx = new Regex("(?<![가-힣])(네|니|너의)(\\s?)(" + string.Join("|", things.ToArray()) + ")" + OwnThingEnd, RegexOptions.CultureInvariant);
                     OwnPossessiveByThings[key] = rx;
                 }
             }
@@ -1148,14 +1162,14 @@ namespace Jamkkaebi.Npc
             var demo = new List<string>();
             foreach (string thing in ownThings)
             {
-                if (!string.IsNullOrEmpty(thing) && thing != "몸" && thing != "모습")
+                if (!string.IsNullOrEmpty(thing) && thing != "몸" && thing != "모습" && !HomonymThings.Contains(thing))
                 {
                     demo.Add(Regex.Escape(thing));
                 }
             }
             if (demo.Count > 0)
             {
-                line = Cached("(?<![가-힣])(?:그|이|저)(\\s?)(" + string.Join("|", demo.ToArray()) + ")").Replace(line, m => "내" + m.Groups[1].Value + m.Groups[2].Value);
+                line = Cached("(?<![가-힣])(?:그|이|저)(\\s?)(" + string.Join("|", demo.ToArray()) + ")" + OwnThingEnd).Replace(line, m => "내" + m.Groups[1].Value + m.Groups[2].Value);
             }
             // 앞에 아무것도 없이 자기 것을 말하며 솜씨를 이야기하면("기억난다, 자개 공들여 만들었다고 자랑했던 일") 자개 주인이 남처럼 들린다 (2026-11-19). 같은 마디에 만든 솜씨 낱말이 있으면 '내'를 붙인다. 주어(자개가·자개는)로 쓴 것은 붙이지 않는다 — 남의 솜씨처럼 말한 "자개가 정성스럽게 만들어졌네"는 고치지 않고 주체 검사가 거른다. run.py 의 fix_own_possessive 와 같다
             if (demo.Count > 0)
@@ -1165,7 +1179,7 @@ namespace Jamkkaebi.Npc
                 {
                     bareThings.Add(Regex.Escape(thing));
                 }
-                Regex bare = Cached("(?<![가-힣])(?<!내 )(?<!나의 )(?<!우리 )(?<!제 )(" + string.Join("|", bareThings.ToArray()) + ")(?![이가은는](?![가-힣]))"
+                Regex bare = Cached("(?<![가-힣])(?<!내 )(?<!나의 )(?<!우리 )(?<!제 )(" + string.Join("|", bareThings.ToArray()) + ")(?![이가은는](?![가-힣]))" + OwnThingEnd
                         + "(?=[^,.!?…~]*?(?:" + CraftWords + "))");
                 line = bare.Replace(line, m => "내 " + m.Groups[1].Value, 1);
             }
@@ -1201,7 +1215,7 @@ namespace Jamkkaebi.Npc
             int first = -1;
             foreach (string thing in ownThings)
             {
-                if (string.IsNullOrEmpty(thing) || thing == "몸" || thing == "모습" || thing == "빛" || thing == "반짝임")
+                if (string.IsNullOrEmpty(thing) || thing == "몸" || thing == "모습" || thing == "빛" || thing == "반짝임" || HomonymThings.Contains(thing))
                 {
                     continue;
                 }
