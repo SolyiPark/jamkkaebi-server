@@ -284,7 +284,7 @@ public class PurificationService {
         BuildingView awarded = completedNow
                 ? buildingAwardService.awardIfEraCompleted(user.getId(), master.getEra(), now)
                 .map(building -> {
-                    session.recordAwardedBuilding(building.master().getId());
+                    session.recordAwardedBuilding(building.master().getId(), building.owned().getLevel());
                     return BuildingView.of(building.master(), building.owned());
                 })
                 .orElse(null)
@@ -320,16 +320,27 @@ public class PurificationService {
         return planned.stepUp();
     }
 
-    // 같은 내용의 재보고. 그 정산이 지급한 건물도 처음 응답처럼 싣는다
+    // 같은 내용의 재보고. 그 정산이 지급한 건물도 처음 응답처럼 싣는다 — 레벨은 지급 때 남긴 값이다(그 뒤에 올렸어도)
     private PurificationResultResponse render(PlaySession session, User user) {
         UserRelic userRelic = userRelicRepository.findById(session.getUserRelicId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.RELIC_NOT_OWNED));
         RelicMaster master = ownership.require(user.getId(), userRelic.getRelicId()).master();
-        BuildingView awarded = session.getAwardedBuildingId() == null ? null
-                : userBuildingRepository.findByUserIdAndBuildingId(user.getId(), session.getAwardedBuildingId())
-                .map(owned -> BuildingView.of(catalog.building(owned.getBuildingId()), owned))
-                .orElse(null);
+        BuildingView awarded = awardedOf(session, user);
         return render(session, userRelic, master, awarded);
+    }
+
+    // 그 정산이 지급한 건물. 레벨은 지급 때 남긴 값이고, 레벨을 남기기 전에 기록한 세션만 지금 레벨로 대신한다
+    private BuildingView awardedOf(PlaySession session, User user) {
+        Integer buildingId = session.getAwardedBuildingId();
+        if (buildingId == null) {
+            return null;
+        }
+        if (session.getAwardedBuildingLevel() != null) {
+            return BuildingView.of(catalog.building(buildingId), session.getAwardedBuildingLevel());
+        }
+        return userBuildingRepository.findByUserIdAndBuildingId(user.getId(), buildingId)
+                .map(owned -> BuildingView.of(catalog.building(buildingId), owned))
+                .orElse(null);
     }
 
     private PurificationResultResponse render(PlaySession session, UserRelic userRelic,

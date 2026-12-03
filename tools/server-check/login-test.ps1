@@ -25,6 +25,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $Server = $Server.TrimEnd('/')
+# ValidateSet 은 대소문자를 가리지 않아 -Provider google 도 받는다. 서버의 AuthProvider 열거형은 대문자라 그대로 보내면 거절된다
+$Provider = $Provider.ToUpperInvariant()
 $results = New-Object System.Collections.Generic.List[object]
 
 # 요청 하나를 보내고 상태 코드·본문(JSON 이면 객체)·걸린 시간을 돌려준다. 4xx/5xx 도 예외 없이 돌려준다.
@@ -40,6 +42,8 @@ function Invoke-Api {
         Headers            = $headers
         UseBasicParsing    = $true
         MaximumRedirection = 0
+        # 연결만 받고 응답이 없을 때 끝없이 기다리지 않게 (5.1 의 기본은 무한). 넘으면 아래 catch 에서 상태 0 으로 남는다
+        TimeoutSec         = 30
     }
     if ($null -ne $Body) {
         $params['ContentType'] = 'application/json; charset=utf-8'

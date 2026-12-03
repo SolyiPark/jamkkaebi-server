@@ -150,6 +150,9 @@ public class FriendRecommendationService {
             List<User> scanned = userRepository.findRecentlyActiveFirst(
                     myId, PageRequest.of(page, CANDIDATE_SCAN_LIMIT));
             open.addAll(openCandidates(scanned, excluded, now, friendCounts));
+            // 쪽마다 따로 조회해 그 사이 접속한 사람은 순서가 바뀌어 다음 쪽에 또 나올 수 있다(READ_COMMITTED).
+            // 한 번 훑은 사람은 다음 쪽에서 빼야 같은 사람을 두 번 뽑지 않는다 — 두 번째 저장이 uk_friend_recommendations_day 에 걸린다
+            scanned.forEach(user -> excluded.add(user.getId()));
             if (scanned.size() < CANDIDATE_SCAN_LIMIT
                     || open.stream().filter(notRecentlyRecommended).count() >= needed) {
                 break;

@@ -2783,6 +2783,17 @@ public static class Program
                 && NpcLineChecks.FixOwnPossessive("네 배마저 볼록해!", frog.ownThings) == "내 배마저 볼록해!"
                 && NpcLineChecks.FixOwnPossessive("그 귀요미 친구가 왔어.", monkey.ownThings) == "그 귀요미 친구가 왔어.",
                 "보강한 조사('부터'·'까지도'·'에도'·'마저') 뒤의 자기 것도 '내'로, '귀요미'는 그대로");
+        // 잡음씨 꼴(인데·라고·이었어요…) 뒤의 자기 것도 고친다 — 끝 검사를 넣으며 "네 자개인데"가 그대로 남았다 (CodeRabbit 리뷰). 남의 낱말("네 배려인데")은 그대로
+        Check(NpcLineChecks.FixOwnPossessive("네 자개인데 정말 반짝여.", night.ownThings) == "내 자개인데 정말 반짝여."
+                && NpcLineChecks.FixOwnPossessive("이 자개라고 자랑했지.", night.ownThings) == "내 자개라고 자랑했지."
+                && NpcLineChecks.FixOwnPossessive("너의 옻칠이었어요.", night.ownThings) == "나의 옻칠이었어요."
+                && NpcLineChecks.FixOwnPossessive("네 자개는 반짝여.", night.ownThings) == "내 자개는 반짝여."
+                && NpcLineChecks.FixOwnPossessive("네 배인데 볼록하지?", frog.ownThings) == "내 배인데 볼록하지?"
+                && NpcLineChecks.FixOwnPossessive("이 귀라서 잘 들려.", monkey.ownThings) == "내 귀라서 잘 들려.",
+                "잡음씨 꼴('인데'·'라고'·'이었어요'·'라서') 뒤의 자기 것도 '내'로");
+        Check(NpcLineChecks.FixOwnPossessive("네 배려인데 고마워.", frog.ownThings) == "네 배려인데 고마워."
+                && NpcLineChecks.FixOwnPossessive("네 배려라고 생각해.", frog.ownThings) == "네 배려라고 생각해.",
+                "잡음씨 꼴이 붙어도 남의 낱말('네 배려인데'·'네 배려라고')은 그대로");
         // '다리'는 건너는 다리·상대의 다리일 수 있어 어떤 꼴로도 고치지 않는다 (개굴이, 2026-12-01)
         Check(NpcLineChecks.FixOwnPossessive("이 다리 건너자.", frog.ownThings) == "이 다리 건너자."
                 && NpcLineChecks.FixOwnPossessive("네 다리 아프지?", frog.ownThings) == "네 다리 아프지?"

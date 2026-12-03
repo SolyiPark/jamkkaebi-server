@@ -3,6 +3,7 @@ package com.example.jamkkaebi.coreloop;
 import com.example.jamkkaebi.purification.domain.SessionStatus;
 import com.example.jamkkaebi.relic.domain.Difficulty;
 import com.example.jamkkaebi.relic.domain.Era;
+import com.example.jamkkaebi.relic.domain.UserBuilding;
 import com.example.jamkkaebi.relic.domain.UserRelic;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -382,6 +383,36 @@ class PurificationSessionTest extends CoreLoopApiTestSupport {
                 .andExpect(jsonPath("$.data.buildingAwarded.era").value("GORYEO"))
                 .andExpect(jsonPath("$.data.buildingAwarded.level").value(1));
         assertThat(userBuildingRepository.findAllByUserId(player.id())).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("건물을 받은 뒤 레벨을 올리고 그 판을 다시 보고해도 받을 때의 레벨(1)을 준다")
+    void 정산_멱등_건물_지급_레벨() throws Exception {
+        Player player = player("건물레벨");
+        List<Integer> goryeo = relicIdsOf(Era.GORYEO);
+        for (int i = 0; i < 2; i++) {
+            give(player, goryeo.get(i));
+            completeFirstPurification(player, goryeo.get(i));
+        }
+        int last = goryeo.get(2);
+        give(player, last);
+        clearPhase(player, last, null);
+        clearPhase(player, last, null);
+        String guard = startPurification(player, last, null);
+        clock.advance(Duration.ofMinutes(1));
+        post(player, "/api/purifications/{token}/result", SUCCESS_BODY, guard)
+                .andExpect(jsonPath("$.data.buildingAwarded.level").value(1));
+
+        // 지급받은 건물을 2레벨로 올린다
+        UserBuilding owned = userBuildingRepository.findAllByUserId(player.id()).get(0);
+        owned.levelUp();
+        userBuildingRepository.save(owned);
+        assertThat(userBuildingRepository.findAllByUserId(player.id()).get(0).getLevel()).isEqualTo(2);
+
+        post(player, "/api/purifications/{token}/result", SUCCESS_BODY, guard)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.buildingAwarded.era").value("GORYEO"))
+                .andExpect(jsonPath("$.data.buildingAwarded.level").value(1));
     }
 
     @Test
