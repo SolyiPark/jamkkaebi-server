@@ -601,12 +601,11 @@ namespace Jamkkaebi.Npc
         // 부탁 낱말(닦·깨워…)만 있으면 "스스로 닦아야 해"(지어낸 설정)도 부탁으로 봤다 (2026-11-17 21:45 시험 S12 #4). 부탁하는 꼴(~줘·~줄래·~달라·~좋겠·~필요…)이 함께 있어야 한다
         private static readonly Regex AskRequestForm = new Regex("줘(?!서)|줄래|주면|줄 수|주길|주렴|주라|달라|부탁|필요|바라|좋겠", RegexOptions.CultureInvariant);
 
-        /// <summary>안부 답하기에서 선명도가 흐려짐·재봉인이면 부탁이 있어야 한다. run.py 의 needs_ask 와 같다.</summary>
+        /// <summary>안부 답하기에서 선명도가 흐려짐·재봉인이면(영문·앞뒤 빈칸도, NpcClarity) 부탁이 있어야 한다. run.py 의 needs_ask 와 같다.</summary>
         public static bool NeedsAsk(ReactionRequest request)
         {
-            string clarity = request.FindFact(NpcFactKeys.Clarity);
             return request.Candidates != null && request.Candidates.Exists(c => c != null && c.ActionId == NpcActions.AnswerStatus)
-                    && (clarity == "흐려짐" || clarity == "재봉인");
+                    && NpcClarity.NeedsCare(request.FindFact(NpcFactKeys.Clarity));
         }
 
         // 흔한 오탈자는 다시 만들지 않고 고친다 ("즐기길 바래"→"즐기길 바라", 2026-11-17 21:09 시험 S05 #1). 그 밖의 오타는 출력 검사(Typo)가 거른다. run.py 의 fix_typos 와 같다

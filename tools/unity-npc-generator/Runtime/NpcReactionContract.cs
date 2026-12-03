@@ -75,6 +75,55 @@ namespace Jamkkaebi.Npc
         public const string Awaken = "awaken";            // 처음 깨어남: 최초 정화(작업대 1~3페이즈)를 마친 도깨비를 전시관에서 처음 탭함 (클라이언트의 감사 대기 표시가 최초 정화일 때)
     }
 
+    /// <summary>
+    /// 선명도 사실(<see cref="NpcFactKeys.Clarity"/>) 값 읽기. 컨텍스트 구성기는 한글(선명·흐려짐·재봉인)로 넣지만, 요청을 직접 만드는 쪽이
+    /// 서버 값(CLEAR·FADED·RESEALED)이나 앞뒤 빈칸이 붙은 값을 넣어도 같게 본다. 선명도로 나누는 판정(정화 부탁 AsksCare, 출력 검사의 부탁 요구,
+    /// 프롬프트의 부탁 앞 문장·할 일, 곁들일 거리)은 모두 여기를 쓴다 — 한 곳만 영문을 읽으면 AsksCare 인데 부탁 없는 SLM 대사가 나온다.
+    /// run.py 의 clarity_of 와 같다.
+    /// </summary>
+    public static class NpcClarity
+    {
+        public const string Clear = "선명";
+        public const string Faded = "흐려짐";
+        public const string Resealed = "재봉인";
+
+        /// <summary>한글 값으로 (앞뒤 빈칸을 떼고, 영문 CLEAR·FADED·RESEALED 는 대소문자 없이 한글로). 모르는 값은 뗀 그대로, null 은 null.</summary>
+        public static string Normalize(string value)
+        {
+            if (value == null)
+            {
+                return null;
+            }
+            string trimmed = value.Trim();
+            switch (trimmed.ToUpperInvariant())
+            {
+                case "CLEAR": return Clear;
+                case "FADED": return Faded;
+                case "RESEALED": return Resealed;
+                default: return trimmed;
+            }
+        }
+
+        /// <summary>관리를 받아야 하는 상태(흐려짐·재봉인)인지.</summary>
+        public static bool NeedsCare(string value)
+        {
+            string clarity = Normalize(value);
+            return clarity == Faded || clarity == Resealed;
+        }
+
+        /// <summary>재봉인인지 (깨워 달라고 부탁한다).</summary>
+        public static bool IsResealed(string value)
+        {
+            return Normalize(value) == Resealed;
+        }
+
+        /// <summary>흐려짐인지 (재봉인은 아니다).</summary>
+        public static bool IsFaded(string value)
+        {
+            return Normalize(value) == Faded;
+        }
+    }
+
     /// <summary>행동 ID. 행동 카탈로그(actions.json)와 같다.</summary>
     public static class NpcActions
     {
@@ -132,23 +181,15 @@ namespace Jamkkaebi.Npc
             return AllMatch(candidates, a => UsesFixedLines(a) || IsSilent(a));
         }
 
-        // 선명도 사실(NpcFactKeys.Clarity)이 흐려짐·재봉인인 값. 컨텍스트 구성기는 한글로 넣고, 서버 값(영문)이 그대로 와도 같게 본다
-        private static readonly string[] FadedClarities = { "FADED", "RESEALED", "흐려짐", "재봉인" };
-
-        /// <summary>선명도 값이 흐려짐·재봉인인지 (FADED · RESEALED · 흐려짐 · 재봉인, 앞뒤 빈칸은 무시).</summary>
-        public static bool IsFadedClarity(string clarity)
-        {
-            return clarity != null && Array.IndexOf(FadedClarities, clarity.Trim()) >= 0;
-        }
-
         /// <summary>
         /// 이 요청에서 이 행동이 정화(관리) 부탁 대사인지: 안부 답하기(answer_status)이고 선명도가 흐려짐·재봉인이다.
         /// <see cref="ReactionResult.AsksCare"/> 가 이 판정이고, 규칙 기반 생성기가 안부 답하기에서 faded 변형을 고르는 것도 이 판정이다 —
-        /// 두 곳이 한 규칙을 쓴다. SLM 의 대사는 출력 검사가 이때 부탁(닦아 줘·관리해 줘…)을 꼭 넣게 한다.
+        /// 두 곳이 한 규칙을 쓴다. SLM 의 대사는 출력 검사가 같은 판정(NpcLineChecks.NeedsAsk → <see cref="NpcClarity.NeedsCare"/>)으로 부탁(닦아 줘·관리해 줘…)을 꼭 넣게 하고,
+        /// 기본 대사의 faded 풀도 모두 부탁을 담는다(Verify 가 NpcLineChecks.HasAsk 로 본다).
         /// </summary>
         public static bool AsksCare(ReactionRequest request, string actionId)
         {
-            return request != null && actionId == AnswerStatus && IsFadedClarity(request.FindFact(NpcFactKeys.Clarity));
+            return request != null && actionId == AnswerStatus && NpcClarity.NeedsCare(request.FindFact(NpcFactKeys.Clarity));
         }
 
         private static bool AllMatch(List<ActionCandidate> candidates, Func<string, bool> test)
@@ -451,7 +492,7 @@ namespace Jamkkaebi.Npc
 
         /// <summary>
         /// Success 일 때, 도깨비가 정화(관리)를 부탁하는 대사인지 (<see cref="NpcActions.AsksCare"/>: 안부 답하기 + 흐려짐·재봉인).
-        /// 예: "조금 흐려졌어요. 관리해 주실래요?". 클라이언트는 이 값으로 시무룩한 애니메이션을 고른다 — 같은 규칙을 따로 판정하지 않는다.
+        /// 예: "조금 흐려졌어요. 관리해 주면 좋겠어요.". 클라이언트는 이 값으로 시무룩한 애니메이션을 고른다 — 같은 규칙을 따로 판정하지 않는다.
         /// 규칙 기반 대사·SLM 대사·미리 만들어 둔 대사·최근 대사를 피해 고른 대사 모두 같은 판정이다
         /// (요청 관리자의 응답 <see cref="NpcResponse.Reaction"/> 은 늘 요청으로 다시 정해 싣는다). Failed 면 false.
         /// </summary>

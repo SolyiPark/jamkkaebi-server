@@ -96,6 +96,16 @@ ACTION_FIELDS = {
 # 관리를 못 받은 상태(선명도가 흐려짐·재봉인)에서는 '관리를 받으면' 칸을 싣지 않는다. 실으면 Mi:dm 이 닦아 주지도 않았는데
 # "닦아 주셔서 감사합니다", "선명해졌어요" 하고 고마워했다(S03 3/3, 2026-11-11 시험)
 UNCARED_CLARITY = {"흐려짐", "재봉인"}
+CLARITY_LABELS = {"CLEAR": "선명", "FADED": "흐려짐", "RESEALED": "재봉인"}
+
+
+def clarity_of(value):
+    """선명도 값을 한글로 (앞뒤 빈칸을 떼고, 영문 CLEAR·FADED·RESEALED 는 대소문자 없이 한글로). 모르는 값은 뗀 그대로, None 은 None.
+    선명도로 나누는 판정은 모두 이것을 쓴다 — 한 곳만 영문을 읽으면 정화 부탁(AsksCare)인데 부탁 없는 대사가 나온다. C# NpcClarity.Normalize 와 같다."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    return CLARITY_LABELS.get(text.upper(), text)
 # AI 로 만들지 않고 정해진 대사를 쓰는 행동. 이야기는 2B 모델이 사실을 지어내거나 빼먹어서, 검수한 이야기 대사
 # 3개(unity-npc-generator/Runtime/Resources/Npc/default_lines.json 의 stories)를 게임이 차례로 꺼내 쓴다. 이 시험기는 건너뛴다.
 FIXED_ACTIONS = {"tell_story"}
@@ -395,7 +405,7 @@ def starter_key(scene):
     if inp == "care":
         return "clear"
     if inp == "ask_status" and any(c["action"] == "answer_status" for c in scene["candidates"]):
-        uncared = any(f["key"] == "clarity" and f["value"] in UNCARED_CLARITY for f in scene["facts"])
+        uncared = any(f["key"] == "clarity" and clarity_of(f["value"]) in UNCARED_CLARITY for f in scene["facts"])
         return "faded" if uncared else "clear"
     return None
 
@@ -509,7 +519,7 @@ def partner_lines(p, scene, variation=0):
     else:
         out = ["지금 상대: 친구(구경만 한다)", address, f"친구를 대할 때: {p['toVisitor']}"]
     wanted = {key for c in scene["candidates"] for key in ACTION_FIELDS.get(c["action"], [])}
-    if any(f["key"] == "clarity" and f["value"] in UNCARED_CLARITY for f in scene["facts"]):
+    if any(f["key"] == "clarity" and clarity_of(f["value"]) in UNCARED_CLARITY for f in scene["facts"]):
         wanted.discard("onCare")
     out += [f"{label}: {p[key]}" for key, label in PERSONA_FIELDS if key in wanted and p.get(key)]
     return out
@@ -608,7 +618,7 @@ ASK_FALLBACKS = ("살살 {v} 줄래?", "시간 되면 {v} 줄래?", "조심조�
 
 
 def ask_fallback(scene, variation):
-    verb = "깨워" if fact_of(scene, "clarity") in ("재봉인", "RESEALED") else "닦아"
+    verb = "깨워" if clarity_of(fact_of(scene, "clarity")) == "재봉인" else "닦아"
     return ASK_FALLBACKS[(variation + scene["relicId"]) % len(ASK_FALLBACKS)].format(v=verb)
 
 
@@ -622,7 +632,7 @@ def ask_prefix(scene, variation):
         return ASK_PREFIXES["days"][pick].format(n=fact_of(scene, "last_care_days_ago"))
     if partly_restored_ask(scene):
         return ASK_PREFIXES["partly"][pick]
-    return ASK_PREFIXES["resealed" if fact_of(scene, "clarity") in ("재봉인", "RESEALED") else "faded"][pick]
+    return ASK_PREFIXES["resealed" if clarity_of(fact_of(scene, "clarity")) == "재봉인" else "faded"][pick]
 
 
 LONG_GAP_DAYS = 7  # C# NpcContextBuilder.LongGapDays
@@ -631,7 +641,7 @@ LONG_GAP_DAYS = 7  # C# NpcContextBuilder.LongGapDays
 def partly_restored_ask(scene):
     """재봉인에서 한 칸 올라 흐려짐이 된 정령의 안부인지 (사실 칸이 흐려짐이고 마지막 관리가 7일 안). 방금 관리받았으므로 아직 덜 나았다고 말한다.
     C# PromptAssembler.PartlyRestoredAsk 와 같다."""
-    if not needs_ask(scene) or fact_of(scene, "clarity") not in ("흐려짐", "FADED"):
+    if not needs_ask(scene) or clarity_of(fact_of(scene, "clarity")) != "흐려짐":
         return False
     days = parse_int(fact_of(scene, "last_care_days_ago"))
     return days is not None and 0 <= days < LONG_GAP_DAYS
@@ -704,7 +714,7 @@ def ask_task(scene, variation):
     """흐려진 안부의 '할 일' 줄. 재봉인은 깨워 달라고, 흐려짐은 닦아 달라고 이어 부탁한다."""
     if ask_variant(scene, variation) is None:
         return None
-    verb = "깨워" if fact_of(scene, "clarity") in ("재봉인", "RESEALED") else "마저 닦아" if partly_restored_ask(scene) else "닦아"
+    verb = "깨워" if clarity_of(fact_of(scene, "clarity")) == "재봉인" else "마저 닦아" if partly_restored_ask(scene) else "닦아"
     return f"이어서 {verb} 달라고 부탁하는 말을 한다"
 
 
@@ -738,7 +748,7 @@ def situation_lines(scene, content, facts_as_sentence, with_memory, variation=0)
             out.append("알고 있는 것: " + owner_to_call(" ".join(f["text"].rstrip(".") + "." for f in facts), call))
         else:
             out.append("알고 있는 것:")
-            out += [f"- {FACT_LABELS.get(f['key'], f['key'])}: {fact_value(f['value'])}" for f in facts]
+            out += [f"- {FACT_LABELS.get(f['key'], f['key'])}: {clarity_of(f['value']) if f['key'] == 'clarity' else fact_value(f['value'])}" for f in facts]
     if with_memory and scene.get("memory"):
         out.append("기억:")
         for m in scene["memory"]:
@@ -758,7 +768,7 @@ def recent_care_task(scene):
     if len(cands) != 1 or cands[0]["action"] != "answer_status" or needs_ask(scene):
         return None
     # '내 몸이 선명하다'고 말하게 하므로 선명하다고 적힌 장면만 (C# 과 같다)
-    if fact_of(scene, "clarity") not in ("선명", "CLEAR"):
+    if clarity_of(fact_of(scene, "clarity")) != "선명":
         return None
     days = fact_of(scene, "last_care_days_ago")
     text = str(days).strip() if days is not None else ""
@@ -2595,7 +2605,7 @@ def has_ask(line):
 def needs_ask(scene):
     """안부 답하기에서 선명도가 흐려짐·재봉인이면 부탁이 있어야 한다. C# NpcLineChecks.NeedsAsk 와 같다."""
     return (any(c["action"] == "answer_status" for c in scene["candidates"])
-            and fact_of(scene, "clarity") in UNCARED_CLARITY)
+            and clarity_of(fact_of(scene, "clarity")) in UNCARED_CLARITY)
 
 
 # 첫 낱말 '개운하게·깨끗하게'(정화 대사, STARTERS clear)는 뒤의 움직임말을 꾸민다 ("개운하게 관리해 줘서 고마워"). 모델이 뒤를 다른 말로 이으면
@@ -2889,7 +2899,7 @@ def ask_fallback_avoiding(scene, variation, prefix, recent, max_len=None):
 
 def ask_fallback_candidates(scene, variation, prefix, recent, max_len=None):
     """ask_fallback_avoiding 이 고를 수 있는 부탁 문장 전부 (고르는 차례대로). C# PromptAssembler.AskFallbackCandidates 와 같다."""
-    verb = "깨워" if fact_of(scene, "clarity") in ("재봉인", "RESEALED") else "닦아"
+    verb = "깨워" if clarity_of(fact_of(scene, "clarity")) == "재봉인" else "닦아"
     start = (variation + scene["relicId"]) % len(ASK_FALLBACKS)
     out = []
     for k in range(len(ASK_FALLBACKS)):
@@ -3102,7 +3112,6 @@ def metric_fields(metrics):
 # 게임의 RuleBasedReactionGenerator 와 같은 기준
 RECENT_CARE_DAYS = 3
 REGULAR_VISITOR_DAYS = 2
-FADED_CLARITIES = {"FADED", "RESEALED", "흐려짐", "재봉인"}
 
 
 def fact_of(scene, key):
@@ -3134,7 +3143,7 @@ def pick_fallback(content, scene, recent):
     kind = ""
     if action == "answer_status":
         clarity, days = fact_of(scene, "clarity"), fact_of(scene, "last_care_days_ago")
-        kind = ("faded" if clarity and clarity.strip() in FADED_CLARITIES
+        kind = ("faded" if clarity_of(clarity) in UNCARED_CLARITY
                 else "recent_care" if days and days.lstrip("-").isdigit() and int(days) <= RECENT_CARE_DAYS else "default")
 
     def find(lines_of, variant_name):

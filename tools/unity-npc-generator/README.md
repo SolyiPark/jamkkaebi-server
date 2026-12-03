@@ -778,11 +778,14 @@ string system = assembler.SystemFor(relicId);   // 그 도깨비의 시스템 �
 
 ### 정화 부탁 대사 (`ReactionResult.AsksCare`, npc-v0.5.0 부터)
 
-`AsksCare` 가 true 면 도깨비가 정화(관리)를 부탁하는 대사다 (예: "조금 흐려졌어요. 관리해 주실래요?"). 전시관 도깨비 상세 화면은 이때만
+`AsksCare` 가 true 면 도깨비가 정화(관리)를 부탁하는 대사다 (예: "조금 흐려졌어요. 관리해 주면 좋겠어요."). 전시관 도깨비 상세 화면은 이때만
 시무룩한 애니메이션(Negative)을 재생한다 — 흐려진 도깨비라도 탭 인사·관리 감사에서는 시무룩하지 않다.
 
-- 판정은 `NpcActions.AsksCare(request, actionId)` 하나다: 행동이 `answer_status` 이고 선명도 사실이 흐려짐·재봉인(`FADED`·`RESEALED`·`흐려짐`·`재봉인`).
+- 판정은 `NpcActions.AsksCare(request, actionId)` 하나다: 행동이 `answer_status` 이고 선명도 사실이 흐려짐·재봉인(`FADED`·`RESEALED`·`흐려짐`·`재봉인`, 앞뒤 빈칸 무시).
   규칙 기반 생성기가 `faded` 변형을 고르는 것도 같은 판정이라, 패키지 규칙이 바뀌어도 둘이 어긋나지 않는다.
+- 선명도 값은 `NpcClarity` 한 곳에서 읽는다(`Normalize`·`NeedsCare`·`IsResealed`·`IsFaded`). 출력 검사의 부탁 요구(`NpcLineChecks.NeedsAsk`), 프롬프트의 부탁 앞 문장·할 일·곁들일 거리도
+  같은 함수를 써서, 요청에 서버 값(`FADED`)이나 빈칸 붙은 값을 넣어도 `AsksCare` 인 SLM 대사에는 늘 부탁이 들어간다. 프롬프트에는 한글 값으로 싣는다.
+- 기본 대사의 `faded` 풀은 모두 부탁을 담는다 — 출력 검사와 같은 기준(`NpcLineChecks.HasAsk`)을 Verify 가 대사마다 본다.
 - **클라이언트는 `answer_status` + 흐려짐·재봉인을 따로 판정하지 않는다.** 이 값을 쓴다.
 - 어느 길로 온 대사든 같다: 규칙 기반(기본 대사), SLM 이 만든 대사(출력 검사가 이때 부탁을 꼭 넣게 한다), 미리 만들어 둔 대사(`NpcLineCache`, 칸 있는 대사 포함),
   최근 대사를 피해 고른 대사. 요청 관리자는 띄울 반응(`NpcResponse.Reaction`)을 내보내기 전에 늘 이 요청으로 다시 정한다(`ReactionResult.WithCareAsk`).
@@ -819,7 +822,7 @@ string system = assembler.SystemFor(relicId);   // 그 도깨비의 시스템 �
 
 - **기본 대사** `Runtime/Resources/Npc/default_lines.json`
   - 도깨비 하나 = `spirits[]` 의 항목 하나. 없는 도깨비는 `fallback`(정중한 해요체)을 쓴다.
-  - 모든 행동에 대사가 있어야 하고(`actions.json` 의 행동마다 — 대사 없는 `struggle_*` 와 페르소나 도깨비의 `tell_story` 는 빼고, `Verify` 가 검사), `answer_status` 는 `faded` · `recent_care` · `default` 셋이 필요하다.
+  - 모든 행동에 대사가 있어야 하고(`actions.json` 의 행동마다 — 대사 없는 `struggle_*` 와 페르소나 도깨비의 `tell_story` 는 빼고, `Verify` 가 검사), `answer_status` 는 `faded` · `recent_care` · `default` 셋이 필요하다. `faded` 대사는 모두 부탁을 담는다("닦아 줄래?"·"관리해 주면 좋겠어요." — 출력 검사의 `HasAsk` 기준, `Verify` 가 검사). 결과가 정화 부탁(`AsksCare`)이라 시무룩한 애니메이션과 함께 나간다.
   - `thank_calm` · `thank_joyful` 은 일반 풀(`""`)과 `partial` 풀이 모두 필요하다(`fallback` 포함). `partial` 은 관리 뒤에도 아직 선명이 아닐 때(보통 난이도로 재봉인 → 흐려짐) 쓰는 감사로, "깨끗해졌네"·"맑아졌어"처럼 다 나았다는 말을 넣지 않는다. 규칙 기반 생성기는 이때 일반 풀로 내려가지 않는다(`Verify` 가 검사).
   - 기준: 30자 안팎(손님 관람 20자 이내), 도깨비 말투 어미 유지, 묘작이는 "좋은 일" 금지(이야기 대사는 예외), 밤바다는 주인에게 시키지 않는다.
   - 끌려갈 때(`struggle_*`)는 기본 대사도 없다(`Verify` 가 풀이 없는지 본다). 모든 기본 대사는 공통 금칙어를 통과해야 한다(`Verify` 가 검사).

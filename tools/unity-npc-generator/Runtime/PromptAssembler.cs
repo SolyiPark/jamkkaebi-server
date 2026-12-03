@@ -344,7 +344,6 @@ namespace Jamkkaebi.Npc
 
         // 관리를 못 받은 상태(선명도가 흐려짐·재봉인)에서는 '관리를 받으면' 칸을 싣지 않는다. 실으면 Mi:dm 이 닦아 주지도 않았는데
         // "닦아 주셔서 감사합니다" 하고 고마워했다 (run.py 의 UNCARED_CLARITY)
-        private static readonly HashSet<string> UncaredClarity = new HashSet<string> { "흐려짐", "재봉인" };
 
         // 영어 키만 주면 작은 모델이 방문 횟수 같은 사실을 놓친다
         private static readonly Dictionary<string, string> FactLabels = new Dictionary<string, string>
@@ -539,7 +538,7 @@ namespace Jamkkaebi.Npc
                 }
             }
             if (request.Facts != null
-                    && request.Facts.Any(f => f != null && f.Key == NpcFactKeys.Clarity && UncaredClarity.Contains(f.Value ?? "")))
+                    && request.Facts.Any(f => f != null && f.Key == NpcFactKeys.Clarity && NpcClarity.NeedsCare(f.Value)))
             {
                 wanted.Remove("onCare");
             }
@@ -587,7 +586,7 @@ namespace Jamkkaebi.Npc
                     {
                         return null;
                     }
-                    return UncaredClarity.Contains(request.FindFact(NpcFactKeys.Clarity) ?? "") ? "faded" : "clear";
+                    return NpcClarity.NeedsCare(request.FindFact(NpcFactKeys.Clarity)) ? "faded" : "clear";
                 default: return null;
             }
         }
@@ -652,8 +651,7 @@ namespace Jamkkaebi.Npc
             {
                 return pick == 0 ? "아직 몸이 좀 흐려." : "아직 다 맑아지지 않았어.";
             }
-            string clarity = request.FindFact(NpcFactKeys.Clarity);
-            bool resealed = clarity == "재봉인" || clarity == "RESEALED";
+            bool resealed = NpcClarity.IsResealed(request.FindFact(NpcFactKeys.Clarity));
             return resealed ? (pick == 0 ? "몸이 흐려지다 못해 봉인됐어." : "다시 봉인될 만큼 흐려졌어.") : (pick == 0 ? "몸이 흐려졌어." : "몸이 많이 흐려졌어.");
         }
 
@@ -667,9 +665,8 @@ namespace Jamkkaebi.Npc
             {
                 return false;
             }
-            string clarity = request.FindFact(NpcFactKeys.Clarity);
             int days;
-            return (clarity == "흐려짐" || clarity == "FADED")
+            return NpcClarity.IsFaded(request.FindFact(NpcFactKeys.Clarity))
                     && int.TryParse(request.FindFact(NpcFactKeys.LastCareDaysAgo), out days) && days >= 0 && days < NpcContextBuilder.LongGapDays;
         }
 
@@ -806,8 +803,7 @@ namespace Jamkkaebi.Npc
             {
                 return null;
             }
-            string clarity = request.FindFact(NpcFactKeys.Clarity);
-            return "이어서 " + (clarity == "재봉인" || clarity == "RESEALED" ? "깨워" : PartlyRestoredAsk(request) ? "마저 닦아" : "닦아") + " 달라고 부탁하는 말을 한다";
+            return "이어서 " + (NpcClarity.IsResealed(request.FindFact(NpcFactKeys.Clarity)) ? "깨워" : PartlyRestoredAsk(request) ? "마저 닦아" : "닦아") + " 달라고 부탁하는 말을 한다";
         }
 
         /// <summary>
@@ -824,8 +820,7 @@ namespace Jamkkaebi.Npc
                 return null;
             }
             // '내 몸이 선명하다'고 말하게 하므로 선명하다고 적힌 요청만 (선명도를 모르면 지어내지 않게 행동의 뜻을 쓴다)
-            string clarity = request.FindFact(NpcFactKeys.Clarity);
-            if (clarity != "선명" && clarity != "CLEAR")
+            if (NpcClarity.Normalize(request.FindFact(NpcFactKeys.Clarity)) != NpcClarity.Clear)
             {
                 return null;
             }
@@ -860,8 +855,7 @@ namespace Jamkkaebi.Npc
         public static List<string> AskFallbackCandidates(ReactionRequest request, string linePrefix, IEnumerable<string> recent, int maxLength)
         {
             var candidates = new List<string>();
-            string clarity = request.FindFact(NpcFactKeys.Clarity);
-            string verb = clarity == "재봉인" || clarity == "RESEALED" ? "깨워" : "닦아";
+            string verb = NpcClarity.IsResealed(request.FindFact(NpcFactKeys.Clarity)) ? "깨워" : "닦아";
             int n = AskFallbacks.Length;
             int start = (((request.Variation + request.RelicId) % n) + n) % n;
             for (int k = 0; k < n; k++)
@@ -878,8 +872,7 @@ namespace Jamkkaebi.Npc
 
         public static string AskFallback(ReactionRequest request)
         {
-            string clarity = request.FindFact(NpcFactKeys.Clarity);
-            string verb = clarity == "재봉인" || clarity == "RESEALED" ? "깨워" : "닦아";
+            string verb = NpcClarity.IsResealed(request.FindFact(NpcFactKeys.Clarity)) ? "깨워" : "닦아";
             int n = AskFallbacks.Length;
             return AskFallbacks[(((request.Variation + request.RelicId) % n) + n) % n].Replace("{v}", verb);
         }
@@ -934,7 +927,9 @@ namespace Jamkkaebi.Npc
                 lines.Add("알고 있는 것:");
                 foreach (Fact fact in facts)
                 {
-                    lines.Add("- " + Label(FactLabels, fact.Key) + ": " + (fact.Value ?? ""));
+                    // 선명도는 한글 값으로 싣는다 — 요청을 직접 만들며 서버 값(FADED)을 넣어도 작은 모델이 뜻을 놓치지 않게 (NpcClarity)
+                    string value = fact.Key == NpcFactKeys.Clarity ? NpcClarity.Normalize(fact.Value) : fact.Value;
+                    lines.Add("- " + Label(FactLabels, fact.Key) + ": " + (value ?? ""));
                 }
             }
 

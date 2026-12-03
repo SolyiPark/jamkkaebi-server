@@ -8755,9 +8755,22 @@ public static class Program
                 && !NpcActions.AsksCare(askRecent, NpcActions.AnswerStatus) && !NpcActions.AsksCare(askClear, NpcActions.AnswerStatus)
                 && !NpcActions.AsksCare(askFaded, NpcActions.Greet) && !NpcActions.AsksCare(null, NpcActions.AnswerStatus),
                 "정화 부탁 판정: 안부 답하기 + 흐려짐·재봉인일 때만");
-        Check(NpcActions.IsFadedClarity("FADED") && NpcActions.IsFadedClarity(" RESEALED ") && NpcActions.IsFadedClarity("흐려짐") && NpcActions.IsFadedClarity("재봉인")
-                && !NpcActions.IsFadedClarity("CLEAR") && !NpcActions.IsFadedClarity("선명") && !NpcActions.IsFadedClarity(null),
-                "흐려짐·재봉인 값: 영문·한글 모두");
+        Check(NpcClarity.NeedsCare("FADED") && NpcClarity.NeedsCare(" RESEALED ") && NpcClarity.NeedsCare("faded") && NpcClarity.NeedsCare("흐려짐") && NpcClarity.NeedsCare(" 재봉인")
+                && !NpcClarity.NeedsCare("CLEAR") && !NpcClarity.NeedsCare("선명") && !NpcClarity.NeedsCare(null) && !NpcClarity.NeedsCare(""),
+                "흐려짐·재봉인 값: 영문·한글·앞뒤 빈칸 모두");
+        Check(NpcClarity.Normalize(" clear ") == NpcClarity.Clear && NpcClarity.IsResealed("RESEALED ") && !NpcClarity.IsResealed("흐려짐")
+                && NpcClarity.IsFaded(" FADED") && !NpcClarity.IsFaded("재봉인") && NpcClarity.Normalize("모름 ") == "모름" && NpcClarity.Normalize(null) == null,
+                "선명도 값 정규화 (재봉인·흐려짐 구분)");
+        foreach (SpiritLines spirit in lines.spirits.Concat(new[] { lines.fallback }))
+        {
+            List<string> faded = spirit.FindLines(NpcActions.AnswerStatus, RuleBasedReactionGenerator.FadedStatusVariant) ?? new List<string>();
+            foreach (string line in faded)
+            {
+                // 이 풀의 대사는 늘 AsksCare 로 나간다 — 출력 검사가 SLM 대사에 요구하는 것과 같은 기준으로 부탁이 있어야 한다
+                Check(NpcLineChecks.HasAsk(line), "faded 기본 대사에 부탁이 있음 (" + (spirit == lines.fallback ? "fallback" : spirit.relicId.ToString()) + "): " + line);
+            }
+            Check(faded.Count > 0, "faded 기본 대사가 있음 (" + (spirit == lines.fallback ? "fallback" : spirit.relicId.ToString()) + ")");
+        }
 
         // 2) 규칙 기반: faded 풀의 대사일 때만 AsksCare. 흐려진 도깨비라도 인사·관리 감사는 아니다
         ReactionResult ruleFaded = rule.Generate(askFaded, CancellationToken.None);
@@ -8800,6 +8813,35 @@ public static class Program
         backend.Reply = Out("greet", "player", "왔구나, 반가워!");
         ReactionResult slmTap = Run(slm, builder.Build(Owner(8, NpcInputs.Tap, "FADED", 9)).Request);
         Check(slmTap.IsSuccess && !slmTap.AsksCare, "SLM: 흐려진 도깨비의 탭 인사는 AsksCare 아님 ← " + slmTap.Line + " " + slmTap.FailDetail);
+
+        // 3-2) 요청을 직접 만들며 서버 값(영문)·빈칸 붙은 값을 넣어도 SLM 쪽 판정(부탁 요구·앞 문장·할 일·프롬프트)이 한글 값과 같다 —
+        // 한 곳만 영문을 읽으면 AsksCare 인데 부탁 없는 SLM 대사가 나온다
+        foreach (string[] pair in new[] { new[] { "FADED", " FADED " }, new[] { "RESEALED", "resealed" }, new[] { "FADED", "흐려짐 " } })
+        {
+            NpcContextInput input = Owner(8, NpcInputs.AskStatus, pair[0], 9);
+            ReactionRequest korean = builder.Build(input).Request;
+            ReactionRequest raw = builder.Build(input).Request;
+            raw.Facts[raw.Facts.FindIndex(f => f.Key == NpcFactKeys.Clarity)] = new Fact(NpcFactKeys.Clarity, pair[1]);
+            raw.Variation = korean.Variation;   // 구성기는 요청마다 곁들일 거리 번호를 바꾼다 — 선명도 값만 다르게
+            NpcPrompt koreanPrompt = assembler.Build(korean);
+            NpcPrompt rawPrompt = assembler.Build(raw);
+            Check(NpcLineChecks.NeedsAsk(raw) && NpcActions.AsksCare(raw, NpcActions.AnswerStatus) && PromptAssembler.AskTask(raw) == PromptAssembler.AskTask(korean)
+                    && PromptAssembler.AskPrefixes(raw).SequenceEqual(PromptAssembler.AskPrefixes(korean)) && PromptAssembler.AskFallback(raw) == PromptAssembler.AskFallback(korean)
+                    && PromptAssembler.FlavorKey(raw) == PromptAssembler.FlavorKey(korean) && rawPrompt.System == koreanPrompt.System && rawPrompt.User == koreanPrompt.User,
+                    "선명도 '" + pair[1] + "' 도 한글 값과 같은 부탁 요구·할 일·프롬프트 ← " + (rawPrompt.User == koreanPrompt.User ? "" : rawPrompt.User + " ≠ " + koreanPrompt.User));
+            // 모델이 부탁을 빼먹어도 결과가 AsksCare 면 대사에 부탁이 있다 (코드가 부탁 문장을 채우거나 거른다)
+            backend.Reply = Out("answer_status", "player", "오늘은 그냥 그래.");
+            ReactionResult noAsk = Run(slm, raw);
+            Check(!noAsk.IsSuccess || (noAsk.AsksCare && NpcLineChecks.HasAsk(noAsk.Line)),
+                    "선명도 '" + pair[1] + "': 부탁 없는 모델 대사는 부탁을 채우거나 거름 ← " + noAsk.Line + " " + noAsk.FailReason + " " + noAsk.FailDetail);
+        }
+        ReactionRequest clearRaw = builder.Build(Owner(8, NpcInputs.AskStatus, "CLEAR", 2)).Request;
+        ReactionRequest clearKorean = builder.Build(Owner(8, NpcInputs.AskStatus, "CLEAR", 2)).Request;
+        clearRaw.Facts[clearRaw.Facts.FindIndex(f => f.Key == NpcFactKeys.Clarity)] = new Fact(NpcFactKeys.Clarity, "CLEAR ");
+        clearRaw.Variation = clearKorean.Variation;
+        Check(!NpcLineChecks.NeedsAsk(clearRaw) && PromptAssembler.RecentCareTask(clearRaw) != null && PromptAssembler.RecentCareTask(clearRaw) == PromptAssembler.RecentCareTask(clearKorean)
+                && assembler.Build(clearRaw).User == assembler.Build(clearKorean).User,
+                "선명도 'CLEAR ' 도 한글 '선명'과 같은 프롬프트 (부탁 요구 없음, 최근 관리 할 일 그대로)");
 
         // 4) 요청 관리자: SLM·기본 대사·미리 만들어 둔 대사(보통·칸 있는) 모두. 보관함의 결과는 AsksCare 없이 넣는다(견본으로 만든 결과) —
         // 꺼낼 때 지금 요청으로 다시 정해야 한다

@@ -1055,16 +1055,10 @@ namespace Jamkkaebi.Npc
             }
         }
 
-        // 영어 값만 주면 작은 모델이 뜻을 놓친다. 프롬프트에는 한국어 값으로 넣는다 (규칙 기반 생성기는 둘 다 읽는다)
+        // 영어 값만 주면 작은 모델이 뜻을 놓친다. 프롬프트에는 한국어 값으로 넣는다 (선명도를 읽는 판정은 모두 NpcClarity 로 둘 다 읽는다)
         private static string ClarityLabel(string clarity)
         {
-            switch (clarity)
-            {
-                case "CLEAR": return "선명";
-                case "FADED": return "흐려짐";
-                case "RESEALED": return "재봉인";
-                default: return clarity;
-            }
+            return NpcClarity.Normalize(clarity);
         }
 
         private static string AwakeningLabel(string stage)

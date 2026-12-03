@@ -15,7 +15,7 @@
       ],
       "pools": [
         { "actionId": "greet", "variant": "", "lines": ["어흠, 왔구나.", "어흠, 왔네? 기다렸어.", "별일 없었지? 내가 다 살피고 있었어.", "어흠, 마침 순찰 중이었어.", "수상한 낌새는 없었어. 반가워!", "어흠, 반가워. 내가 지키고 있었지."] },
-        { "actionId": "answer_status", "variant": "faded", "lines": ["어흠, 몸이 좀 흐려졌어. 닦아 줄래?", "흐려져서 체면이 말이 아니야."] },
+        { "actionId": "answer_status", "variant": "faded", "lines": ["어흠, 몸이 좀 흐려졌어. 닦아 줄래?", "흐려져서 체면이 말이 아니야. 좀 닦아 줘."] },
         { "actionId": "answer_status", "variant": "recent_care", "lines": ["지난번에 닦아 준 덕에 멀쩡해.", "요전에 관리해 줘서 아주 선명해."] },
         { "actionId": "answer_status", "variant": "default", "lines": ["어흠, 나는 별일 없어.", "수상한 건 하나도 없었어."] },
         { "actionId": "recall_talk", "variant": "", "lines": ["지난번 일은 장부에 적어 뒀어.", "그때 일, 나는 안 잊었어."] },
@@ -47,7 +47,7 @@
       ],
       "pools": [
         { "actionId": "greet", "variant": "", "lines": ["어머, 왔구나.", "호호, 어서 와. 보고 싶었어.", "호호, 반가워. 편히 앉아.", "어머, 와 줬구나. 고마워.", "호호, 향이 먼저 알아챘어."] },
-        { "actionId": "answer_status", "variant": "faded", "lines": ["어머, 향이 좀 흐려졌어. 손 봐 줄래?", "몸이 흐려졌네. 살살 닦아 주면 좋겠어."] },
+        { "actionId": "answer_status", "variant": "faded", "lines": ["어머, 향이 좀 흐려졌어. 닦아 줄래?", "몸이 흐려졌네. 살살 닦아 주면 좋겠어."] },
         { "actionId": "answer_status", "variant": "recent_care", "lines": ["요전에 닦아 준 덕에 향이 맑아.", "호호, 지난번 손길 덕에 개운해."] },
         { "actionId": "answer_status", "variant": "default", "lines": ["호호, 별일 없어.", "오늘도 포근하고 고요해."] },
         { "actionId": "recall_talk", "variant": "", "lines": ["어머, 그때 일이 떠오르네.", "지난번 이야기, 아직 기억하고 있어."] },
@@ -111,7 +111,7 @@
       ],
       "pools": [
         { "actionId": "greet", "variant": "", "lines": ["…왔어?", "왔구나. 잘 왔어.", "…왔네. 반가워.", "…와 줬구나. 고마워.", "…마침 생각하고 있었어."] },
-        { "actionId": "answer_status", "variant": "faded", "lines": ["좀 흐려졌어. 시간 되면 손봐 줘.", "...닦아 주면 좋고."] },
+        { "actionId": "answer_status", "variant": "faded", "lines": ["좀 흐려졌어. 시간 되면 닦아 줘.", "...닦아 주면 좋고."] },
         { "actionId": "answer_status", "variant": "recent_care", "lines": ["…지난번에 닦아 줘서 아직 괜찮아.", "…요전에 손봐 준 거, 아직 반짝여."] },
         { "actionId": "answer_status", "variant": "default", "lines": ["…별일 없어.", "자개도 멀쩡해. 걱정 마."] },
         { "actionId": "recall_talk", "variant": "", "lines": ["그 자개 얘기, 기억하지?", "저번에 한 얘기, 잊진 않았어."] },
@@ -302,7 +302,7 @@
     "stories": [],
     "pools": [
       { "actionId": "greet", "variant": "", "lines": ["반가워요.", "어서 오세요."] },
-      { "actionId": "answer_status", "variant": "faded", "lines": ["조금 흐려졌어요. 관리해 주실래요?"] },
+      { "actionId": "answer_status", "variant": "faded", "lines": ["조금 흐려졌어요. 관리해 주면 좋겠어요."] },
       { "actionId": "answer_status", "variant": "recent_care", "lines": ["지난번 관리 덕분에 괜찮아요."] },
       { "actionId": "answer_status", "variant": "default", "lines": ["저는 잘 지내요."] },
       { "actionId": "recall_talk", "variant": "", "lines": ["지난번 일, 기억하고 있어요."] },
