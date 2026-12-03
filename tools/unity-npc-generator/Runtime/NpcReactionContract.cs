@@ -132,6 +132,25 @@ namespace Jamkkaebi.Npc
             return AllMatch(candidates, a => UsesFixedLines(a) || IsSilent(a));
         }
 
+        // 선명도 사실(NpcFactKeys.Clarity)이 흐려짐·재봉인인 값. 컨텍스트 구성기는 한글로 넣고, 서버 값(영문)이 그대로 와도 같게 본다
+        private static readonly string[] FadedClarities = { "FADED", "RESEALED", "흐려짐", "재봉인" };
+
+        /// <summary>선명도 값이 흐려짐·재봉인인지 (FADED · RESEALED · 흐려짐 · 재봉인, 앞뒤 빈칸은 무시).</summary>
+        public static bool IsFadedClarity(string clarity)
+        {
+            return clarity != null && Array.IndexOf(FadedClarities, clarity.Trim()) >= 0;
+        }
+
+        /// <summary>
+        /// 이 요청에서 이 행동이 정화(관리) 부탁 대사인지: 안부 답하기(answer_status)이고 선명도가 흐려짐·재봉인이다.
+        /// <see cref="ReactionResult.AsksCare"/> 가 이 판정이고, 규칙 기반 생성기가 안부 답하기에서 faded 변형을 고르는 것도 이 판정이다 —
+        /// 두 곳이 한 규칙을 쓴다. SLM 의 대사는 출력 검사가 이때 부탁(닦아 줘·관리해 줘…)을 꼭 넣게 한다.
+        /// </summary>
+        public static bool AsksCare(ReactionRequest request, string actionId)
+        {
+            return request != null && actionId == AnswerStatus && IsFadedClarity(request.FindFact(NpcFactKeys.Clarity));
+        }
+
         private static bool AllMatch(List<ActionCandidate> candidates, Func<string, bool> test)
         {
             if (candidates == null || candidates.Count == 0)
@@ -430,6 +449,14 @@ namespace Jamkkaebi.Npc
         /// <summary>Success 일 때 사람이 읽는 메모 (예: "긴 대사를 문장 단위로 잘라 씀 (52자 → 18자)"). 로그와 평가용. 없으면 null.</summary>
         public string Note { get; private set; }
 
+        /// <summary>
+        /// Success 일 때, 도깨비가 정화(관리)를 부탁하는 대사인지 (<see cref="NpcActions.AsksCare"/>: 안부 답하기 + 흐려짐·재봉인).
+        /// 예: "조금 흐려졌어요. 관리해 주실래요?". 클라이언트는 이 값으로 시무룩한 애니메이션을 고른다 — 같은 규칙을 따로 판정하지 않는다.
+        /// 규칙 기반 대사·SLM 대사·미리 만들어 둔 대사·최근 대사를 피해 고른 대사 모두 같은 판정이다
+        /// (요청 관리자의 응답 <see cref="NpcResponse.Reaction"/> 은 늘 요청으로 다시 정해 싣는다). Failed 면 false.
+        /// </summary>
+        public bool AsksCare { get; private set; }
+
         public bool IsSuccess
         {
             get { return Status == ReactionStatus.Success; }
@@ -461,6 +488,22 @@ namespace Jamkkaebi.Npc
                 FailDetail = detail,
                 Source = source
             };
+        }
+
+        /// <summary>
+        /// <see cref="AsksCare"/> 를 이 요청으로 정한 결과 (나머지 값은 그대로). 생성기와 요청 관리자가 결과를 내보내기 전에 부른다 —
+        /// 보관함에서 꺼낸 대사처럼 다른 요청으로 만든 결과도 지금 요청으로 다시 정한다.
+        /// </summary>
+        public ReactionResult WithCareAsk(ReactionRequest request)
+        {
+            bool asks = IsSuccess && NpcActions.AsksCare(request, ActionId);
+            if (asks == AsksCare)
+            {
+                return this;
+            }
+            var copy = (ReactionResult)MemberwiseClone();
+            copy.AsksCare = asks;
+            return copy;
         }
 
         /// <summary>

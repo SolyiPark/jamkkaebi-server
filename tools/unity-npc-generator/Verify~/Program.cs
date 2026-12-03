@@ -106,6 +106,7 @@ public static class Program
         CheckAwaken(forbidden, personas, actions, lines);
         CheckPersonaStarters(forbidden, personas, lines, expectedPath);
         CheckSelfEmotion(forbidden, personas, actions, expectedPath);
+        CheckCareAsk(forbidden, personas, actions, lines);
         if (args.Length > 3 && args[3] == "--live-store")
         {
             int liveRepeat;
@@ -8654,6 +8655,105 @@ public static class Program
     private static string Out(string action, string target, string line)
     {
         return "{\"action\":\"" + action + "\",\"target\":\"" + target + "\",\"line\":\"" + line + "\"}";
+    }
+
+    // 정화(관리) 부탁 대사 구분 (ReactionResult.AsksCare): 클라이언트가 이 값일 때만 시무룩한 애니메이션을 재생한다.
+    // 규칙 기반·SLM·미리 만들어 둔 대사(보통·칸 있는)·최근 대사를 피해 고른 대사가 모두 같은 판정(안부 답하기 + 흐려짐·재봉인)이어야 한다
+    private static void CheckCareAsk(ForbiddenCatalog forbidden, PersonaCatalog personas, ActionCatalog actions, DefaultLineCatalog lines)
+    {
+        Console.WriteLine("=== 정화 부탁 대사 구분 (AsksCare) ===");
+        var builder = new NpcContextBuilder(personas);
+        var rule = new RuleBasedReactionGenerator(lines, new Random(7));
+        ReactionRequest askFaded = builder.Build(Owner(8, NpcInputs.AskStatus, "FADED", 9)).Request;
+        ReactionRequest askResealed = builder.Build(Owner(8, NpcInputs.AskStatus, "RESEALED", 16)).Request;
+        ReactionRequest askRecent = builder.Build(Owner(8, NpcInputs.AskStatus, "CLEAR", 2)).Request;
+        ReactionRequest askClear = builder.Build(Owner(8, NpcInputs.AskStatus, "CLEAR", 5)).Request;
+        ReactionRequest tapFaded = builder.Build(Owner(8, NpcInputs.Tap, "FADED", 9)).Request;
+        NpcContextInput careInput = Owner(8, NpcInputs.Care, "RESEALED", 16);
+        careInput.ClarityAfterCare = "FADED";
+        ReactionRequest careResealed = builder.Build(careInput).Request;
+
+        // 1) 판정: 안부 답하기 + 흐려짐·재봉인만 (서버 값 영문도 같게)
+        Check(NpcActions.AsksCare(askFaded, NpcActions.AnswerStatus) && NpcActions.AsksCare(askResealed, NpcActions.AnswerStatus)
+                && !NpcActions.AsksCare(askRecent, NpcActions.AnswerStatus) && !NpcActions.AsksCare(askClear, NpcActions.AnswerStatus)
+                && !NpcActions.AsksCare(askFaded, NpcActions.Greet) && !NpcActions.AsksCare(null, NpcActions.AnswerStatus),
+                "정화 부탁 판정: 안부 답하기 + 흐려짐·재봉인일 때만");
+        Check(NpcActions.IsFadedClarity("FADED") && NpcActions.IsFadedClarity(" RESEALED ") && NpcActions.IsFadedClarity("흐려짐") && NpcActions.IsFadedClarity("재봉인")
+                && !NpcActions.IsFadedClarity("CLEAR") && !NpcActions.IsFadedClarity("선명") && !NpcActions.IsFadedClarity(null),
+                "흐려짐·재봉인 값: 영문·한글 모두");
+
+        // 2) 규칙 기반: faded 풀의 대사일 때만 AsksCare. 흐려진 도깨비라도 인사·관리 감사는 아니다
+        ReactionResult ruleFaded = rule.Generate(askFaded, CancellationToken.None);
+        ReactionResult ruleResealed = rule.Generate(askResealed, CancellationToken.None);
+        List<string> fadedPool = lines.Find(8).FindLines(NpcActions.AnswerStatus, RuleBasedReactionGenerator.FadedStatusVariant);
+        Check(ruleFaded.IsSuccess && ruleFaded.AsksCare && fadedPool.Contains(ruleFaded.Line) && ruleResealed.AsksCare && fadedPool.Contains(ruleResealed.Line),
+                "규칙 기반: 흐려짐·재봉인 안부는 faded 대사이고 AsksCare ← " + ruleFaded.Line);
+        ReactionResult ruleRecent = rule.Generate(askRecent, CancellationToken.None);
+        ReactionResult ruleClear = rule.Generate(askClear, CancellationToken.None);
+        ReactionResult ruleTap = rule.Generate(tapFaded, CancellationToken.None);
+        ReactionResult ruleCare = rule.Generate(careResealed, CancellationToken.None);
+        Check(ruleRecent.IsSuccess && !ruleRecent.AsksCare && ruleClear.IsSuccess && !ruleClear.AsksCare,
+                "규칙 기반: 선명한 안부(최근 관리·평소)는 AsksCare 아님");
+        Check(ruleTap.IsSuccess && !ruleTap.AsksCare && ruleCare.IsSuccess && !ruleCare.AsksCare,
+                "규칙 기반: 흐려진 도깨비라도 탭 인사·관리 감사는 AsksCare 아님 ← " + ruleTap.ActionId + " / " + ruleCare.ActionId);
+        Check(!ReactionResult.Failed("x", FailReason.Error, ReactionSource.Rule).WithCareAsk(askFaded).AsksCare, "실패 결과는 AsksCare 아님");
+        // 최근 대사를 피하는 길: faded 대사를 모두 최근에 띄웠어도(피할 수 없어 겹치는 것을 쓴다) 부탁 대사이고 AsksCare
+        ReactionRequest askFadedRecent = builder.Build(Owner(8, NpcInputs.AskStatus, "FADED", 9)).Request;
+        askFadedRecent.RecentLines = new List<string>(fadedPool);
+        ReactionResult ruleAvoid = rule.Generate(askFadedRecent, CancellationToken.None);
+        Check(ruleAvoid.AsksCare && fadedPool.Contains(ruleAvoid.Line), "규칙 기반: 최근 대사를 피하는 중에도 faded 대사이고 AsksCare ← " + ruleAvoid.Line);
+        // faded 풀이 없는 도깨비는 평소 안부 풀이 아니라 fallback 의 faded 풀로 — AsksCare 인데 부탁이 없는 대사가 되지 않게
+        var noFaded = Json.Deserialize<DefaultLineCatalog>(Json.Serialize(lines));
+        noFaded.Find(8).pools.RemoveAll(pool => pool.actionId == NpcActions.AnswerStatus && pool.variant == RuleBasedReactionGenerator.FadedStatusVariant);
+        noFaded.Find(8).pools.Add(new LinePool { actionId = NpcActions.AnswerStatus, variant = "", lines = new List<string> { "나는 잘 지내." } });
+        ReactionResult borrowed = new RuleBasedReactionGenerator(noFaded, new Random(7)).Generate(askFaded, CancellationToken.None);
+        Check(borrowed.AsksCare && lines.fallback.FindLines(NpcActions.AnswerStatus, RuleBasedReactionGenerator.FadedStatusVariant).Contains(borrowed.Line),
+                "faded 풀이 없으면 fallback 의 faded 대사 (일반·평소 안부 풀로 내려가지 않음) ← " + borrowed.Line);
+
+        // 3) SLM: 흐려진 안부는 출력 검사가 부탁을 꼭 넣게 하고, 결과는 AsksCare
+        var filter = new NpcLineFilter(forbidden);
+        var validator = new NpcOutputValidator(filter, personas);
+        var assembler = new PromptAssembler(personas, actions);
+        var backend = new FakeBackend { Reply = Out("answer_status", "player", "시간 되면 닦아 줄래?") };
+        var slm = new SlmReactionGenerator(backend, assembler, validator);
+        slm.LoadAsync(CancellationToken.None).Wait();
+        ReactionResult slmFaded = Run(slm, builder.Build(Owner(8, NpcInputs.AskStatus, "FADED", 9)).Request);
+        Check(slmFaded.IsSuccess && slmFaded.Source == ReactionSource.Slm && slmFaded.AsksCare,
+                "SLM: 흐려진 안부 대사는 AsksCare ← " + slmFaded.Line + " " + slmFaded.FailReason + " " + slmFaded.FailDetail);
+        backend.Reply = Out("greet", "player", "왔구나, 반가워!");
+        ReactionResult slmTap = Run(slm, builder.Build(Owner(8, NpcInputs.Tap, "FADED", 9)).Request);
+        Check(slmTap.IsSuccess && !slmTap.AsksCare, "SLM: 흐려진 도깨비의 탭 인사는 AsksCare 아님 ← " + slmTap.Line + " " + slmTap.FailDetail);
+
+        // 4) 요청 관리자: SLM·기본 대사·미리 만들어 둔 대사(보통·칸 있는) 모두. 보관함의 결과는 AsksCare 없이 넣는다(견본으로 만든 결과) —
+        // 꺼낼 때 지금 요청으로 다시 정해야 한다
+        var manager = new NpcRequestManager(slm, rule) { SlmTimeout = TimeSpan.FromSeconds(5), RecentLineCount = 0 };
+        backend.Reply = Out("answer_status", "player", "시간 되면 닦아 줄래?");
+        NpcResponse viaSlm = Ask(manager, builder.Build(Owner(8, NpcInputs.AskStatus, "FADED", 9)).Request);
+        Check(viaSlm.ShouldShow && !viaSlm.UsedFallback && viaSlm.Reaction.AsksCare, "요청 관리자 SLM 길: AsksCare ← " + viaSlm.Note);
+        manager.SlmEnabled = false;
+        NpcResponse viaRule = Ask(manager, builder.Build(Owner(8, NpcInputs.AskStatus, "RESEALED", 16)).Request);
+        NpcResponse ruleTapResponse = Ask(manager, builder.Build(Owner(8, NpcInputs.Tap, "RESEALED", 16)).Request);
+        Check(viaRule.ShouldShow && viaRule.UsedFallback && viaRule.Reaction.AsksCare && !ruleTapResponse.Reaction.AsksCare,
+                "요청 관리자 기본 대사 길: 안부는 AsksCare, 탭 인사는 아님 ← " + viaRule.Note);
+        manager.SlmEnabled = true;
+
+        ReactionRequest prefetchFaded = builder.Build(Owner(8, NpcInputs.AskStatus, "FADED", 9)).Request;
+        manager.Cache.Add(prefetchFaded, ReactionResult.Success("p", NpcActions.AnswerStatus, NpcTargets.Player, "몸이 흐려졌어. 닦아 줄래?", ReactionSource.Slm));
+        int calls = backend.Calls;
+        NpcResponse viaCache = Ask(manager, builder.Build(Owner(8, NpcInputs.AskStatus, "FADED", 9)).Request);
+        Check(viaCache.Note == NpcRequestManager.PrefetchedNote && backend.Calls == calls && viaCache.Reaction.AsksCare,
+                "미리 만들어 둔 대사를 꺼내도 AsksCare ← " + viaCache.Note + " / " + viaCache.Reaction.Line);
+
+        ReactionRequest askFaded12 = builder.Build(Owner(8, NpcInputs.AskStatus, "FADED", 12)).Request;
+        manager.Cache.AddTemplate(askFaded, ReactionResult.Success("t", NpcActions.AnswerStatus, NpcTargets.Player, "마지막 관리가 9일 전이었어. 시간 되면 닦아 줄래?", ReactionSource.Slm));
+        NpcResponse viaTemplate = Ask(manager, askFaded12);
+        Check(viaTemplate.Note == NpcRequestManager.PrefetchedNote && backend.Calls == calls && viaTemplate.Reaction.AsksCare,
+                "칸 있는 대사(날 수만 다른 견본)를 채워 꺼내도 AsksCare ← " + viaTemplate.Note + " / " + viaTemplate.Reaction.Line);
+
+        ReactionRequest tapTemplate = builder.Build(Owner(8, NpcInputs.Tap, "FADED", 9)).Request;
+        manager.Cache.Add(tapTemplate, ReactionResult.Success("g", NpcActions.Greet, NpcTargets.Player, "왔구나, 반가워!", ReactionSource.Slm));
+        NpcResponse tapCache = Ask(manager, builder.Build(Owner(8, NpcInputs.Tap, "FADED", 9)).Request);
+        Check(tapCache.Note == NpcRequestManager.PrefetchedNote && !tapCache.Reaction.AsksCare, "보관함의 탭 인사는 AsksCare 아님 ← " + tapCache.Note);
     }
 
     private static void Expect(NpcOutputValidator validator, string raw, ReactionRequest request, OutputProblem want, string what)

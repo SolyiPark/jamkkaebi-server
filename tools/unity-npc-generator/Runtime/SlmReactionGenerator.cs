@@ -101,7 +101,7 @@ namespace Jamkkaebi.Npc
                 return null;
             }
             return check.IsValid
-                    ? ReactionResult.Success(stored.RequestId, check.ActionId, check.TargetId, check.Line, stored.Source, stored.Note)
+                    ? ReactionResult.Success(stored.RequestId, check.ActionId, check.TargetId, check.Line, stored.Source, stored.Note).WithCareAsk(request)
                     : null;
         }
 
@@ -291,7 +291,7 @@ namespace Jamkkaebi.Npc
                 }
                 if (check.IsValid || attempt >= attempts || attemptWatch.Elapsed > RetryOnlyWithin)
                 {
-                    ReactionResult result = check.ToResult(id);
+                    ReactionResult result = check.ToResult(id).WithCareAsk(request);
                     return rejected.Count == 0 ? result : result.WithEarlierRejections(rejected);
                 }
                 rejected.Add(check.Problem + ": " + check.Detail);

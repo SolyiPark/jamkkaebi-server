@@ -31,7 +31,10 @@ namespace Jamkkaebi.Npc
         /// <summary>대사를 띄울지. false 면 아무것도 띄우지 않는다 (화면 종료·NPC 전환·새 요청으로 대체·후보 없음).</summary>
         public bool ShouldShow { get; private set; }
 
-        /// <summary>띄울 반응. ShouldShow 일 때만 있다. Source 로 SLM 이 만든 것인지 기본 대사인지 안다.</summary>
+        /// <summary>
+        /// 띄울 반응. ShouldShow 일 때만 있다. Source 로 SLM 이 만든 것인지 기본 대사인지 안다.
+        /// <see cref="ReactionResult.AsksCare"/>(정화 부탁 대사인지)는 어느 길로 왔든(SLM·기본 대사·미리 만들어 둔 대사) 이 요청으로 정해 싣는다.
+        /// </summary>
         public ReactionResult Reaction { get; private set; }
 
         /// <summary>SLM 을 불렀을 때 그 결과 (실패 이유 기록용). 부르지 않았으면 null.</summary>
@@ -46,9 +49,11 @@ namespace Jamkkaebi.Npc
             get { return ShouldShow && Reaction.Source == ReactionSource.Rule; }
         }
 
-        internal static NpcResponse Show(ReactionResult reaction, ReactionResult slmAttempt, string note)
+        // 띄울 반응은 모두 여기를 지난다 — 정화 부탁 여부(AsksCare)를 이 요청으로 정하는 곳이 하나다. 보관함·파일에서 꺼낸 대사는
+        // 다른 요청(견본)으로 만들었고 꺼낼 때 새로 만든 결과라 이 값이 없다
+        internal static NpcResponse Show(ReactionRequest request, ReactionResult reaction, ReactionResult slmAttempt, string note)
         {
-            return new NpcResponse { ShouldShow = true, Reaction = reaction, SlmAttempt = slmAttempt, Note = note };
+            return new NpcResponse { ShouldShow = true, Reaction = reaction.WithCareAsk(request), SlmAttempt = slmAttempt, Note = note };
         }
 
         internal static NpcResponse Discard(ReactionResult slmAttempt, string note)
@@ -742,7 +747,7 @@ namespace Jamkkaebi.Npc
                     {
                         Remember(request, slmAttempt.Line);
                         Refill(request, true);
-                        return NpcResponse.Show(slmAttempt, slmAttempt, slmAttempt.Note != null ? "SLM (" + slmAttempt.Note + ")" : "SLM");
+                        return NpcResponse.Show(request, slmAttempt, slmAttempt, slmAttempt.Note != null ? "SLM (" + slmAttempt.Note + ")" : "SLM");
                     }
                     fallbackNote = session.TimedOut
                             ? "SLM 시간 초과(" + (int)SlmTimeout.TotalMilliseconds + "ms"
@@ -770,7 +775,7 @@ namespace Jamkkaebi.Npc
                 {
                     Remember(request, fallback.Line);
                     Refill(request, true);
-                    return NpcResponse.Show(fallback, slmAttempt, fallbackNote);
+                    return NpcResponse.Show(request, fallback, slmAttempt, fallbackNote);
                 }
                 return NpcResponse.Discard(slmAttempt, "기본 대사도 실패 " + fallback.FailReason + " (" + fallbackNote + ")");
             }
@@ -808,7 +813,7 @@ namespace Jamkkaebi.Npc
             Remember(request, served.Line);
             Refill(request, false);
             SaveSoon(); // 꺼낸 대사가 파일에서 빠지게 한다 (RecentLineCount 가 0 이면 Remember 가 저장하지 않는다)
-            return NpcResponse.Show(served, null, note);
+            return NpcResponse.Show(request, served, null, note);
         }
 
         private static long NowMs()

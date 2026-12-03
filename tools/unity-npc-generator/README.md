@@ -57,7 +57,7 @@ AI 반응 생성기의 클라이언트 쪽 코드다. 생성기 두 가지와 �
 
 1. Unity 프로젝트의 `Packages/manifest.json` 의 `dependencies` 에 아래 한 줄을 넣는다. 끝의 태그가 쓰는 판이다.
    ```json
-   "com.jamkkaebi.npc": "https://github.com/SolyiPark/jamkkaebi-server.git?path=/tools/unity-npc-generator#npc-v0.4.0"
+   "com.jamkkaebi.npc": "https://github.com/SolyiPark/jamkkaebi-server.git?path=/tools/unity-npc-generator#npc-v0.5.0"
    ```
    - PC 에 Git 이 설치돼 있고 PATH 에 있어야 한다 (Unity 가 git 주소 패키지를 받을 때 쓴다).
    - 판을 올릴 때는 끝의 태그만 바꾼다. 브랜치 이름으로 참조하지 않는다.
@@ -108,7 +108,7 @@ request.Facts.Add(new Fact(NpcFactKeys.Clarity, "FADED"));
 ReactionResult result = await generator.GenerateAsync(request, cancellation.Token);
 if (result.IsSuccess && result.RequestId == currentRequestId)
 {
-    PlayAnimation(result.ActionId);   // 아래 표대로
+    PlayAnimation(result.ActionId, result.AsksCare);   // 아래 표대로. AsksCare 면 시무룩한 Negative (아래 "정화 부탁 대사")
     ShowBubble(result.Line);          // 일반 텍스트로 (리치 텍스트 끔)
 }
 // → "조금 흐려졌어요… 살살 닦아 주실래요?"
@@ -121,7 +121,7 @@ if (result.IsSuccess && result.RequestId == currentRequestId)
 
 **대사 규칙**
 - `answer_status` 는 세 가지로 나뉜다.
-  - 흐려짐·재봉인이면 관리 부탁
+  - 흐려짐·재봉인이면 관리 부탁 (`faded` 풀. 도깨비에게 없으면 `fallback` 의 `faded` 풀 — 평소 안부 풀로 내려가지 않는다. 결과의 `AsksCare` 가 true)
   - 3일 안에 관리를 받았으면 그 일을 떠올림
   - 그 밖에는 평소 상태
 - `tell_story` (이야기는 SLM 이 아니라 늘 이 생성기가 맡는다)
@@ -775,6 +775,18 @@ string system = assembler.SystemFor(relicId);   // 그 도깨비의 시스템 �
 | `name` 이름 짓기 (서버가 이름을 저장한 뒤, 주인만) | `like_name` | Positive |
 | `awaken` 처음 깨어남 (최초 정화를 마치고 처음 탭, 주인만, 정해진 대사) | `thank_awaken` | Positive |
 | `visit` 손님 관람 (건드리지 않음) | `wander_greet` / `wander_recall` | Walking |
+
+### 정화 부탁 대사 (`ReactionResult.AsksCare`, npc-v0.5.0 부터)
+
+`AsksCare` 가 true 면 도깨비가 정화(관리)를 부탁하는 대사다 (예: "조금 흐려졌어요. 관리해 주실래요?"). 전시관 도깨비 상세 화면은 이때만
+시무룩한 애니메이션(Negative)을 재생한다 — 흐려진 도깨비라도 탭 인사·관리 감사에서는 시무룩하지 않다.
+
+- 판정은 `NpcActions.AsksCare(request, actionId)` 하나다: 행동이 `answer_status` 이고 선명도 사실이 흐려짐·재봉인(`FADED`·`RESEALED`·`흐려짐`·`재봉인`).
+  규칙 기반 생성기가 `faded` 변형을 고르는 것도 같은 판정이라, 패키지 규칙이 바뀌어도 둘이 어긋나지 않는다.
+- **클라이언트는 `answer_status` + 흐려짐·재봉인을 따로 판정하지 않는다.** 이 값을 쓴다.
+- 어느 길로 온 대사든 같다: 규칙 기반(기본 대사), SLM 이 만든 대사(출력 검사가 이때 부탁을 꼭 넣게 한다), 미리 만들어 둔 대사(`NpcLineCache`, 칸 있는 대사 포함),
+  최근 대사를 피해 고른 대사. 요청 관리자는 띄울 반응(`NpcResponse.Reaction`)을 내보내기 전에 늘 이 요청으로 다시 정한다(`ReactionResult.WithCareAsk`).
+- 실패 결과는 false. 기존 필드(`ActionId`·`Line` 등)는 그대로다 — 새 필드만 더했다.
 
 ## 후보 필터가 지켜야 할 것
 
