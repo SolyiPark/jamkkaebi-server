@@ -8873,6 +8873,52 @@ public static class Program
         manager.Cache.Add(tapTemplate, ReactionResult.Success("g", NpcActions.Greet, NpcTargets.Player, "왔구나, 반가워!", ReactionSource.Slm));
         NpcResponse tapCache = Ask(manager, builder.Build(Owner(8, NpcInputs.Tap, "FADED", 9)).Request);
         Check(tapCache.Note == NpcRequestManager.PrefetchedNote && !tapCache.Reaction.AsksCare, "보관함의 탭 인사는 AsksCare 아님 ← " + tapCache.Note);
+
+        // 5) 후보가 섞인 요청(인사 + 안부 답하기, 흐려짐): 부탁 앞 문장·부탁 채우기·부탁 요구는 모델이 고른 행동으로 본다 (Copilot 리뷰).
+        // 예전에는 후보에 안부 답하기가 있기만 하면 인사를 골라도 앞 문장과 부탁을 붙여 '부탁하는 인사'가 AsksCare=false 로 나갔다
+        foreach (string clarity in new[] { "흐려짐", "FADED", " 재봉인 " })
+        {
+            ReactionRequest mixed = Request(8, InteractionMode.Owner, NpcInputs.AskStatus, NpcActions.Greet, NpcActions.AnswerStatus);
+            mixed.Facts.Add(new Fact(NpcFactKeys.Clarity, clarity));
+            mixed.Facts.Add(new Fact(NpcFactKeys.LastCareDaysAgo, "9"));
+            string tag = "섞인 후보(선명도 '" + clarity + "')";
+            Check(!NpcLineChecks.NeedsAsk(mixed) && PromptAssembler.LinePrefix(mixed) == null && PromptAssembler.AskTask(mixed) == null && PromptAssembler.AskPrefixes(mixed).Count == 0,
+                    tag + ": 모델이 무엇을 고를지 모르니 프롬프트는 부탁을 시키지 않음");
+            OutputCheck greetPicked = validator.Check(Out("greet", "player", "왔구나, 반가워!"), mixed);
+            Check(greetPicked.IsValid && greetPicked.Line == "왔구나, 반가워!" && !NpcLineChecks.HasAsk(greetPicked.Line)
+                    && !greetPicked.ToResult("m").WithCareAsk(mixed).AsksCare,
+                    tag + ": 인사를 고르면 앞 문장·부탁을 붙이지 않고 AsksCare 아님 ← " + greetPicked.Line + " " + greetPicked.Detail);
+            OutputCheck askPicked = validator.Check(Out("answer_status", "player", "몸이 흐려졌어. 닦아 줄래?"), mixed);
+            Check(askPicked.IsValid && NpcLineChecks.HasAsk(askPicked.Line) && askPicked.ToResult("m").WithCareAsk(mixed).AsksCare,
+                    tag + ": 안부 답하기를 고르고 부탁하면 통과하고 AsksCare ← " + askPicked.Line + " " + askPicked.Detail);
+            Expect(validator, Out("answer_status", "player", "오늘은 그냥 그래."), mixed, OutputProblem.MissingAsk,
+                    tag + ": 안부 답하기를 골랐는데 부탁이 없으면 거름 (앞 문장이 없어도)");
+            ReactionResult ruleMixed = new RuleBasedReactionGenerator(lines, new Random(3)).Generate(mixed, CancellationToken.None);
+            Check(ruleMixed.IsSuccess && ruleMixed.AsksCare == (ruleMixed.ActionId == NpcActions.AnswerStatus) && (!ruleMixed.AsksCare || NpcLineChecks.HasAsk(ruleMixed.Line)),
+                    tag + ": 규칙 기반도 고른 행동으로 AsksCare ← " + ruleMixed.ActionId + " / " + ruleMixed.Line);
+        }
+
+        // 6) 다시 검사(Recheck)가 없는 관리자(SLM 없음)도 부탁 없는 대사를 AsksCare 로 꺼내지 않는다 (Copilot 리뷰: 예전 판의 파일에 남은 대사).
+        // 판이 바뀌면 버전(contentVersion)이 달라 파일을 읽지 않지만, 꺼내는 곳에서도 막는다
+        var noSlm = new NpcRequestManager(null, rule);
+        Check(noSlm.Cache.Recheck == null, "SLM 없는 관리자는 다시 검사가 없음 (이 시험의 전제)");
+        ReactionRequest staleTemplate = builder.Build(Owner(8, NpcInputs.AskStatus, "FADED", 9)).Request;
+        Check(noSlm.Cache.AddTemplate(staleTemplate, ReactionResult.Success("old", NpcActions.AnswerStatus, NpcTargets.Player, "마지막 관리가 9일 전이었어. 오늘은 그냥 그래.", ReactionSource.Slm)),
+                "부탁 없는 칸 있는 안부를 보관함에 넣음 (예전 판에서 남은 것 흉내)");
+        NpcResponse staleTemplateResponse = Ask(noSlm, builder.Build(Owner(8, NpcInputs.AskStatus, "FADED", 12)).Request);
+        Check(staleTemplateResponse.Note != NpcRequestManager.PrefetchedNote && staleTemplateResponse.Reaction.AsksCare && NpcLineChecks.HasAsk(staleTemplateResponse.Reaction.Line)
+                && noSlm.Cache.TemplateCount(staleTemplate) == 0,
+                "부탁 없는 칸 있는 대사는 꺼내지 않고 버린 뒤 부탁 있는 기본 대사 ← " + staleTemplateResponse.Note + " / " + staleTemplateResponse.Reaction.Line);
+        ReactionRequest staleExact = builder.Build(Owner(8, NpcInputs.AskStatus, "RESEALED", 16)).Request;
+        noSlm.Cache.Add(staleExact, ReactionResult.Success("old", NpcActions.AnswerStatus, NpcTargets.Player, "몸이 많이 흐려졌어.", ReactionSource.Slm));
+        NpcResponse staleExactResponse = Ask(noSlm, builder.Build(Owner(8, NpcInputs.AskStatus, "RESEALED", 16)).Request);
+        Check(staleExactResponse.Note != NpcRequestManager.PrefetchedNote && staleExactResponse.Reaction.AsksCare && NpcLineChecks.HasAsk(staleExactResponse.Reaction.Line),
+                "부탁 없는 보관 대사(같은 상황)도 꺼내지 않음 ← " + staleExactResponse.Note + " / " + staleExactResponse.Reaction.Line);
+        ReactionRequest goodTemplate = builder.Build(Owner(8, NpcInputs.AskStatus, "FADED", 9)).Request;
+        noSlm.Cache.AddTemplate(goodTemplate, ReactionResult.Success("ok", NpcActions.AnswerStatus, NpcTargets.Player, "마지막 관리가 9일 전이었어. 시간 되면 닦아 줄래?", ReactionSource.Slm));
+        NpcResponse goodTemplateResponse = Ask(noSlm, builder.Build(Owner(8, NpcInputs.AskStatus, "FADED", 12)).Request);
+        Check(goodTemplateResponse.Note == NpcRequestManager.PrefetchedNote && goodTemplateResponse.Reaction.AsksCare && goodTemplateResponse.Reaction.Line.Contains("12일"),
+                "부탁 있는 칸 있는 대사는 SLM 없이도 그대로 꺼냄 ← " + goodTemplateResponse.Note + " / " + goodTemplateResponse.Reaction.Line);
     }
 
     // 클라이언트가 고르는 애니메이션: 정화 부탁(AsksCare)이면 시무룩한 Negative, 아니면 행동의 애니메이션(actions.json — Idle·Walking·Positive·Struggle)

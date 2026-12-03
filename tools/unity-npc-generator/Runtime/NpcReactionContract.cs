@@ -184,8 +184,9 @@ namespace Jamkkaebi.Npc
         /// <summary>
         /// 이 요청에서 이 행동이 정화(관리) 부탁 대사인지: 안부 답하기(answer_status)이고 선명도가 흐려짐·재봉인이다.
         /// <see cref="ReactionResult.AsksCare"/> 가 이 판정이고, 규칙 기반 생성기가 안부 답하기에서 faded 변형을 고르는 것도 이 판정이다 —
-        /// 두 곳이 한 규칙을 쓴다. SLM 의 대사는 출력 검사가 같은 판정(NpcLineChecks.NeedsAsk → <see cref="NpcClarity.NeedsCare"/>)으로 부탁(닦아 줘·관리해 줘…)을 꼭 넣게 하고,
-        /// 기본 대사의 faded 풀도 모두 부탁을 담는다(Verify 가 NpcLineChecks.HasAsk 로 본다).
+        /// 두 곳이 한 규칙을 쓴다. SLM 의 대사는 출력 검사가 모델이 고른 행동으로 이 판정을 보고 부탁(닦아 줘·관리해 줘…)을 꼭 넣게 하며(부탁 앞 문장·부탁 채우기·부탁 요구),
+        /// 보관함은 부탁 없는 대사를 꺼내지 않고(NpcLineCache), 기본 대사의 faded 풀도 모두 부탁을 담는다(Verify 가 NpcLineChecks.HasAsk 로 본다) —
+        /// 이 값이 true 면 대사에 늘 부탁이 있다.
         /// </summary>
         public static bool AsksCare(ReactionRequest request, string actionId)
         {

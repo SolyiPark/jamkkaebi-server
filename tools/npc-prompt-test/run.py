@@ -2603,9 +2603,16 @@ def has_ask(line):
 
 
 def needs_ask(scene):
-    """안부 답하기에서 선명도가 흐려짐·재봉인이면 부탁이 있어야 한다. C# NpcLineChecks.NeedsAsk 와 같다."""
-    return (any(c["action"] == "answer_status" for c in scene["candidates"])
+    """프롬프트가 정화 부탁을 시키는지: 후보가 모두 안부 답하기라 모델이 꼭 안부 답하기를 고르고, 선명도가 흐려짐·재봉인이다.
+    다른 행동과 섞인 후보면 False — 모델이 고른 뒤의 판정은 asks_care(고른 행동)로 본다. C# NpcLineChecks.NeedsAsk 와 같다."""
+    return (bool(scene["candidates"]) and all(c["action"] == "answer_status" for c in scene["candidates"])
             and clarity_of(fact_of(scene, "clarity")) in UNCARED_CLARITY)
+
+
+def asks_care(scene, action):
+    """이 장면에서 이 행동이 정화 부탁 대사인지: 안부 답하기 + 흐려짐·재봉인. 출력 검사의 부탁 앞 문장·부탁 채우기·부탁 요구는 모델이 고른 행동으로 이것을 본다.
+    C# NpcActions.AsksCare 와 같다."""
+    return scene is not None and action == "answer_status" and clarity_of(fact_of(scene, "clarity")) in UNCARED_CLARITY
 
 
 # 첫 낱말 '개운하게·깨끗하게'(정화 대사, STARTERS clear)는 뒤의 움직임말을 꾸민다 ("개운하게 관리해 줘서 고마워"). 모델이 뒤를 다른 말로 이으면
@@ -2766,9 +2773,9 @@ def content_problem(line, action, scene, persona):
     """내보낼 대사의 내용 검사(부탁·발견 어미·인사 사정·오타·끊긴 말·기록·상황 옮김·시간대·호칭·주체·페르소나 옮김·자기 이름·솜씨 칭찬·말투). 걸리면 이유, 통과하면 None.
     모델이 쓴 대사와 부르는 말을 붙인 대사(complete_plain)가 같은 검사를 거치게 한 곳에 모았다 (CodeRabbit·Copilot 리뷰: 'Alice'·도깨비 이름·'셔니' 닉네임).
     금칙어·외국어·길이·줄바꿈은 evaluate 가 칸에 매겨 game_problem 이 본다. C# NpcOutputValidator.ContentCheck 와 같다."""
-    if scene is not None and needs_ask(scene) and not has_ask(line):
+    if asks_care(scene, action) and not has_ask(line):
         return f"닦아 달라는 부탁이 없다 '{line}'"
-    if scene is not None and needs_ask(scene) and mixed_ask_facts(line):
+    if asks_care(scene, action) and mixed_ask_facts(line):
         return f"상태와 며칠 전을 함께 말함 '{line}'"
     discovered = discovery_ending(line, action)
     if discovered:
@@ -2869,7 +2876,7 @@ def game_problem(row, persona, recent, scene=None, variation=0, max_len=None, re
         return f"한 대사 안의 반복 '{repeated_word}'"
     # 흐려진 안부는 앞 문장까지 포함한 전체 대사로 견준다 (앞 문장이 같으면 부탁 부분끼리, 다르면 전체끼리). C# NpcOutputValidator 와 같다
     same = find_repeat(line, recent)
-    if same and scene is not None and needs_ask(scene):
+    if same and asks_care(scene, row.get("action")):
         # 흐려진 안부의 부탁 부분이 최근 대사와 같으면 거르지 않고, 코드의 부탁 문장 중 겹치지 않는 것으로 바꾼다 (2026-11-25). C# NpcOutputValidator 와 같다.
         # 바꾼 대사는 모델이 쓴 것처럼 다시 평가해(reevaluate) 모든 검사를 거친 뒤 통과한 첫 것만 쓰고, 대사에 매긴 칸(길이·호칭·…)도 그 대사의 것으로 바꾼다.
         # 모델 출력(raw)·토큰 지표는 그대로 둔다. reevaluate 가 없으면 바꾸지 않는다
@@ -2917,8 +2924,8 @@ def speech_fixed(said, action, scene, persona, no_record_variant=0):
                             no_record_applies(scene), no_record_variant)
     # 상황에 맞는 한 문장으로 줄인다 (지난 대화 꺼내기는 기억의 내용이 뒤 문장에 있을 수 있어 건드리지 않는다)
     if action != "recall_talk":
-        line = keep_one_sentence(line, needs_ask(scene))
-        if needs_ask(scene) or no_record_applies(scene):
+        line = keep_one_sentence(line, asks_care(scene, action))
+        if asks_care(scene, action) or no_record_applies(scene):
             line = fix_today_also(line)
         if action in GREETING_ACTIONS:
             line = fix_greeting_tail(line)
@@ -2993,7 +3000,8 @@ def evaluate(obj, scene, persona, limit, forbidden_groups, truncated=False, norm
     said = clean_line(obj.get("line", ""))
     # 게임처럼 검사 전에 흔한 어미를 그 도깨비 말투로 고친다 (--no-normalize 면 고치지 않는다)
     full_line = speech_fixed(said, action, scene, persona, pick_no_record_variant(said, action, scene, persona, recent, limit, truncated, forbidden_groups)) if normalize else said
-    prefix = ask_prefix(scene, variation)
+    # 모델이 안부 답하기를 골랐을 때만 앞 문장을 붙이고 부탁을 채운다 (C# NpcOutputValidator 와 같다, Copilot 리뷰)
+    prefix = ask_prefix(scene, variation) if asks_care(scene, action) else None
     ask_filled = False
     if prefix and full_line:
         if not is_clean_ask(full_line):
@@ -3123,7 +3131,7 @@ def care_partial(result):
     if not result:
         return False
     after = result.rsplit("→", 1)[-1].strip()
-    return after not in ("", "선명") and after.upper() != "CLEAR"
+    return after != "" and clarity_of(after) != "선명"
 
 
 def pick_fallback(content, scene, recent):

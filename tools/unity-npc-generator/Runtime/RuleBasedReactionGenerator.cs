@@ -309,7 +309,7 @@ namespace Jamkkaebi.Npc
             }
             int arrow = result.LastIndexOf('→');
             string after = (arrow >= 0 ? result.Substring(arrow + 1) : result).Trim();
-            return after.Length == 0 || after == "선명" || after.Equals("CLEAR", StringComparison.OrdinalIgnoreCase) ? "" : PartialCareVariant;
+            return after.Length == 0 || NpcClarity.Normalize(after) == NpcClarity.Clear ? "" : PartialCareVariant;
         }
 
         private static string StatusVariant(ReactionRequest request)

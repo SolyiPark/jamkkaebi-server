@@ -601,10 +601,17 @@ namespace Jamkkaebi.Npc
         // 부탁 낱말(닦·깨워…)만 있으면 "스스로 닦아야 해"(지어낸 설정)도 부탁으로 봤다 (2026-11-17 21:45 시험 S12 #4). 부탁하는 꼴(~줘·~줄래·~달라·~좋겠·~필요…)이 함께 있어야 한다
         private static readonly Regex AskRequestForm = new Regex("줘(?!서)|줄래|주면|줄 수|주길|주렴|주라|달라|부탁|필요|바라|좋겠", RegexOptions.CultureInvariant);
 
-        /// <summary>안부 답하기에서 선명도가 흐려짐·재봉인이면(영문·앞뒤 빈칸도, NpcClarity) 부탁이 있어야 한다. run.py 의 needs_ask 와 같다.</summary>
+        /// <summary>
+        /// 프롬프트가 정화 부탁을 시키는지: 후보가 모두 안부 답하기(answer_status)라 모델이 꼭 안부 답하기를 고르고, 선명도가 흐려짐·재봉인(영문·앞뒤 빈칸도, NpcClarity)이다.
+        /// 프롬프트(부탁 할 일·이미 한 말·글자 수)와 미리 만들기가 쓴다 — 모델이 무엇을 고를지 모르는 때의 판정이다.
+        /// 다른 행동과 섞인 후보면 false: 모델이 인사를 골라도 부탁을 시키면 부탁하는 인사가 되고, 그 결과는 AsksCare 가 아니다.
+        /// <b>모델이 고른 뒤</b>(출력 검사의 부탁 앞 문장·부탁 채우기·부탁 요구)는 고른 행동으로 <see cref="NpcActions.AsksCare"/> 를 본다.
+        /// 컨텍스트 구성기는 안부 묻기에 후보를 하나만 넣어 두 판정이 같다. run.py 의 needs_ask 와 같다.
+        /// </summary>
         public static bool NeedsAsk(ReactionRequest request)
         {
-            return request.Candidates != null && request.Candidates.Exists(c => c != null && c.ActionId == NpcActions.AnswerStatus)
+            return request.Candidates != null && request.Candidates.Count > 0
+                    && request.Candidates.TrueForAll(c => c != null && c.ActionId == NpcActions.AnswerStatus)
                     && NpcClarity.NeedsCare(request.FindFact(NpcFactKeys.Clarity));
         }
 

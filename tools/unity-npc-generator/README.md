@@ -783,9 +783,14 @@ string system = assembler.SystemFor(relicId);   // 그 도깨비의 시스템 �
 
 - 판정은 `NpcActions.AsksCare(request, actionId)` 하나다: 행동이 `answer_status` 이고 선명도 사실이 흐려짐·재봉인(`FADED`·`RESEALED`·`흐려짐`·`재봉인`, 앞뒤 빈칸 무시).
   규칙 기반 생성기가 `faded` 변형을 고르는 것도 같은 판정이라, 패키지 규칙이 바뀌어도 둘이 어긋나지 않는다.
-- 선명도 값은 `NpcClarity` 한 곳에서 읽는다(`Normalize`·`NeedsCare`·`IsResealed`·`IsFaded`). 출력 검사의 부탁 요구(`NpcLineChecks.NeedsAsk`), 프롬프트의 부탁 앞 문장·할 일·곁들일 거리도
-  같은 함수를 써서, 요청에 서버 값(`FADED`)이나 빈칸 붙은 값을 넣어도 `AsksCare` 인 SLM 대사에는 늘 부탁이 들어간다. 프롬프트에는 한글 값으로 싣는다.
-- 기본 대사의 `faded` 풀은 모두 부탁을 담는다 — 출력 검사와 같은 기준(`NpcLineChecks.HasAsk`)을 Verify 가 대사마다 본다.
+- **`AsksCare` 가 true 면 대사에 늘 부탁이 있다.** 이것을 지키는 곳:
+  - SLM: 출력 검사가 **모델이 고른 행동**으로 같은 판정을 본다 — 안부 답하기를 골랐을 때만 부탁 앞 문장("몸이 흐려졌어.")을 붙이고 부탁을 채우며, 부탁이 없으면 거른다(`MissingAsk`).
+    후보가 섞인 요청(인사 + 안부 답하기)에서 모델이 인사를 고르면 부탁을 붙이지 않는다 — 부탁하는 인사가 `AsksCare` = false 로 나가지 않게.
+  - 프롬프트(`NpcLineChecks.NeedsAsk`)는 모델이 무엇을 고를지 모를 때의 판정이라, 후보가 **모두** `answer_status` 일 때만 부탁을 시킨다. 컨텍스트 구성기는 안부 묻기에 후보를 하나만 넣어 두 판정이 같다.
+  - 보관함(`NpcLineCache`): 꺼낼 때 `AsksCare` 인데 부탁이 없는 대사는 버린다 — 다시 검사(`Recheck`)가 없는 관리자(SLM 없음)에서도. 기본 대사를 바꾼 판은 `contentVersion` 을 올려(`lines-19`) 예전 판의 파일을 읽지 않는다.
+  - 기본 대사: `faded` 풀은 모두 부탁을 담는다 — 출력 검사와 같은 기준(`NpcLineChecks.HasAsk`)을 Verify 가 대사마다 본다.
+- 선명도 값은 `NpcClarity` 한 곳에서 읽는다(`Normalize`·`NeedsCare`·`IsResealed`·`IsFaded`). 출력 검사, 프롬프트의 부탁 앞 문장·할 일·곁들일 거리, 관리 감사 변형도 같은 함수를 써서,
+  요청에 서버 값(`FADED`)이나 빈칸 붙은 값을 넣어도 한글 값과 같게 다룬다. 프롬프트에는 한글 값으로 싣는다.
 - **클라이언트는 `answer_status` + 흐려짐·재봉인을 따로 판정하지 않는다.** 이 값을 쓴다.
 - 어느 길로 온 대사든 같다: 규칙 기반(기본 대사), SLM 이 만든 대사(출력 검사가 이때 부탁을 꼭 넣게 한다), 미리 만들어 둔 대사(`NpcLineCache`, 칸 있는 대사 포함),
   최근 대사를 피해 고른 대사. 요청 관리자는 띄울 반응(`NpcResponse.Reaction`)을 내보내기 전에 늘 이 요청으로 다시 정한다(`ReactionResult.WithCareAsk`).
