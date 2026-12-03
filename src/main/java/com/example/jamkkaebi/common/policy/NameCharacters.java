@@ -35,6 +35,35 @@ public final class NameCharacters {
         return kept.toString();
     }
 
+    /**
+     * 앞뒤의 공백을 뗀다. {@link String#trim()} 은 U+0020 이하만 떼어 전각 공백(U+3000)·줄 바꿈 없는 공백(U+00A0) 같은
+     * 유니코드 공백이 이름 끝에 남는다. 금칙어 필터가 공백으로 보는 기준(공백 문자 또는 공백 구분자)과 같은 기준으로 뗀다.
+     * 닉네임과 도깨비 이름이 이 하나를 쓴다.
+     */
+    public static String trimSpaces(String text) {
+        int start = 0;
+        int end = text.length();
+        while (start < end) {
+            int codePoint = text.codePointAt(start);
+            if (!isSpace(codePoint)) {
+                break;
+            }
+            start += Character.charCount(codePoint);
+        }
+        while (end > start) {
+            int codePoint = text.codePointBefore(end);
+            if (!isSpace(codePoint)) {
+                break;
+            }
+            end -= Character.charCount(codePoint);
+        }
+        return text.substring(start, end);
+    }
+
+    private static boolean isSpace(int codePoint) {
+        return Character.isWhitespace(codePoint) || Character.isSpaceChar(codePoint);
+    }
+
     private static boolean isDisallowed(int codePoint) {
         return isAngleBracket(codePoint) || isBreakOrControl(codePoint);
     }

@@ -43,13 +43,13 @@ public class NicknamePolicy {
             return DEFAULT_NICKNAME;
         }
         // 줄바꿈·꺾쇠는 남의 화면을 깨뜨리므로 뺀다. 거절하면 가입할 길이 없어 조용히 다듬는다.
-        String trimmed = NameCharacters.strip(rawNickname).trim();
+        String trimmed = NameCharacters.trimSpaces(NameCharacters.strip(rawNickname));
         if (trimmed.isEmpty()) {
             return DEFAULT_NICKNAME;
         }
 
-        // 자른 끝이 공백이면 다시 다듬는다 — "가나다라마바사아자 차카" 를 10자로 자르면 "가나다라마바사아자 " 가 된다
-        String truncated = truncate(trimmed).trim();
+        // 자른 끝이 공백이면 같은 기준으로 다시 다듬는다 — "가나다라마바사아자 차카" 를 10자로 자르면 "가나다라마바사아자 " 가 된다 (전각 공백도)
+        String truncated = NameCharacters.trimSpaces(truncate(trimmed));
         if (truncated.codePointCount(0, truncated.length()) < MIN_LENGTH) {
             return DEFAULT_NICKNAME;
         }
@@ -70,7 +70,7 @@ public class NicknamePolicy {
      * @throws BusinessException 길이·글자 종류·금칙어 기준에 걸린 경우 (C001, 사유는 필드 오류로)
      */
     public String validate(String nickname) {
-        String trimmed = nickname == null ? "" : nickname.trim();
+        String trimmed = nickname == null ? "" : NameCharacters.trimSpaces(nickname);
         int codePoints = trimmed.codePointCount(0, trimmed.length());
 
         if (codePoints < MIN_LENGTH) {

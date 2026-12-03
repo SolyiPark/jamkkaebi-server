@@ -86,4 +86,22 @@ class NicknamePolicyTest {
     void trimsAfterTruncation() {
         assertThat(policy.sanitize("가나다라마바사아자 차카")).isEqualTo("가나다라마바사아자");
     }
+
+    @Test
+    @DisplayName("전각 공백·줄 바꿈 없는 공백도 자르기 전후에 앞뒤에서 뗀다")
+    void trimsUnicodeSpaces() {
+        // 10자로 자르면 전각 공백(U+3000)으로 끝난다
+        assertThat(policy.sanitize("가나다라마바사아자　차카")).isEqualTo("가나다라마바사아자");
+        assertThat(policy.sanitize(" 잠깨비 ")).isEqualTo("잠깨비");
+        // 공백만 있으면 기본 이름이다
+        assertThat(policy.sanitize("　 ")).isEqualTo(NicknamePolicy.DEFAULT_NICKNAME);
+    }
+
+    @Test
+    @DisplayName("직접 입력한 닉네임도 유니코드 공백을 앞뒤에서 떼고 길이를 센다")
+    void validateTrimsUnicodeSpaces() {
+        assertThat(policy.validate("　잠깨비 ")).isEqualTo("잠깨비");
+        // 떼고 나면 한 글자라 거절한다
+        assertThatThrownBy(() -> policy.validate("잠　")).isInstanceOf(BusinessException.class);
+    }
 }
