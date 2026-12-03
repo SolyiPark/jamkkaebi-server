@@ -16,6 +16,7 @@ import com.example.jamkkaebi.user.domain.User;
 import com.example.jamkkaebi.user.repository.UserRepository;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
@@ -88,7 +89,7 @@ public class FriendRecommendationService {
      * 
      * <p>뽑기 전에 내 사용자 행을 잠근다 — 조회가 동시에 두 번 오면 같은 빈 자리를 두 번 채울 수 있다.
      */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED) // FriendUsers.lock 참고
     public RecommendationsResponse today(String myFriendCode) {
         User me = friendUsers.me(myFriendCode);
         LocalDate today = gameClock.today();

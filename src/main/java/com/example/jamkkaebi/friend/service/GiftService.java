@@ -12,6 +12,7 @@ import com.example.jamkkaebi.global.time.GameClock;
 import com.example.jamkkaebi.user.domain.User;
 import com.example.jamkkaebi.user.repository.UserRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
@@ -51,7 +52,7 @@ public class GiftService {
     }
 
     // 상자 선물
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED) // FriendUsers.lock 참고
     public GiftResponse send(String myFriendCode, String rawFriendCode) {
         User me = friendUsers.me(myFriendCode);
         User friend = friendUsers.findByCode(rawFriendCode)
