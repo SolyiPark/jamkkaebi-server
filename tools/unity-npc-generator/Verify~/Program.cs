@@ -8848,31 +8848,31 @@ public static class Program
         var manager = new NpcRequestManager(slm, rule) { SlmTimeout = TimeSpan.FromSeconds(5), RecentLineCount = 0 };
         backend.Reply = Out("answer_status", "player", "시간 되면 닦아 줄래?");
         NpcResponse viaSlm = Ask(manager, builder.Build(Owner(8, NpcInputs.AskStatus, "FADED", 9)).Request);
-        Check(viaSlm.ShouldShow && !viaSlm.UsedFallback && viaSlm.Reaction.AsksCare, "요청 관리자 SLM 길: AsksCare ← " + viaSlm.Note);
+        Check(Shown(viaSlm) != null && !viaSlm.UsedFallback && Shown(viaSlm).AsksCare, "요청 관리자 SLM 길: AsksCare ← " + Describe(viaSlm));
         manager.SlmEnabled = false;
         NpcResponse viaRule = Ask(manager, builder.Build(Owner(8, NpcInputs.AskStatus, "RESEALED", 16)).Request);
         NpcResponse ruleTapResponse = Ask(manager, builder.Build(Owner(8, NpcInputs.Tap, "RESEALED", 16)).Request);
-        Check(viaRule.ShouldShow && viaRule.UsedFallback && viaRule.Reaction.AsksCare && !ruleTapResponse.Reaction.AsksCare,
-                "요청 관리자 기본 대사 길: 안부는 AsksCare, 탭 인사는 아님 ← " + viaRule.Note);
+        Check(Shown(viaRule) != null && viaRule.UsedFallback && Shown(viaRule).AsksCare && Shown(ruleTapResponse) != null && !Shown(ruleTapResponse).AsksCare,
+                "요청 관리자 기본 대사 길: 안부는 AsksCare, 탭 인사는 아님 ← " + Describe(viaRule) + " | " + Describe(ruleTapResponse));
         manager.SlmEnabled = true;
 
         ReactionRequest prefetchFaded = builder.Build(Owner(8, NpcInputs.AskStatus, "FADED", 9)).Request;
         manager.Cache.Add(prefetchFaded, ReactionResult.Success("p", NpcActions.AnswerStatus, NpcTargets.Player, "몸이 흐려졌어. 닦아 줄래?", ReactionSource.Slm));
         int calls = backend.Calls;
         NpcResponse viaCache = Ask(manager, builder.Build(Owner(8, NpcInputs.AskStatus, "FADED", 9)).Request);
-        Check(viaCache.Note == NpcRequestManager.PrefetchedNote && backend.Calls == calls && viaCache.Reaction.AsksCare,
-                "미리 만들어 둔 대사를 꺼내도 AsksCare ← " + viaCache.Note + " / " + viaCache.Reaction.Line);
+        Check(Shown(viaCache) != null && viaCache.Note == NpcRequestManager.PrefetchedNote && backend.Calls == calls && Shown(viaCache).AsksCare,
+                "미리 만들어 둔 대사를 꺼내도 AsksCare ← " + Describe(viaCache));
 
         ReactionRequest askFaded12 = builder.Build(Owner(8, NpcInputs.AskStatus, "FADED", 12)).Request;
         manager.Cache.AddTemplate(askFaded, ReactionResult.Success("t", NpcActions.AnswerStatus, NpcTargets.Player, "마지막 관리가 9일 전이었어. 시간 되면 닦아 줄래?", ReactionSource.Slm));
         NpcResponse viaTemplate = Ask(manager, askFaded12);
-        Check(viaTemplate.Note == NpcRequestManager.PrefetchedNote && backend.Calls == calls && viaTemplate.Reaction.AsksCare,
-                "칸 있는 대사(날 수만 다른 견본)를 채워 꺼내도 AsksCare ← " + viaTemplate.Note + " / " + viaTemplate.Reaction.Line);
+        Check(Shown(viaTemplate) != null && viaTemplate.Note == NpcRequestManager.PrefetchedNote && backend.Calls == calls && Shown(viaTemplate).AsksCare,
+                "칸 있는 대사(날 수만 다른 견본)를 채워 꺼내도 AsksCare ← " + Describe(viaTemplate));
 
         ReactionRequest tapTemplate = builder.Build(Owner(8, NpcInputs.Tap, "FADED", 9)).Request;
         manager.Cache.Add(tapTemplate, ReactionResult.Success("g", NpcActions.Greet, NpcTargets.Player, "왔구나, 반가워!", ReactionSource.Slm));
         NpcResponse tapCache = Ask(manager, builder.Build(Owner(8, NpcInputs.Tap, "FADED", 9)).Request);
-        Check(tapCache.Note == NpcRequestManager.PrefetchedNote && !tapCache.Reaction.AsksCare, "보관함의 탭 인사는 AsksCare 아님 ← " + tapCache.Note);
+        Check(Shown(tapCache) != null && tapCache.Note == NpcRequestManager.PrefetchedNote && !Shown(tapCache).AsksCare, "보관함의 탭 인사는 AsksCare 아님 ← " + Describe(tapCache));
 
         // 5) 후보가 섞인 요청(인사 + 안부 답하기, 흐려짐): 부탁 앞 문장·부탁 채우기·부탁 요구는 모델이 고른 행동으로 본다 (Copilot 리뷰).
         // 예전에는 후보에 안부 답하기가 있기만 하면 인사를 골라도 앞 문장과 부탁을 붙여 '부탁하는 인사'가 AsksCare=false 로 나갔다
@@ -8906,19 +8906,38 @@ public static class Program
         Check(noSlm.Cache.AddTemplate(staleTemplate, ReactionResult.Success("old", NpcActions.AnswerStatus, NpcTargets.Player, "마지막 관리가 9일 전이었어. 오늘은 그냥 그래.", ReactionSource.Slm)),
                 "부탁 없는 칸 있는 안부를 보관함에 넣음 (예전 판에서 남은 것 흉내)");
         NpcResponse staleTemplateResponse = Ask(noSlm, builder.Build(Owner(8, NpcInputs.AskStatus, "FADED", 12)).Request);
-        Check(staleTemplateResponse.Note != NpcRequestManager.PrefetchedNote && staleTemplateResponse.Reaction.AsksCare && NpcLineChecks.HasAsk(staleTemplateResponse.Reaction.Line)
-                && noSlm.Cache.TemplateCount(staleTemplate) == 0,
-                "부탁 없는 칸 있는 대사는 꺼내지 않고 버린 뒤 부탁 있는 기본 대사 ← " + staleTemplateResponse.Note + " / " + staleTemplateResponse.Reaction.Line);
+        Check(Shown(staleTemplateResponse) != null && staleTemplateResponse.Note != NpcRequestManager.PrefetchedNote && Shown(staleTemplateResponse).AsksCare
+                && NpcLineChecks.HasAsk(Shown(staleTemplateResponse).Line) && noSlm.Cache.TemplateCount(staleTemplate) == 0,
+                "부탁 없는 칸 있는 대사는 꺼내지 않고 버린 뒤 부탁 있는 기본 대사 ← " + Describe(staleTemplateResponse));
         ReactionRequest staleExact = builder.Build(Owner(8, NpcInputs.AskStatus, "RESEALED", 16)).Request;
         noSlm.Cache.Add(staleExact, ReactionResult.Success("old", NpcActions.AnswerStatus, NpcTargets.Player, "몸이 많이 흐려졌어.", ReactionSource.Slm));
         NpcResponse staleExactResponse = Ask(noSlm, builder.Build(Owner(8, NpcInputs.AskStatus, "RESEALED", 16)).Request);
-        Check(staleExactResponse.Note != NpcRequestManager.PrefetchedNote && staleExactResponse.Reaction.AsksCare && NpcLineChecks.HasAsk(staleExactResponse.Reaction.Line),
-                "부탁 없는 보관 대사(같은 상황)도 꺼내지 않음 ← " + staleExactResponse.Note + " / " + staleExactResponse.Reaction.Line);
+        Check(Shown(staleExactResponse) != null && staleExactResponse.Note != NpcRequestManager.PrefetchedNote && Shown(staleExactResponse).AsksCare
+                && NpcLineChecks.HasAsk(Shown(staleExactResponse).Line),
+                "부탁 없는 보관 대사(같은 상황)도 꺼내지 않음 ← " + Describe(staleExactResponse));
         ReactionRequest goodTemplate = builder.Build(Owner(8, NpcInputs.AskStatus, "FADED", 9)).Request;
         noSlm.Cache.AddTemplate(goodTemplate, ReactionResult.Success("ok", NpcActions.AnswerStatus, NpcTargets.Player, "마지막 관리가 9일 전이었어. 시간 되면 닦아 줄래?", ReactionSource.Slm));
         NpcResponse goodTemplateResponse = Ask(noSlm, builder.Build(Owner(8, NpcInputs.AskStatus, "FADED", 12)).Request);
-        Check(goodTemplateResponse.Note == NpcRequestManager.PrefetchedNote && goodTemplateResponse.Reaction.AsksCare && goodTemplateResponse.Reaction.Line.Contains("12일"),
-                "부탁 있는 칸 있는 대사는 SLM 없이도 그대로 꺼냄 ← " + goodTemplateResponse.Note + " / " + goodTemplateResponse.Reaction.Line);
+        Check(Shown(goodTemplateResponse) != null && goodTemplateResponse.Note == NpcRequestManager.PrefetchedNote && Shown(goodTemplateResponse).AsksCare
+                && Shown(goodTemplateResponse).Line.Contains("12일"),
+                "부탁 있는 칸 있는 대사는 SLM 없이도 그대로 꺼냄 ← " + Describe(goodTemplateResponse));
+    }
+
+    // 띄운 반응. 응답이 없거나 띄우지 않았거나(ShouldShow=false) 반응이 비었으면 null — 검사 조건이 '띄웠는지'를 엄격히 보면서 예외 없이 실패로 적게 한다 (CodeRabbit 리뷰)
+    private static ReactionResult Shown(NpcResponse response)
+    {
+        return response != null && response.ShouldShow ? response.Reaction : null;
+    }
+
+    // 검사 메시지용 응답 설명. 반응이 없어도 예외를 내지 않는다 — 메시지를 만들다 Verify 가 멈추면 어느 검사가 틀렸는지 적지 못한다
+    private static string Describe(NpcResponse response)
+    {
+        if (response == null)
+        {
+            return "(응답 없음)";
+        }
+        ReactionResult shown = Shown(response);
+        return (response.Note ?? "(메모 없음)") + " / " + (shown == null ? "(띄운 반응 없음)" : shown.Source + " " + shown.ActionId + " \"" + shown.Line + "\" AsksCare=" + shown.AsksCare);
     }
 
     // 클라이언트가 고르는 애니메이션: 정화 부탁(AsksCare)이면 시무룩한 Negative, 아니면 행동의 애니메이션(actions.json — Idle·Walking·Positive·Struggle)
@@ -9000,6 +9019,13 @@ public static class Program
         int checkedCount = 0;
         bool carePositiveSeen = false;
         var wrong = new List<string>();
+        // 관리자·SLM 행이 실제로 어느 길로 나갔는지 (CodeRabbit 리뷰: 판정만 보면 SLM 길이 늘 실패해 기본 대사로 내려가도 통과한다).
+        // 모델을 쓰는 장면 × 페르소나 도깨비는 가짜 모델의 답이 검사를 통과하게 짰으니 SLM 대사여야 하고, 나머지(정해진 대사·대사 없음·페르소나 없는 도깨비)는 기본 대사다
+        int slmServed = 0;
+        int fallbackServed = 0;
+        int noPersonaFallback = 0;
+        var wrongPath = new List<string>();
+        var personaRelics = new HashSet<int>(personas.personas.Select(persona => persona.relicId));
         foreach (Tuple<string, Func<int, NpcContextInput>, string> scene in scenes)
         {
             foreach (int relicId in relics)
@@ -9014,12 +9040,34 @@ public static class Program
                 string slmAction = probe.Candidates[0].ActionId;
                 backend.Reply = Out(slmAction, NpcTargets.Player, scene.Item3 == "Negative" ? "시간 되면 닦아 줄래?" : "고마워, 반가워!");
 
+                NpcResponse slmResponse = Ask(slmManager, SceneRequest(builder, scene.Item2(relicId)));
                 var paths = new List<KeyValuePair<string, ReactionResult>>
                 {
                     new KeyValuePair<string, ReactionResult>("규칙", rule.Generate(SceneRequest(builder, scene.Item2(relicId)), CancellationToken.None)),
                     new KeyValuePair<string, ReactionResult>("관리자·기본 대사", Ask(ruleManager, SceneRequest(builder, scene.Item2(relicId))).Reaction),
-                    new KeyValuePair<string, ReactionResult>("관리자·SLM", Ask(slmManager, SceneRequest(builder, scene.Item2(relicId))).Reaction),
+                    new KeyValuePair<string, ReactionResult>("관리자·SLM", Shown(slmResponse)),
                 };
+                // 관리자·SLM 행의 길: 모델을 쓰는 장면의 페르소나 도깨비는 모델 대사, 그 밖은 기본 대사
+                bool expectSlm = !NpcActions.SkipsModel(probe.Candidates) && personaRelics.Contains(relicId);
+                ReactionResult slmShown = Shown(slmResponse);
+                bool servedBySlm = slmShown != null && !slmResponse.UsedFallback && slmShown.Source == ReactionSource.Slm;
+                bool servedByRule = slmShown != null && slmResponse.UsedFallback && slmShown.Source == ReactionSource.Rule;
+                if (servedBySlm)
+                {
+                    slmServed++;
+                }
+                else if (servedByRule)
+                {
+                    fallbackServed++;
+                    if (!personaRelics.Contains(relicId))
+                    {
+                        noPersonaFallback++;
+                    }
+                }
+                if (expectSlm ? !servedBySlm : !servedByRule)
+                {
+                    wrongPath.Add(scene.Item1 + " #" + relicId + ": " + (expectSlm ? "SLM 대사여야 함" : "기본 대사여야 함") + " ← " + Describe(slmResponse));
+                }
                 foreach (KeyValuePair<string, ReactionResult> path in paths)
                 {
                     checkedCount++;
@@ -9055,6 +9103,10 @@ public static class Program
         Check(wrong.Count == 0, "장면 " + scenes.Count + "개 × 도깨비 " + relics.Count + "마리 × 길 3개(" + checkedCount + "건): Negative 는 정화 부탁에서만, Positive 장면은 Positive"
                 + (wrong.Count > 0 ? " ← " + string.Join(" / ", wrong.Take(8).ToArray()) + (wrong.Count > 8 ? " 외 " + (wrong.Count - 8) + "건" : "") : ""));
         Check(carePositiveSeen, "관리 감사에서 Positive(thank_joyful)를 고르는 도깨비가 있음 — 흐려졌다 나아도 기뻐함이 시무룩함에 가리지 않음");
+        int slmRows = scenes.Count * relics.Count;
+        Check(wrongPath.Count == 0 && slmServed + fallbackServed == slmRows && slmServed > 0 && noPersonaFallback == scenes.Count,
+                "관리자·SLM 행의 길 (" + slmRows + "건): 모델 대사 " + slmServed + "건, 기본 대사 " + fallbackServed + "건(정해진 대사·대사 없음·페르소나 없는 도깨비 " + noPersonaFallback + "건 포함)"
+                + (wrongPath.Count > 0 ? " ← " + string.Join(" / ", wrongPath.Take(8).ToArray()) + (wrongPath.Count > 8 ? " 외 " + (wrongPath.Count - 8) + "건" : "") : ""));
 
         // Negative 는 늘 안부 답하기(Idle 행동)에서만 — Positive 행동(감사·이름·깨어남)과 겹치지 않는다
         ReactionRequest fadedAsk = builder.Build(Owner(8, NpcInputs.AskStatus, "FADED", 9)).Request;
