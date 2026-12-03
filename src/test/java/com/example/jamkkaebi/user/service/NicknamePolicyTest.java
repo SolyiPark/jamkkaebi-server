@@ -80,4 +80,10 @@ class NicknamePolicyTest {
         assertThat(policy.validate(" 잠 깨비 ")).isEqualTo("잠 깨비");
         assertThat(policy.validate("a&b=c")).isEqualTo("a&b=c");
     }
+
+    @Test
+    @DisplayName("10자로 자른 끝이 공백이면 공백 없이 저장한다")
+    void trimsAfterTruncation() {
+        assertThat(policy.sanitize("가나다라마바사아자 차카")).isEqualTo("가나다라마바사아자");
+    }
 }

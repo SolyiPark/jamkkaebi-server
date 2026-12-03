@@ -164,4 +164,21 @@ class SuccessStreakTest extends CoreLoopApiTestSupport {
         expectStreak(patch(player, "/api/users/me/nickname", "{\"nickname\":\"새이름\"}")
                 .andExpect(status().isOk()), 1, 1, true);
     }
+
+    @Test
+    @DisplayName("자정 직전에 정산한 성공은 응답에도 그날의 성공으로 나온다")
+    void 자정_직전_성공() throws Exception {
+        Player player = player("밤샘");
+        give(player, 1);
+        clock.set(START.toLocalDate().atTime(23, 58));
+        String token = startPurification(player, 1, null);
+
+        // 서비스가 시각을 읽을 때마다 1ms 씩 흐른다 — 정산과 응답이 시각을 따로 읽으면 응답은 다음 날이다
+        clock.set(START.toLocalDate().atTime(23, 59, 59, 999_000_000));
+        clock.tickEachRead(Duration.ofMillis(1));
+        ResultActions reported = post(player, "/api/purifications/{token}/result", SUCCESS_BODY, token);
+        clock.tickEachRead(Duration.ZERO);
+
+        expectStreak(reported.andExpect(status().isOk()), 1, 1, true);
+    }
 }

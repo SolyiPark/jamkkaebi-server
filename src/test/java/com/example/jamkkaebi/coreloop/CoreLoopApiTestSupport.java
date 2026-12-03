@@ -89,6 +89,7 @@ abstract class CoreLoopApiTestSupport {
 
     @BeforeEach
     void resetWorld() {
+        clock.tickEachRead(Duration.ZERO);
         clock.set(START);
         // 시딩은 덮어쓰기라 몇 번을 돌려도 결과가 같다. 기동 시점 실행 여부에 기대지 않는다.
         masterDataSeeder.seed();

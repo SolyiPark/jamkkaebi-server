@@ -100,9 +100,11 @@ public class BoxService {
         }
 
         requireWorkbenchRoom(user);
-        int spent = consumeEntry(user, request.source());
-
+        // 시각은 한 번만 읽는다. 비용을 셀 날짜(무료 상자·구매 횟수·선물권)와 기록에 남길 날짜가 같아야 한다 —
+        // 따로 읽으면 자정을 사이에 두고 어제 몫을 확인한 상자가 오늘 기록으로 남아 오늘의 무료 상자를 막는다
         LocalDateTime now = gameClock.now();
+        int spent = consumeEntry(user, request.source(), now.toLocalDate());
+
         List<RelicMaster> all = catalog.allRelics();
         List<Integer> ownedIds = userRelicRepository.findRelicIdsByUserId(user.getId());
         Integer drawnId = gachaMachine.draw(user.getId(),
@@ -145,8 +147,7 @@ public class BoxService {
     }
 
     // 경로별 비용
-    private int consumeEntry(User user, BoxSource source) {
-        LocalDate today = gameClock.today();
+    private int consumeEntry(User user, BoxSource source, LocalDate today) {
         return switch (source) {
             case FREE -> {
                 if (openLogRepository.existsByUserIdAndSourceAndOpenedDate(user.getId(), BoxSource.FREE, today)) {

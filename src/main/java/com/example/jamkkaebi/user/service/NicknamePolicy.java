@@ -48,7 +48,8 @@ public class NicknamePolicy {
             return DEFAULT_NICKNAME;
         }
 
-        String truncated = truncate(trimmed);
+        // 자른 끝이 공백이면 다시 다듬는다 — "가나다라마바사아자 차카" 를 10자로 자르면 "가나다라마바사아자 " 가 된다
+        String truncated = truncate(trimmed).trim();
         if (truncated.codePointCount(0, truncated.length()) < MIN_LENGTH) {
             return DEFAULT_NICKNAME;
         }
