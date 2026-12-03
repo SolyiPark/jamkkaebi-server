@@ -266,6 +266,10 @@ public class PurificationService {
         if (session.getEntryRoute() == EntryRoute.CARE) {
             userRelic.recordPerfect(perfect);
         }
+        if (success) {
+            // 최초 정화든 관리 플레이든 성공으로 정산한 판은 그날의 연속 기록을 채운다. 사용자 행은 이미 잠겨 있다.
+            user.recordPurificationSuccess(now.toLocalDate());
+        }
         if (reward.jeongseong() > 0) {
             userRepository.addJeongseong(user.getId(), reward.jeongseong());
         }
