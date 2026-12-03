@@ -116,6 +116,17 @@ public class UserRelic extends BaseTimeEntity {
     @Column(name = "acquired_at", nullable = false)
     private LocalDateTime acquiredAt;
 
+    /**
+     * 도감에 등록됐지만 사용자가 아직 그 카드를 열어 보지 않았는지("새로 등록" 표시).
+     *
+     * <p>최초 정화를 끝까지 마쳐 완료되는 순간 켜지고, 도감에서 카드를 열었다는 요청으로 꺼진다.
+     * "본 것"이 아니라 "안 본 것"을 적는 이유: 이 칸이 생기기 전에 완료한 유물이 기본값(false)으로
+     * 이미 본 것이 되어, 기존 행을 고쳐 쓰지 않아도 된다.
+     */
+    @ColumnDefault("false")
+    @Column(name = "is_codex_unread", nullable = false)
+    private boolean codexUnread;
+
     private UserRelic(Long userId, Integer relicId, LocalDateTime acquiredAt) {
         this.userId = userId;
         this.relicId = relicId;
@@ -149,6 +160,21 @@ public class UserRelic extends BaseTimeEntity {
         status = RelicStatus.COMPLETED;
         lastPurifiedAt = now;
         clarityAnchorAt = now;
+        // 도감에 방금 등록됐다. 사용자가 카드를 열어 볼 때까지 "새로 등록"으로 남는다.
+        codexUnread = true;
+    }
+
+    /**
+     * 도감에서 이 카드를 열어 봤다. 이미 본 카드면 아무것도 바꾸지 않는다.
+     *
+     * @return 이번에 표시를 껐으면 {@code true}
+     */
+    public boolean markCodexViewed() {
+        if (!codexUnread) {
+            return false;
+        }
+        codexUnread = false;
+        return true;
     }
 
     /**
