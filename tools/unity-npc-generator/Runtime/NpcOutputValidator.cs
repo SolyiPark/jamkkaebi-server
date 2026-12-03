@@ -430,8 +430,10 @@ namespace Jamkkaebi.Npc
             // 상황에 맞는 한 문장으로 줄인다 (지난 대화 꺼내기는 기억의 내용이 뒤 문장에 있을 수 있어 건드리지 않는다)
             if (action != NpcActions.RecallTalk)
             {
-                fixedLine = NpcLineChecks.KeepOneSentence(fixedLine, NpcLineChecks.NeedsAsk(request));
-                if (NpcLineChecks.NeedsAsk(request) || noRecord)
+                // 부탁 문장을 남길지는 모델이 고른 행동으로 본다 (정화 부탁 AsksCare 와 같은 판정)
+                bool asksCare = NpcActions.AsksCare(request, action);
+                fixedLine = NpcLineChecks.KeepOneSentence(fixedLine, asksCare);
+                if (asksCare || noRecord)
                 {
                     fixedLine = NpcLineChecks.FixTodayAlso(fixedLine);
                 }
@@ -544,8 +546,9 @@ namespace Jamkkaebi.Npc
                 }
             }
 
-            // 흐려진 안부: 코드가 정한 사실 문장(이미 한 말) + 모델의 부탁 문장. 한 문장 줄이기는 모델이 쓴 부분에만 했다
-            string linePrefix = PromptAssembler.LinePrefix(request);
+            // 흐려진 안부: 코드가 정한 사실 문장(이미 한 말) + 모델의 부탁 문장. 한 문장 줄이기는 모델이 쓴 부분에만 했다.
+            // 모델이 안부 답하기를 골랐을 때만 붙이고 부탁을 채운다 — 다른 행동(인사)에 붙이면 부탁하는 인사인데 결과는 AsksCare 가 아니다 (Copilot 리뷰)
+            string linePrefix = NpcActions.AsksCare(request, action) ? PromptAssembler.LinePrefix(request) : null;
             if (linePrefix != null && line.Length > 0)
             {
                 // 모델의 부분에 부탁이 없거나 사실이 둘이면 거르고 다시 만들지 않고 코드가 부탁 문장을 채운다 (2026-11-17 22:07 시험)
@@ -732,11 +735,13 @@ namespace Jamkkaebi.Npc
             {
                 return new OutputCheck(OutputProblem.Foreign, "영문·가나·한자가 섞임 '" + fitted + "'", action, target, fitted, line, truncated);
             }
-            if (NpcLineChecks.NeedsAsk(request) && !NpcLineChecks.HasAsk(fitted))
+            // 정화 부탁(AsksCare)으로 나갈 대사는 꼭 부탁을 담는다 — 고른 행동으로 본다. 후보가 섞여 프롬프트가 부탁을 시키지 않았어도(앞 문장 없음) 안부 답하기를 골랐으면 요구한다
+            bool asksCare = NpcActions.AsksCare(request, action);
+            if (asksCare && !NpcLineChecks.HasAsk(fitted))
             {
                 return new OutputCheck(OutputProblem.MissingAsk, "닦아 달라는 부탁이 없다 '" + fitted + "'", action, target, fitted, line, truncated);
             }
-            if (NpcLineChecks.NeedsAsk(request) && NpcLineChecks.MixedAskFacts(fitted))
+            if (asksCare && NpcLineChecks.MixedAskFacts(fitted))
             {
                 return new OutputCheck(OutputProblem.WrongHistory, "상태와 며칠 전을 함께 말함 '" + fitted + "'", action, target, fitted, line, truncated);
             }

@@ -21,7 +21,7 @@ namespace Jamkkaebi.Npc
     ///
     /// <para>대사 규칙</para>
     /// <list type="bullet">
-    /// <item>안부 답하기: 흐려짐·재봉인이면 관리 부탁, RecentCareDays 일 안에 관리를 받았으면 그 일을 떠올림, 아니면 평소 상태.</item>
+    /// <item>안부 답하기: 흐려짐·재봉인이면 관리 부탁(결과의 AsksCare 가 true, faded 풀에 없으면 fallback 의 faded 풀 — 평소 안부 풀로 내려가지 않는다), RecentCareDays 일 안에 관리를 받았으면 그 일을 떠올림, 아니면 평소 상태.</item>
     /// <item>이야기 듣기(늘 이 생성기가 맡는다 — SLM 은 이야기를 만들지 않는다): 페르소나 도깨비는 실화를 담은 이야기 대사(stories) 중 요청의 story_index 번째를 쓰고, 번호가 없으면
     /// StoryRotation 으로 돌려 가며 고른다 — 다 들려줄 때까지 같은 이야기를 반복하지 않는다. 페르소나 없는 도깨비는
     /// 자료 문장(verified_story)을 바꾸지 않고 그대로 싣고 앞뒤에 말투를 붙인다.</item>
@@ -41,9 +41,13 @@ namespace Jamkkaebi.Npc
         /// <summary>관리 뒤에도 아직 선명이 아닐 때의 감사 대사 변형 (default_lines.json 의 thank_calm·thank_joyful "partial").</summary>
         public const string PartialCareVariant = "partial";
 
-        private const string VerifiedPrefix = "검수된 사실:";
+        /// <summary>
+        /// 흐려짐·재봉인일 때의 안부 대사 변형 (default_lines.json 의 answer_status "faded") — 정화(관리) 부탁 대사다.
+        /// 이 변형을 고르는 판정은 <see cref="NpcActions.AsksCare"/> 이고, 결과의 <see cref="ReactionResult.AsksCare"/> 도 같은 판정이다.
+        /// </summary>
+        public const string FadedStatusVariant = "faded";
 
-        private static readonly string[] FadedClarities = { "FADED", "RESEALED", "흐려짐", "재봉인" };
+        private const string VerifiedPrefix = "검수된 사실:";
 
         private readonly DefaultLineCatalog catalog;
         private readonly Random random;
@@ -142,7 +146,7 @@ namespace Jamkkaebi.Npc
                 {
                     return ReactionResult.Failed(request.RequestId, FailReason.Error, ReactionSource.Rule);
                 }
-                return ReactionResult.Success(request.RequestId, chosen.ActionId, target, line, ReactionSource.Rule);
+                return ReactionResult.Success(request.RequestId, chosen.ActionId, target, line, ReactionSource.Rule).WithCareAsk(request);
             }
             catch (Exception)
             {
@@ -208,8 +212,9 @@ namespace Jamkkaebi.Npc
             }
 
             string variant = actionId == NpcActions.AnswerStatus ? StatusVariant(request) : CareVariant(request, actionId);
-            List<string> lines = variant == PartialCareVariant
-                    // 덜 나았을 때는 일반 감사 풀("약속대로 깨끗해졌네")로 내려가지 않는다 — 다 나은 것처럼 말하게 된다
+            List<string> lines = variant == PartialCareVariant || variant == FadedStatusVariant
+                    // 덜 나았을 때는 일반 감사 풀("약속대로 깨끗해졌네")로 내려가지 않는다 — 다 나은 것처럼 말하게 된다.
+                    // 흐려진 안부도 평소 안부 풀로 내려가지 않는다 — 결과가 정화 부탁(AsksCare)이라고 하는데 부탁이 없는 대사가 된다
                     ? spirit.FindLines(actionId, variant) ?? catalog.fallback.FindLines(actionId, variant)
                     : spirit.FindLines(actionId, variant)
                             ?? spirit.FindLines(actionId, "")
@@ -304,15 +309,14 @@ namespace Jamkkaebi.Npc
             }
             int arrow = result.LastIndexOf('→');
             string after = (arrow >= 0 ? result.Substring(arrow + 1) : result).Trim();
-            return after.Length == 0 || after == "선명" || after.Equals("CLEAR", StringComparison.OrdinalIgnoreCase) ? "" : PartialCareVariant;
+            return after.Length == 0 || NpcClarity.Normalize(after) == NpcClarity.Clear ? "" : PartialCareVariant;
         }
 
         private static string StatusVariant(ReactionRequest request)
         {
-            string clarity = request.FindFact(NpcFactKeys.Clarity);
-            if (clarity != null && Array.IndexOf(FadedClarities, clarity.Trim()) >= 0)
+            if (NpcActions.AsksCare(request, NpcActions.AnswerStatus))
             {
-                return "faded";
+                return FadedStatusVariant;
             }
             int days;
             if (int.TryParse(request.FindFact(NpcFactKeys.LastCareDaysAgo), out days) && days <= RecentCareDays)

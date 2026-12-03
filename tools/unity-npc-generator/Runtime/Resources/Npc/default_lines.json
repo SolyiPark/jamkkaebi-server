@@ -1,5 +1,5 @@
 {
-  "contentVersion": "lines-18",
+  "contentVersion": "lines-19",
   "namePolicy": "like_name 은 주인이 지어 준 이름이 서버에 저장된 뒤의 반응이다(NpcNaming). 여기 대사에는 이름을 넣지 않는다 — 조사가 이름의 받침에 따라 달라지고, 부를 수 없는 이름에도 그대로 쓴다. 변형: first(처음 지어 줌)·rename(바꿈)·restore(원래 이름으로 되돌림 — 반가운 인사가 아니라 원래 이름도 좋다는 말), 그 이름에서 기뻐할 거리 owner(주인 닉네임이 들어 있음)·echo(내 것을 닮음)·rhythm(소리가 되풀이됨)·short(두 글자)·long(여섯 글자 이상)은 바뀐 꼴보다 먼저 쓴다. 어떤 이름이든 평가하거나 밀어내지 않고 기뻐한다.",
   "awakenPolicy": "thank_awaken 은 최초 정화를 마친 도깨비를 전시관에서 처음 탭했을 때의 감사다(입력 awaken, S-9). 처음 만난 사이라 관리 감사(thank_calm·thank_joyful)와 달리 지난 관리·오랜만·다시를 말하지 않는다. '깨어났'은 공통 금칙어(어색한 말 — 모델이 상황 문장 \"다시 깨어났지만\"을 옮긴 말)라 '눈을 떴'·'일어났'·'깼'으로 쓴다. 한 번뿐인 장면이라 모델을 부르지 않고 이 풀만 쓴다 — 페르소나 도깨비와 fallback 모두 3개 이상(Verify 가 검사).",
   "storyPolicy": "stories 는 실화를 담은 이야기 대사로(잠깨비 목적에 맞춰 고른 실화), npc-prompt-test/data/personas.json 의 stories 와 같은 순서다. 사실은 그대로 두고 말투만 입혔다. 돌려 가며 써서 다 들려줄 때까지 같은 이야기를 반복하지 않는다. fallback(페르소나가 아직 없는 도깨비)은 stories 없이 자료 문장(verified_story) 앞뒤에 storyPrefix·storyTail 을 붙인다.",
@@ -15,7 +15,7 @@
       ],
       "pools": [
         { "actionId": "greet", "variant": "", "lines": ["어흠, 왔구나.", "어흠, 왔네? 기다렸어.", "별일 없었지? 내가 다 살피고 있었어.", "어흠, 마침 순찰 중이었어.", "수상한 낌새는 없었어. 반가워!", "어흠, 반가워. 내가 지키고 있었지."] },
-        { "actionId": "answer_status", "variant": "faded", "lines": ["어흠, 몸이 좀 흐려졌어. 닦아 줄래?", "흐려져서 체면이 말이 아니야."] },
+        { "actionId": "answer_status", "variant": "faded", "lines": ["어흠, 몸이 좀 흐려졌어. 닦아 줄래?", "흐려져서 체면이 말이 아니야. 좀 닦아 줘."] },
         { "actionId": "answer_status", "variant": "recent_care", "lines": ["지난번에 닦아 준 덕에 멀쩡해.", "요전에 관리해 줘서 아주 선명해."] },
         { "actionId": "answer_status", "variant": "default", "lines": ["어흠, 나는 별일 없어.", "수상한 건 하나도 없었어."] },
         { "actionId": "recall_talk", "variant": "", "lines": ["지난번 일은 장부에 적어 뒀어.", "그때 일, 나는 안 잊었어."] },
@@ -47,7 +47,7 @@
       ],
       "pools": [
         { "actionId": "greet", "variant": "", "lines": ["어머, 왔구나.", "호호, 어서 와. 보고 싶었어.", "호호, 반가워. 편히 앉아.", "어머, 와 줬구나. 고마워.", "호호, 향이 먼저 알아챘어."] },
-        { "actionId": "answer_status", "variant": "faded", "lines": ["어머, 향이 좀 흐려졌어. 손 봐 줄래?", "몸이 흐려졌네. 살살 닦아 주면 좋겠어."] },
+        { "actionId": "answer_status", "variant": "faded", "lines": ["어머, 향이 좀 흐려졌어. 닦아 줄래?", "몸이 흐려졌네. 살살 닦아 주면 좋겠어."] },
         { "actionId": "answer_status", "variant": "recent_care", "lines": ["요전에 닦아 준 덕에 향이 맑아.", "호호, 지난번 손길 덕에 개운해."] },
         { "actionId": "answer_status", "variant": "default", "lines": ["호호, 별일 없어.", "오늘도 포근하고 고요해."] },
         { "actionId": "recall_talk", "variant": "", "lines": ["어머, 그때 일이 떠오르네.", "지난번 이야기, 아직 기억하고 있어."] },
@@ -111,7 +111,7 @@
       ],
       "pools": [
         { "actionId": "greet", "variant": "", "lines": ["…왔어?", "왔구나. 잘 왔어.", "…왔네. 반가워.", "…와 줬구나. 고마워.", "…마침 생각하고 있었어."] },
-        { "actionId": "answer_status", "variant": "faded", "lines": ["좀 흐려졌어. 시간 되면 손봐 줘.", "...닦아 주면 좋고."] },
+        { "actionId": "answer_status", "variant": "faded", "lines": ["좀 흐려졌어. 시간 되면 닦아 줘.", "...닦아 주면 좋고."] },
         { "actionId": "answer_status", "variant": "recent_care", "lines": ["…지난번에 닦아 줘서 아직 괜찮아.", "…요전에 손봐 준 거, 아직 반짝여."] },
         { "actionId": "answer_status", "variant": "default", "lines": ["…별일 없어.", "자개도 멀쩡해. 걱정 마."] },
         { "actionId": "recall_talk", "variant": "", "lines": ["그 자개 얘기, 기억하지?", "저번에 한 얘기, 잊진 않았어."] },
@@ -302,7 +302,7 @@
     "stories": [],
     "pools": [
       { "actionId": "greet", "variant": "", "lines": ["반가워요.", "어서 오세요."] },
-      { "actionId": "answer_status", "variant": "faded", "lines": ["조금 흐려졌어요. 관리해 주실래요?"] },
+      { "actionId": "answer_status", "variant": "faded", "lines": ["조금 흐려졌어요. 관리해 주면 좋겠어요."] },
       { "actionId": "answer_status", "variant": "recent_care", "lines": ["지난번 관리 덕분에 괜찮아요."] },
       { "actionId": "answer_status", "variant": "default", "lines": ["저는 잘 지내요."] },
       { "actionId": "recall_talk", "variant": "", "lines": ["지난번 일, 기억하고 있어요."] },

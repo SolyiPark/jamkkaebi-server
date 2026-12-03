@@ -320,6 +320,13 @@ namespace Jamkkaebi.Npc
                             continue;
                         }
                     }
+                    if (MissingCareAsk(request, taken))
+                    {
+                        // 정화 부탁으로 나갈 대사인데 부탁이 없다 — 다시 검사(Recheck)가 없는 관리자(SLM 없음)에서도 버린다
+                        live.RemoveAt(i);
+                        i--;
+                        continue;
+                    }
                     if (live[i].FromStore)
                     {
                         System.Threading.Interlocked.Increment(ref takenFromStore);
@@ -495,13 +502,23 @@ namespace Jamkkaebi.Npc
                     ReactionResult result = live[i].Result;
                     live.RemoveAt(i);
                     i--;
-                    if (!PromptAssembler.FindRepeat(result.Line, recent).HasValue)
+                    if (!PromptAssembler.FindRepeat(result.Line, recent).HasValue && !MissingCareAsk(request, result))
                     {
                         return result;
                     }
                 }
                 return null;
             }
+        }
+
+        /// <summary>
+        /// 이 요청에서 정화 부탁(<see cref="ReactionResult.AsksCare"/>)으로 나갈 대사인데 부탁이 없는지. 응답은 AsksCare 를 지금 요청으로 다시 정하므로(NpcResponse.Show)
+        /// 견본으로 만든 대사·예전 판의 파일에 남은 대사도 AsksCare 로 나간다. 다시 검사(Recheck)는 SLM 생성기가 있을 때만 있어서, 없을 때도 꺼내는 곳에서 막는다 —
+        /// 출력 검사와 같은 기준(<see cref="NpcLineChecks.HasAsk"/>).
+        /// </summary>
+        private static bool MissingCareAsk(ReactionRequest request, ReactionResult result)
+        {
+            return NpcActions.AsksCare(request, result.ActionId) && !NpcLineChecks.HasAsk(result.Line);
         }
 
         /// <summary>보관 중인 열쇠(칸) 수. 시험용 — 읽기만 해서는 늘지 않고, 지난 칸은 쓸려 나가야 한다.</summary>
