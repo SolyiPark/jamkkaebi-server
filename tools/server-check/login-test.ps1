@@ -25,6 +25,12 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $Server = $Server.TrimEnd('/')
+# 토큰을 주고받는 시험이라 https 서버만 받는다. http 면 아무 요청도 보내기 전에 멈춘다 (평문으로 토큰이 오가지 않게)
+$serverUri = $null
+if (-not [Uri]::TryCreate($Server, [UriKind]::Absolute, [ref]$serverUri) -or $serverUri.Scheme -ne 'https') {
+    Write-Host "https 서버 주소만 받습니다: $Server  → 예: -Server https://jamkkaebi.duckdns.org" -ForegroundColor Red
+    exit 1
+}
 # ValidateSet 은 대소문자를 가리지 않아 -Provider google 도 받는다. 서버의 AuthProvider 열거형은 대문자라 그대로 보내면 거절된다
 $Provider = $Provider.ToUpperInvariant()
 $results = New-Object System.Collections.Generic.List[object]
@@ -137,8 +143,11 @@ $authorizeUrl = if ($r.Json -and $r.Json.data) { $r.Json.data.authorizeUrl } els
 Add-Check '로그인 시작 /api/auth/login/start' ($r.Status -eq 200 -and $authorizeUrl) $r
 if (-not $authorizeUrl) { Show-Summary; return }
 
-$sameOrigin = $authorizeUrl.StartsWith("$Server/", [StringComparison]::OrdinalIgnoreCase)
+# 서버 주소와 같은 곳이고 https 여야 통과다. 아니면 브라우저 로그인·토큰 교환으로 넘어가지 않고 멈춘다
+$sameOrigin = $authorizeUrl.StartsWith("$Server/", [StringComparison]::OrdinalIgnoreCase) `
+        -and $authorizeUrl.StartsWith('https://', [StringComparison]::OrdinalIgnoreCase)
 Add-Check '로그인 주소가 서버 주소(https)로 만들어짐' $sameOrigin $null $(if (-not $sameOrigin) { "받은 주소: $authorizeUrl  → nginx 에 proxy_set_header Host / X-Forwarded-Proto 가 있는지 보세요" } else { '' })
+if (-not $sameOrigin) { Show-Summary; return }
 
 # 5. 브라우저 왕복. 끝에 jamkkaebi://auth?code=... 로 돌아오는데 PC 에는 받을 앱이 없으므로 개발자 도구에서 주소를 꺼낸다.
 try { Set-Clipboard -Value $authorizeUrl; $copied = $true } catch { $copied = $false }
