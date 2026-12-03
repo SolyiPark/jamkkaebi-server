@@ -2794,6 +2794,29 @@ public static class Program
         Check(NpcLineChecks.FixOwnPossessive("네 배려인데 고마워.", frog.ownThings) == "네 배려인데 고마워."
                 && NpcLineChecks.FixOwnPossessive("네 배려라고 생각해.", frog.ownThings) == "네 배려라고 생각해.",
                 "잡음씨 꼴이 붙어도 남의 낱말('네 배려인데'·'네 배려라고')은 그대로");
+        // 흔한 잡음씨 꼴(였구나·입니다·구나·이지)도 끝으로 본다 — "네 자개였구나."·"너의 옻칠입니다."가 그대로 남았다 (Copilot 리뷰)
+        Check(NpcLineChecks.FixOwnPossessive("네 자개였구나.", night.ownThings) == "내 자개였구나."
+                && NpcLineChecks.FixOwnPossessive("너의 옻칠입니다.", night.ownThings) == "나의 옻칠입니다."
+                && NpcLineChecks.FixOwnPossessive("네 자개구나!", night.ownThings) == "내 자개구나!"
+                && NpcLineChecks.FixOwnPossessive("네 옻칠이지?", night.ownThings) == "내 옻칠이지?"
+                && NpcLineChecks.FixOwnPossessive("네 배였구나!", frog.ownThings) == "내 배였구나!",
+                "잡음씨 꼴('였구나'·'입니다'·'구나'·'이지') 뒤의 자기 것도 '내'·'나의'로");
+        Check(NpcLineChecks.FixOwnPossessive("네 배려였구나.", frog.ownThings) == "네 배려였구나."
+                && NpcLineChecks.FixOwnPossessive("네 배려입니다.", frog.ownThings) == "네 배려입니다."
+                && NpcLineChecks.FixOwnPossessive("네 배지였어.", frog.ownThings) == "네 배지였어.",
+                "새 잡음씨 꼴이 붙어도 남의 낱말('네 배려였구나'·'네 배지였어')은 그대로");
+        // 자기 것의 다른 이름: 끝 검사 전에는 '향'·'깃'이 '향기'·'깃털'의 앞 글자로 고쳐졌다 — 다른 이름을 따로 적어 되살린다 (Copilot 리뷰)
+        Persona hyangsan = personas.Find(2);
+        Persona bong = personas.Find(7);
+        Check(NpcLineChecks.FixOwnPossessive("네 향기가 좋아.", hyangsan.ownThings) == "내 향기가 좋아."
+                && NpcLineChecks.FixOwnPossessive("그 향기는 연꽃에서 와.", hyangsan.ownThings) == "내 향기는 연꽃에서 와."
+                && NpcLineChecks.FixOwnPossessive("네 향이 은은해.", hyangsan.ownThings) == "내 향이 은은해."
+                && NpcLineChecks.FixOwnPossessive("네 깃털이 반짝여.", bong.ownThings) == "내 깃털이 반짝여."
+                && NpcLineChecks.FixOwnPossessive("너의 깃털처럼 고와.", bong.ownThings) == "나의 깃털처럼 고와.",
+                "향산이 '향기'·봉이 '깃털'(다른 이름)도 '내'·'나의'로");
+        Check(NpcLineChecks.FixOwnPossessive("네 향기로운 마음.", hyangsan.ownThings) == "네 향기로운 마음."
+                && NpcLineChecks.FixOwnPossessive("향기로운 차야.", hyangsan.ownThings) == "향기로운 차야.",
+                "다른 이름도 낱말로 끝날 때만 ('향기로운'은 그대로)");
         // '다리'는 건너는 다리·상대의 다리일 수 있어 어떤 꼴로도 고치지 않는다 (개굴이, 2026-12-01)
         Check(NpcLineChecks.FixOwnPossessive("이 다리 건너자.", frog.ownThings) == "이 다리 건너자."
                 && NpcLineChecks.FixOwnPossessive("네 다리 아프지?", frog.ownThings) == "네 다리 아프지?"
@@ -4723,6 +4746,7 @@ public static class Program
                 case "dropPlayer": got = NpcLineChecks.DropPlayerReference(line, arg); break;
                 case "craft": got = NpcLineChecks.FixCraftSpectator(NpcLineChecks.FixOwnPossessive(line, ownThings)); break;
                 case "ownShort": got = NpcLineChecks.FixOwnPossessive(line, new List<string> { "몸", "모자", "볼", "배", "다리", "석류", "귀", "모습" }); break;
+                case "ownAlias": got = NpcLineChecks.FixOwnPossessive(line, new List<string> { "몸", "향", "연꽃", "깃", "리본", "모습" }); break;
                 case "incomplete": got = NpcLineChecks.IncompleteEnding(line, arg.Length == 0 ? null : arg) ?? ""; break;
                 case "thirdPerson": got = NpcLineChecks.PlayerThirdPerson(line, arg) ?? ""; break;
                 case "reversed": got = NpcLineChecks.ReversedCall(line, arg) ?? ""; break;

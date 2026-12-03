@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.RegularExpressions;
 
 namespace Jamkkaebi.Npc
@@ -1116,13 +1117,46 @@ namespace Jamkkaebi.Npc
         // 자기 것 낱말이 거기서 끝나야 고친다: 바로 뒤가 조사(이·가·을·처럼…)이거나 한글이 아닌 글자·끝. 끝을 보지 않으면 한 글자 것('배'·'귀'·'볼' — 개굴이·석류동이,
         // 2026-12-01)이 남의 낱말의 첫 글자에 걸려 "네 배려 덕분에"를 "내 배려 덕분에"로, "그 귀여운 친구"를 "내 귀여운 친구"로 뜻을 뒤집었다. run.py 의 OWN_THING_END 와 같다
         // 조사 뒤에 '도·은·는·만·요'가 하나 더 붙는 꼴("자개까지도", "자개부터는", "자개에도")도 본다. 붙여 쓴 겹낱말("자개빛")은 고치지 않는다 — 다른 낱말일 수 있다.
-        // 잡음씨 꼴(인데·인지·이라고·라고·였어…, "네 자개인데 정말 반짝여")도 끝으로 본다 — 끝 검사를 넣으며 빠졌던 것을 정해 둔 꼴만 되살린다 (CodeRabbit 리뷰)
+        // 잡음씨 꼴(인데·인지·입니다·이라고·라고·였어·였구나·이지…, "네 자개인데 정말 반짝여", "네 자개였구나")도 끝으로 본다 — 끝 검사를 넣으며 빠졌던 것을 정해 둔 꼴만 되살린다 (CodeRabbit·Copilot 리뷰)
         // 다른 뜻이 있는 것(HomonymThings)은 어떤 꼴로도 고치지 않는다
-        private const string OwnThingEnd = "(?=(?:인데|인지|인가|이라고|이라서|이라니|이지만|이니까|이었어|라고|라서|라니|였어|이랑|이야|이나|이든|이라도|이에요|에서|에게|한테|으로|처럼|까지|부터|보다|하고|마저|조차|밖에|마다|만큼|라도|예요|이|가|은|는|을|를|도|의|과|와|랑|만|에|로|야|나|든|께|뿐)?(?:도|은|는|만|요)?(?![가-힣]))";
+        private const string OwnThingEnd = "(?=(?:인데|인지|인가|입니다|입니까|이라고|이라서|이라니|이지만|이니까|이었어|이었구나|이었네|이었지|이었다|이었고|이구나|이네|이지|이군|라고|라서|라니|였어|였구나|였네|였지|였다|였고|구나|이랑|이야|이나|이든|이라도|이에요|에서|에게|한테|으로|처럼|까지|부터|보다|하고|마저|조차|밖에|마다|만큼|라도|예요|이|가|은|는|을|를|도|의|과|와|랑|만|에|로|야|나|든|께|뿐)?(?:도|은|는|만|요)?(?![가-힣]))";
 
         // 도깨비의 것이지만 같은 꼴로 다른 뜻이 흔한 낱말 — 개굴이의 '다리'(다리·건너는 다리). "이 다리 건너자"를 "내 다리 건너자"로,
         // 상대의 다리를 묻는 "네 다리 아프지?"를 "내 다리 아프지?"로 바꾸게 되어 '네'·'그·이·저'·맨 이름 고치기와 주체 검사에서 모두 뺀다 (2026-12-01). run.py 의 HOMONYM_THINGS 와 같다
         private static readonly HashSet<string> HomonymThings = new HashSet<string> { "다리" };
+
+        // 자기 것의 다른 이름. 끝 검사를 넣기 전에는 '향'·'깃'이 '향기'·'깃털'의 앞 글자에 걸려 고쳐졌는데, 끝 검사로 빠졌다(Copilot 리뷰).
+        // 앞 글자로 맞추면 '배'가 '배려'에 걸리므로, 같은 것을 가리키는 낱말만 여기에 따로 적는다. run.py 의 OWN_THING_ALIASES 와 같다
+        private static readonly Dictionary<string, string[]> OwnThingAliases = new Dictionary<string, string[]>
+        {
+            { "향", new[] { "향기" } },
+            { "깃", new[] { "깃털" } }
+        };
+
+        // 자기 것 목록에 다른 이름(OwnThingAliases)을 더한다. 다른 이름을 먼저 둔다. run.py 의 with_aliases 와 같다
+        private static List<string> WithAliases(IEnumerable<string> things)
+        {
+            var result = new List<string>();
+            foreach (string thing in things)
+            {
+                string[] aliases;
+                if (OwnThingAliases.TryGetValue(thing, out aliases))
+                {
+                    foreach (string alias in aliases)
+                    {
+                        if (!result.Contains(alias))
+                        {
+                            result.Add(alias);
+                        }
+                    }
+                }
+                if (!result.Contains(thing))
+                {
+                    result.Add(thing);
+                }
+            }
+            return result;
+        }
 
         /// <summary>
         /// 자기 것(ownThings: 자개·옻칠·몸…)을 '네'라고 부르면 '내'로 고친다 ("네 자개는 반짝여" → "내 자개는 반짝여", "너의"→"나의").
@@ -1142,12 +1176,9 @@ namespace Jamkkaebi.Npc
                 if (!OwnPossessiveByThings.TryGetValue(key, out rx))
                 {
                     var things = new List<string>();
-                    foreach (string thing in ownThings)
+                    foreach (string thing in WithAliases(ownThings.Where(t => !string.IsNullOrEmpty(t) && !HomonymThings.Contains(t))))
                     {
-                        if (!string.IsNullOrEmpty(thing) && !HomonymThings.Contains(thing))
-                        {
-                            things.Add(Regex.Escape(thing));
-                        }
+                        things.Add(Regex.Escape(thing));
                     }
                     if (things.Count == 0)
                     {
@@ -1161,12 +1192,9 @@ namespace Jamkkaebi.Npc
             // "그 자개 공들여 만들었네"·"이 자개는…"처럼 '그·이·저'로 말하면 자개 주인을 플레이어로 가정한 말처럼 들린다(2026-11-17 22:27 시험 S14). 도깨비 자신의 것은 '내'로 말한다.
             // '몸'·'모습'은 상대의 것을 가리킬 수도 있어 고치지 않는다
             var demo = new List<string>();
-            foreach (string thing in ownThings)
+            foreach (string thing in WithAliases(ownThings.Where(t => !string.IsNullOrEmpty(t) && t != "몸" && t != "모습" && !HomonymThings.Contains(t))))
             {
-                if (!string.IsNullOrEmpty(thing) && thing != "몸" && thing != "모습" && !HomonymThings.Contains(thing))
-                {
-                    demo.Add(Regex.Escape(thing));
-                }
+                demo.Add(Regex.Escape(thing));
             }
             if (demo.Count > 0)
             {

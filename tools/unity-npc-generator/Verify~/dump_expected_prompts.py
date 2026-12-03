@@ -279,9 +279,16 @@ FN_SAMPLES = [
     # 잡음씨 꼴(인데·라고·였어…) 뒤의 자기 것도 고친다 — CodeRabbit 리뷰. 한 글자 것의 남의 낱말("네 배려인데")은 그대로
     ("craft", "네 자개인데 정말 반짝여.", ""), ("craft", "이 자개라고 자랑했지.", ""), ("craft", "너의 옻칠이었어요.", ""), ("craft", "네 자개는 반짝여.", ""),
     ("ownShort", "네 배인데 볼록하지?", ""), ("ownShort", "이 귀라서 잘 들려.", ""), ("ownShort", "네 배려인데 고마워.", ""), ("ownShort", "네 배려라고 생각해.", ""),
+    # 흔한 잡음씨 꼴(였구나·입니다·구나·이지)과 자기 것의 다른 이름(향산이 '향'→'향기', 봉이 '깃'→'깃털') — Copilot 리뷰
+    ("craft", "네 자개였구나.", ""), ("craft", "너의 옻칠입니다.", ""), ("craft", "네 자개구나!", ""), ("craft", "네 옻칠이지?", ""),
+    ("ownShort", "네 배였구나!", ""), ("ownShort", "네 배려였구나.", ""), ("ownShort", "네 배려입니다.", ""), ("ownShort", "네 배지였어.", ""),
+    ("ownAlias", "네 향기가 좋아.", ""), ("ownAlias", "그 향기는 연꽃에서 와.", ""), ("ownAlias", "네 향이 은은해.", ""), ("ownAlias", "네 깃털이 반짝여.", ""),
+    ("ownAlias", "너의 깃털처럼 고와.", ""), ("ownAlias", "네 향기로운 마음.", ""), ("ownAlias", "향기로운 차야.", ""),
 ]
 # 새 4종(개굴이·석류동이)의 것 가운데 한 글자 것이 든 목록. C# Program 의 ownShort 와 같다
 OWN_SHORT = ["몸", "모자", "볼", "배", "다리", "석류", "귀", "모습"]
+# 다른 이름이 있는 것(향산이 '향', 봉이 '깃')이 든 목록. C# Program 의 ownAlias 와 같다
+OWN_ALIAS = ["몸", "향", "연꽃", "깃", "리본", "모습"]
 
 
 def run_fn(kind, line, arg):
@@ -295,6 +302,8 @@ def run_fn(kind, line, arg):
         return run.fix_craft_spectator(run.fix_own_possessive(line, OWN_THINGS))
     if kind == "ownShort":
         return run.fix_own_possessive(line, OWN_SHORT)
+    if kind == "ownAlias":
+        return run.fix_own_possessive(line, OWN_ALIAS)
     if kind == "incomplete":
         return run.incomplete_ending(line, arg or None) or ""
     if kind == "thirdPerson":

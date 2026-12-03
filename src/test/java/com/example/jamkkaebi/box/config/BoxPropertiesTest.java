@@ -59,6 +59,19 @@ class BoxPropertiesTest {
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
+    @Test
+    @DisplayName("기록 보관 기간이 하루보다 짧으면 거절한다 — 정리가 어제 기록까지 지워 자정 넘어 재시도한 상자를 다시 열게 된다")
+    void 보관_기간_하루_이상() {
+        assertThatThrownBy(() -> retention(Duration.ofHours(1))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> retention(Duration.ofHours(23))).isInstanceOf(IllegalArgumentException.class);
+        assertThatCode(() -> retention(Duration.ofDays(1))).doesNotThrowAnyException();
+        assertThat(defaults().logRetention()).isEqualTo(Duration.ofDays(30));
+    }
+
+    private static BoxProperties retention(Duration logRetention) {
+        return new BoxProperties(null, null, null, null, null, null, null, null, logRetention);
+    }
+
     private static BoxProperties defaults() {
         return new BoxProperties(null, null, null, null, null, null, null, null, null);
     }
