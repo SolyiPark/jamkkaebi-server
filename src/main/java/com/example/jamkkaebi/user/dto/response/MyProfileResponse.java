@@ -14,12 +14,14 @@ import java.time.LocalDate;
  * @param nickname   닉네임
  * @param spiritId      프로필 아바타 식별자 ({@code null} 이면 기본 사람 모양)
  * @param successStreak 연속 정화 성공 기록
+ * @param jeongseong    정성 잔액. 정화 정산·친구 방문·선물·중복 환전으로 늘고 상자 구매로 준다
  */
 public record MyProfileResponse(
         String friendCode,
         String nickname,
         Long spiritId,
-        SuccessStreakView successStreak
+        SuccessStreakView successStreak,
+        int jeongseong
 ) {
 
     /**
@@ -27,6 +29,6 @@ public record MyProfileResponse(
      */
     public static MyProfileResponse from(User user, LocalDate today) {
         return new MyProfileResponse(user.getFriendCode(), user.getNickname(), user.getSpiritId(),
-                SuccessStreakView.of(user, today));
+                SuccessStreakView.of(user, today), user.getJeongseong());
     }
 }
