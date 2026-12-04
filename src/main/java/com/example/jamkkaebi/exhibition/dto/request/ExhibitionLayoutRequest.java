@@ -21,7 +21,9 @@ public record ExhibitionLayoutRequest(
 ) {
 
     /**
-     * @param type {@code SPIRIT} 이면 {@code id} 는 {@code relicId}, {@code BUILDING} 이면 {@code buildingId}
+     * @param type    {@code SPIRIT} 이면 {@code id} 는 {@code relicId}, {@code BUILDING} 이면 {@code buildingId}
+     * @param flipped 건물을 좌우로 뒤집어 놓는지. <b>보내지 않으면 뒤집지 않은 것으로 본다</b> (이 값이 생기기
+     *                전의 클라이언트). 도깨비에는 방향이 없어 보내도 쓰지 않는다
      */
     public record Item(
 
@@ -35,7 +37,16 @@ public record ExhibitionLayoutRequest(
             Integer x,
 
             @NotNull(message = "필수 값입니다.")
-            Integer y
+            Integer y,
+            Boolean flipped
     ) {
+
+        public Item(ExhibitItemType type, Integer id, Integer x, Integer y) {
+            this(type, id, x, y, null);
+        }
+
+        public boolean isFlipped() {
+            return Boolean.TRUE.equals(flipped);
+        }
     }
 }
