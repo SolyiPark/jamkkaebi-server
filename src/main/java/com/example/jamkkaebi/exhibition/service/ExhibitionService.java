@@ -130,7 +130,7 @@ public class ExhibitionService {
         for (UserBuilding building : buildings) {
             ExhibitionLayoutRequest.Item placement = buildingPlacements.get(building.getBuildingId());
             if (placement != null) {
-                building.placeAt(placement.x(), placement.y());
+                building.placeAt(placement.x(), placement.y(), placement.isFlipped());
             } else if (building.isDisplayed()) {
                 building.removeFromExhibition();
             }

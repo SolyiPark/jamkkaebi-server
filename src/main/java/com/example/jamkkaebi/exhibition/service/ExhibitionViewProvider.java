@@ -85,6 +85,6 @@ public class ExhibitionViewProvider implements ExhibitionViewReader {
 
     private ExhibitionView.BuildingView buildingOf(BuildingMaster master, UserBuilding owned) {
         return new ExhibitionView.BuildingView(master.getId(), master.getEra(), master.getName(), owned.getLevel(),
-                new ExhibitionView.Position(owned.getPosX(), owned.getPosY()));
+                new ExhibitionView.Position(owned.getPosX(), owned.getPosY()), owned.isFlipped());
     }
 }

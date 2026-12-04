@@ -49,6 +49,16 @@ public record ExhibitionView(Grid grid, List<SpiritView> spirits, List<BuildingV
         }
     }
 
-    public record BuildingView(Integer buildingId, Era era, String name, int level, Position position) {
+    /**
+     * 전시관의 건물.
+     *
+     * @param flipped 좌우로 뒤집어 놓았는지. 이 값이 생기기 전에 남긴 스냅샷에는 없으므로 없으면 {@code false} 로 읽는다
+     */
+    public record BuildingView(Integer buildingId, Era era, String name, int level, Position position,
+                               Boolean flipped) {
+
+        public BuildingView {
+            flipped = Boolean.TRUE.equals(flipped);
+        }
     }
 }

@@ -2,6 +2,7 @@ package com.example.jamkkaebi.coreloop;
 
 import com.example.jamkkaebi.exhibition.service.ExhibitionViewProvider;
 import com.example.jamkkaebi.friend.domain.Friendship;
+import com.example.jamkkaebi.friend.repository.ExhibitionSnapshotRepository;
 import com.example.jamkkaebi.friend.repository.FriendshipRepository;
 import com.example.jamkkaebi.friend.service.ExhibitionSnapshotService;
 import com.example.jamkkaebi.friend.spi.ExhibitionView;
@@ -55,6 +56,8 @@ class ExhibitionTest extends CoreLoopApiTestSupport {
     private FriendshipRepository friendshipRepository;
     @Autowired
     private ExhibitionSnapshotService snapshotService;
+    @Autowired
+    private ExhibitionSnapshotRepository snapshotRepository;
     @Autowired
     private ExhibitionViewProvider viewProvider;
     @Autowired
@@ -393,6 +396,91 @@ class ExhibitionTest extends CoreLoopApiTestSupport {
     }
 
     @Test
+    @DisplayName("건물을 뒤집어 저장하면 내 전시관과 친구 전시관에 뒤집힌 방향으로 실린다")
+    void 건물_뒤집어_배치() throws Exception {
+        Player owner = player("주인");
+        Player visitor = player("방문객");
+        friendshipRepository.save(Friendship.between(owner.id(), visitor.id()));
+        int buildingId = giveBuilding(owner, Era.GORYEO);
+
+        put(owner, "/api/exhibition/layout", layout(flippedBuilding(buildingId, 5, 4, true)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.buildings[0].position.x").value(5))
+                .andExpect(jsonPath("$.data.buildings[0].flipped").value(true));
+        get(owner, "/api/exhibition")
+                .andExpect(jsonPath("$.data.buildings[0].flipped").value(true));
+        get(visitor, "/api/friends/{code}/exhibition", owner.code())
+                .andExpect(jsonPath("$.data.buildings[0].flipped").value(true));
+
+        // 같은 자리에서 방향만 되돌려도 저장된다.
+        put(owner, "/api/exhibition/layout", layout(flippedBuilding(buildingId, 5, 4, false)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.buildings[0].flipped").value(false));
+        get(visitor, "/api/friends/{code}/exhibition", owner.code())
+                .andExpect(jsonPath("$.data.buildings[0].flipped").value(false));
+    }
+
+    @Test
+    @DisplayName("방향을 보내지 않으면 뒤집지 않은 것으로 저장한다 (값이 생기기 전의 클라이언트)")
+    void 방향을_보내지_않으면_기본_방향() throws Exception {
+        Player player = player("학예사");
+        int buildingId = giveBuilding(player, Era.GORYEO);
+        put(player, "/api/exhibition/layout", layout(flippedBuilding(buildingId, 5, 4, true)))
+                .andExpect(status().isOk());
+
+        // 옛 클라이언트가 방향 없이 전체 배치를 다시 보내면 기본 방향으로 돌아간다.
+        put(player, "/api/exhibition/layout", layout(item("BUILDING", buildingId, 5, 4)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.buildings[0].displayed").value(true))
+                .andExpect(jsonPath("$.data.buildings[0].flipped").value(false));
+    }
+
+    @Test
+    @DisplayName("전시관에서 내린 건물은 방향이 기본으로 돌아가고, 도깨비에 보낸 방향은 쓰지 않는다")
+    void 내린_건물은_기본_방향() throws Exception {
+        Player player = player("학예사");
+        giveCompleted(player, INCENSE_BURNER);
+        int buildingId = giveBuilding(player, Era.GORYEO);
+        put(player, "/api/exhibition/layout", layout(flippedBuilding(buildingId, 5, 4, true)))
+                .andExpect(status().isOk());
+
+        put(player, "/api/exhibition/layout", layout(
+                "{\"type\":\"SPIRIT\",\"id\":%d,\"x\":1,\"y\":1,\"flipped\":true}".formatted(INCENSE_BURNER)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.spirits[0].displayed").value(true))
+                .andExpect(jsonPath("$.data.spirits[0].flipped").doesNotExist())
+                .andExpect(jsonPath("$.data.buildings[0].displayed").value(false))
+                .andExpect(jsonPath("$.data.buildings[0].flipped").value(false));
+
+        UserBuilding saved = userBuildingRepository.findByUserIdAndBuildingId(player.id(), buildingId).orElseThrow();
+        assertThat(saved.isFlipped()).isFalse();
+    }
+
+    @Test
+    @DisplayName("방향이 생기기 전에 남긴 스냅샷도 읽히고 건물은 기본 방향으로 보인다")
+    void 방향_없는_옛_스냅샷() throws Exception {
+        Player owner = player("주인");
+        Player visitor = player("방문객");
+        friendshipRepository.save(Friendship.between(owner.id(), visitor.id()));
+        int buildingId = giveBuilding(owner, Era.GORYEO);
+        put(owner, "/api/exhibition/layout", layout(flippedBuilding(buildingId, 5, 4, true)))
+                .andExpect(status().isOk());
+
+        // 저장된 스냅샷에서 방향 값을 지워 옛 형식으로 만든다.
+        transactionTemplate.executeWithoutResult(status -> {
+            var snapshot = snapshotRepository.findById(owner.id()).orElseThrow();
+            String payload = snapshot.getPayload();
+            assertThat(payload).contains("\"flipped\":true");
+            snapshot.overwrite(payload.replace(",\"flipped\":true", ""), snapshot.getCapturedAt());
+        });
+
+        get(visitor, "/api/friends/{code}/exhibition", owner.code())
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.buildings[0].buildingId").value(buildingId))
+                .andExpect(jsonPath("$.data.buildings[0].flipped").value(false));
+    }
+
+    @Test
     @DisplayName("건물은 2×2 칸이라 왼쪽 위 칸이 그리드 끝에 붙으면 C001 이다")
     void 건물은_두_칸을_차지해_그리드_안에_들어와야_한다() throws Exception {
         Player player = player("학예사");
@@ -650,7 +738,7 @@ class ExhibitionTest extends CoreLoopApiTestSupport {
             otherTransaction.executeWithoutResult(other -> userBuildingRepository
                     .findByUserIdAndBuildingId(player.id(), buildingId).orElseThrow().levelUp());
             // 옛 값을 쥔 쪽이 배치만 바꿔 저장한다.
-            stale.placeAt(3, 4);
+            stale.placeAt(3, 4, false);
         });
 
         UserBuilding saved = userBuildingRepository.findByUserIdAndBuildingId(player.id(), buildingId)
@@ -776,6 +864,10 @@ class ExhibitionTest extends CoreLoopApiTestSupport {
 
     private static String item(String type, int id, int x, int y) {
         return "{\"type\":\"%s\",\"id\":%d,\"x\":%d,\"y\":%d}".formatted(type, id, x, y);
+    }
+
+    private static String flippedBuilding(int id, int x, int y, boolean flipped) {
+        return "{\"type\":\"BUILDING\",\"id\":%d,\"x\":%d,\"y\":%d,\"flipped\":%s}".formatted(id, x, y, flipped);
     }
 
     private static String layout(String... items) {

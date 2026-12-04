@@ -71,6 +71,11 @@ public class UserBuilding extends BaseTimeEntity {
     @Column(name = "pos_y", nullable = false)
     private int posY;
 
+    // 전시관에서 좌우로 뒤집어 놓았는지. 건물은 2×2라 뒤집어도 차지하는 칸은 같다
+    @ColumnDefault("false")
+    @Column(name = "is_flipped", nullable = false)
+    private boolean flipped;
+
     private UserBuilding(Long userId, Integer buildingId, LocalDateTime acquiredAt) {
         this.userId = userId;
         this.buildingId = buildingId;
@@ -87,14 +92,17 @@ public class UserBuilding extends BaseTimeEntity {
         level++;
     }
 
-    public void placeAt(int posX, int posY) {
+    public void placeAt(int posX, int posY, boolean flipped) {
         this.displayed = true;
         this.posX = posX;
         this.posY = posY;
+        this.flipped = flipped;
     }
 
+    // 내리면 방향도 기본으로 되돌린다. 다시 놓을 때 예전 방향이 남아 있지 않게 한다
     public void removeFromExhibition() {
         this.displayed = false;
+        this.flipped = false;
     }
 
     public void changeHidden(boolean hidden) {
