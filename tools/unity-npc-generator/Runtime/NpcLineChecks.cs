@@ -3038,7 +3038,8 @@ namespace Jamkkaebi.Npc
         // 그 움직임을 내가 했다고 밝힌 말("닦아 준 뒤 내가 쿠키도 구워 줬지")은 내 몸가짐 그대로라 둔다 (CodeRabbit 리뷰). 앞 움직임 뒤부터 이 움직임 앞까지에
         // 나를 가리키는 주어가 있고, 그 뒤에 '때·면·니까·는데·도록'으로 마디가 바뀌지 않았을 때다 ("내가 아플 때 챙겨 줘서"는 상대가 한 일). run.py 의 SELF_ACTOR_RE·self_acted 와 같다
         private static readonly Regex SelfActor = new Regex("(?<![가-힣])(?:내가|제가|나는|저는|나도|저도|난)(?![가-힣])", RegexOptions.CultureInvariant);
-        private static readonly Regex SelfActorBreak = new Regex("(?:때|면|니까|는데|도록)(?![가-힣])", RegexOptions.CultureInvariant);
+        // '-서'로 마디가 바뀐 말("내가 아파서 손주처럼 챙겨 줘서")도 끊는다 — '내가'는 '아파서'의 주어다 (CodeRabbit 리뷰). '에서·여기서'의 '서'는 자리 조사라 뺀다
+        private static readonly Regex SelfActorBreak = new Regex("(?:때|면|니까|는데|도록|(?<![에게테기])서)(?![가-힣])", RegexOptions.CultureInvariant);
 
         private static bool SelfActed(string segment)
         {
@@ -3076,7 +3077,8 @@ namespace Jamkkaebi.Npc
                     {
                         continue;
                     }
-                    string before = Regex.Replace(clause.Substring(0, m.Index), "\\s", "");
+                    // 앞말은 앞 움직임 뒤부터 이 움직임 앞까지만 본다 — 마디 처음부터 보면 내가 한 앞 움직임의 비유("내가 장인처럼 다듬어 준 걸 닦아 줘서")가 걸렸다 (CodeRabbit 리뷰)
+                    string before = Regex.Replace(segment, "\\s", "");
                     foreach (int end in new[] { before.Length, before.Length - 1 })
                     {
                         for (int i = 0; i + RoleSwapMin <= end && !copied; i++)

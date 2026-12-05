@@ -875,7 +875,8 @@ namespace Jamkkaebi.Npc
                 {
                     return new OutputCheck(OutputProblem.SelfName, "자기를 남처럼 부름 '" + otherSelf + "'", action, target, fitted, line, truncated);
                 }
-                string relic = NpcLineChecks.RelicAsOther(fitted, persona, action);
+                // 유물 이름 검사도 부르는 말을 떼고 본다 — 닉네임이 유물 이름에 조사를 붙인 꼴('마패이')이면 부르는 말이 걸렸다 (Copilot 리뷰)
+                string relic = NpcLineChecks.RelicAsOther(NpcLineChecks.WithoutCall(fitted, request.AddressName), persona, action);
                 if (relic != null)
                 {
                     return new OutputCheck(OutputProblem.SelfName, "자기를 남처럼 부름 '" + relic + "'", action, target, fitted, line, truncated);
@@ -1061,9 +1062,8 @@ namespace Jamkkaebi.Npc
                             break;
                         }
                     }
-                    // 물음표는 남긴 마디의 끝으로 정한다. FixGreetingTail과 같은 묻는 어미를 보며, 버린 물음의 ?를 평서문에 옮기지 않는다.
-                    char lastChar = piece[piece.Length - 1];
-                    bool question = "까니냐래".IndexOf(lastChar) >= 0;
+                    // 물음표는 남긴 마디의 끝으로 정한다. 묻는 어미(QuestionEnding)를 보며, 버린 물음의 ?를 평서문에 옮기지 않는다.
+                    bool question = QuestionEnding(piece);
                     if (mark == '?' || question)
                     {
                         mark = question ? '?' : '.';
@@ -1086,9 +1086,90 @@ namespace Jamkkaebi.Npc
         }
 
         // run.py 의 clean_line 과 같다: 앞뒤 공백 → 따옴표 → 공백
-        private static string CleanLine(string value)
+        /// <summary>
+        /// 마디가 묻는 어미로 끝났는지: '-까·-니·-냐', 그리고 받침 ㄹ 뒤의 '-래'("갈래·놀래·해 볼래"). "그래·노래"의 '래'는 묻는 말이 아니다 (CodeRabbit 리뷰).
+        /// run.py 의 question_ending 과 같다.
+        /// </summary>
+        internal static bool QuestionEnding(string piece)
         {
-            return (value ?? "").Trim().Trim(QuoteChars.ToCharArray()).Trim();
+            if (string.IsNullOrEmpty(piece))
+            {
+                return false;
+            }
+            char last = piece[piece.Length - 1];
+            if ("까니냐".IndexOf(last) >= 0)
+            {
+                return true;
+            }
+            char before = piece.Length >= 2 ? piece[piece.Length - 2] : ' ';
+            return last == '래' && before >= '가' && before <= '힣' && (before - 0xAC00) % 28 == 8;
+        }
+
+        /// <summary>
+        /// 앞뒤 공백과 대사를 감싼 따옴표를 뗀다. 대사 전체를 감싼 짝("'안녕'")과 짝 없는 끝 따옴표("안녕!\"")만 떼고, 첫 낱말을 감싼 따옴표("'몽실이'라니, 정말 좋아!")는 둔다.
+        /// 예전에는 앞뒤 따옴표를 따로 떼어 "몽실이'라니"가 됐고, 닫히지 않은 따옴표로 걸렸다 (Copilot 리뷰). run.py 의 clean_line 과 같다.
+        /// </summary>
+        internal static string CleanLine(string value)
+        {
+            string s = (value ?? "").Trim();
+            while (s.Length > 0)
+            {
+                char first = s[0];
+                char last = s[s.Length - 1];
+                if (s.Length >= 2 && Encloses(s))
+                {
+                    s = s.Substring(1, s.Length - 2).Trim();
+                }
+                else if (QuoteChars.IndexOf(first) >= 0 && (first == '”' || first == '’' || (NpcLineChecks.QuoteOpen(s, s.Length) && !NpcLineChecks.QuoteOpen(s.Substring(1), s.Length - 1))))
+                {
+                    s = s.Substring(1).Trim();
+                }
+                else if (QuoteChars.IndexOf(last) >= 0 && (last == '“' || last == '‘' || (NpcLineChecks.QuoteOpen(s, s.Length) && !NpcLineChecks.QuoteOpen(s, s.Length - 1))
+                        || (last == '”' && Count(s, '“') < Count(s, '”')) || (last == '’' && Count(s, '‘') < Count(s, '’'))))
+                {
+                    s = s.Substring(0, s.Length - 1).Trim();
+                }
+                else
+                {
+                    break;
+                }
+            }
+            return s;
+        }
+
+        // text 의 첫 따옴표가 마지막 글자에서 닫히는지 ("'안녕'" → true, "'몽실이'라니, 정말 '좋아'" → false)
+        private static bool Encloses(string text)
+        {
+            char first = text[0];
+            if (first == '\'' || first == '"')
+            {
+                return text.IndexOf(first, 1) == text.Length - 1;
+            }
+            char close = first == '“' ? '”' : first == '‘' ? '’' : '\0';
+            if (close == '\0')
+            {
+                return false;
+            }
+            int depth = 0;
+            for (int i = 0; i < text.Length; i++)
+            {
+                depth += text[i] == first ? 1 : text[i] == close ? -1 : 0;
+                if (depth == 0)
+                {
+                    return i == text.Length - 1;
+                }
+            }
+            return false;
+        }
+
+        private static int Count(string text, char c)
+        {
+            int n = 0;
+            foreach (char ch in text)
+            {
+                n += ch == c ? 1 : 0;
+            }
+            return n;
         }
 
         private static string Text(Dictionary<string, object> json, string key)

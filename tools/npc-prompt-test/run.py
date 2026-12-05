@@ -1246,6 +1246,16 @@ def quote_open(text):
     return any(depth.values()) or any(straight.values())
 
 
+def question_ending(piece):
+    """마디가 묻는 어미로 끝났는지: '-까·-니·-냐', 그리고 받침 ㄹ 뒤의 '-래'("갈래·놀래·해 볼래"). "그래·노래"의 '래'는 묻는 말이 아니다 (CodeRabbit 리뷰).
+    C# NpcOutputValidator.QuestionEnding 과 같다"""
+    if not piece:
+        return False
+    if piece[-1] in "까니냐":
+        return True
+    return piece[-1] == "래" and len(piece) >= 2 and "가" <= piece[-2] <= "힣" and (ord(piece[-2]) - 0xAC00) % 28 == 8
+
+
 def fit_clause(line, limit):
     """첫 문장이 길이 제한을 넘을 때, 제한 안에 드는 가장 긴 앞 마디(쉼표 앞)가 끝난 말이면 그것만 쓴다. 없으면 None (TooLong).
 
@@ -1265,7 +1275,7 @@ def fit_clause(line, limit):
             # 물음표는 남긴 마디의 끝으로 정한다: 버린 물음("말해 줄래?")의 '?'를 옮기면 "찾아와 줘서 고마워?"가 된다 (CodeRabbit 리뷰).
             # 묻는 어미는 인사 끝 다듬기(fix_greeting_tail)와 같은 '까·니·냐·래'다("같이 갈래, …" → "같이 갈래?")
             mark = next((c for c in line[i:] if c in ".!?~"), ".")
-            question = piece[-1] in "까니냐래"
+            question = question_ending(piece)
             if mark == "?" or question:
                 mark = "?" if question else "."
             return piece + mark
@@ -1279,8 +1289,39 @@ def is_pure_json(text):
         return False
 
 
+QUOTE_CLOSE = {"“": "”", "‘": "’"}  # 여는 따옴표 → 닫는 따옴표
+
+
+def _encloses(text):
+    """text 의 첫 따옴표가 마지막 글자에서 닫히는지 ("'안녕'" → True, "'몽실이'라니, 정말 '좋아'" → False)."""
+    first = text[0]
+    if first in ("'", chr(34)):
+        return text.find(first, 1) == len(text) - 1
+    if first not in QUOTE_CLOSE:
+        return False
+    depth = 0
+    for i, c in enumerate(text):
+        depth += 1 if c == first else -1 if c == QUOTE_CLOSE[first] else 0
+        if depth == 0:
+            return i == len(text) - 1
+    return False
+
+
 def clean_line(value):
-    return str(value or "").strip().strip("\"“”'‘’").strip()
+    """앞뒤 공백과 대사를 감싼 따옴표를 뗀다. 대사 전체를 감싼 짝("'안녕'")과 짝 없는 끝 따옴표("안녕!\"")만 떼고, 첫 낱말을 감싼 따옴표("'몽실이'라니, 정말 좋아!")는 둔다.
+    예전에는 앞뒤 따옴표를 따로 떼어 "몽실이'라니"가 됐고, 닫히지 않은 따옴표로 걸렸다 (Copilot 리뷰). C# NpcOutputValidator.CleanLine 과 같다"""
+    s = str(value or "").strip()
+    while s:
+        if len(s) >= 2 and _encloses(s):
+            s = s[1:-1].strip()
+        elif s[0] in QUOTE_CHARS and (s[0] in QUOTE_PAIRS or (quote_open(s) and not quote_open(s[1:]))):
+            s = s[1:].strip()
+        elif s[-1] in QUOTE_CHARS and (s[-1] in QUOTE_CLOSE or (quote_open(s) and not quote_open(s[:-1]))
+                                       or (s[-1] in QUOTE_PAIRS and s.count(QUOTE_PAIRS[s[-1]]) < s.count(s[-1]))):
+            s = s[:-1].strip()
+        else:
+            break
+    return s
 
 
 def sentences_of(line):
@@ -3221,7 +3262,8 @@ CARE_ACTS = ("관리", "닦", "깨워", "씻겨", "챙겨", "돌봐", "찾아")
 # 그 움직임을 내가 했다고 밝힌 말("닦아 준 뒤 내가 쿠키도 구워 줬지")은 내 몸가짐 그대로라 둔다 (CodeRabbit 리뷰). 앞 움직임 뒤부터 이 움직임 앞까지에
 # 나를 가리키는 주어가 있고, 그 뒤에 '때·면·니까·는데·도록'으로 마디가 바뀌지 않았을 때다 ("내가 아플 때 챙겨 줘서"는 상대가 한 일). C# NpcLineChecks.SelfActor 와 같다
 SELF_ACTOR_RE = re.compile("(?<![가-힣])(?:내가|제가|나는|저는|나도|저도|난)(?![가-힣])")
-SELF_ACTOR_BREAK_RE = re.compile("(?:때|면|니까|는데|도록)(?![가-힣])")
+# '-서'로 마디가 바뀐 말("내가 아파서 손주처럼 챙겨 줘서")도 끊는다 — '내가'는 '아파서'의 주어다 (CodeRabbit 리뷰). '에서·여기서'의 '서'는 자리 조사라 뺀다
+SELF_ACTOR_BREAK_RE = re.compile("(?:때|면|니까|는데|도록|(?<![에게테기])서)(?![가-힣])")
 
 
 def self_acted(segment):
@@ -3249,7 +3291,8 @@ def role_swap(line, persona):
             segment, start = clause[start:m.start()], m.end()
             if self_acted(segment):
                 continue
-            before = SPACE_RE.sub("", clause[:m.start()])
+            # 앞말은 앞 움직임 뒤부터 이 움직임 앞까지만 본다 — 마디 처음부터 보면 내가 한 앞 움직임의 비유("내가 장인처럼 다듬어 준 걸 닦아 줘서")가 걸렸다 (CodeRabbit 리뷰)
+            before = SPACE_RE.sub("", segment)
             copied_verb = any(before[i:e] in traits for e in (len(before), len(before) - 1) for i in range(0, e - ROLE_SWAP_MIN + 1))
             if copied_verb or any(simile in before for simile in similes):
                 return clause.strip()
@@ -3467,7 +3510,7 @@ def content_problem(line, action, scene, persona):
     other_self = self_as_other(without_call(line, address_name(scene) if scene is not None else None))
     if other_self:
         return f"자기를 남처럼 부름 '{other_self}'"
-    relic = relic_as_other(line, persona, action)
+    relic = relic_as_other(without_call(line, address_name(scene) if scene is not None else None), persona, action)
     if relic:
         return f"자기를 남처럼 부름 '{relic}'"
     late = late_interjection(line)

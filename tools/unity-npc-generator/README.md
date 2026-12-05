@@ -842,6 +842,13 @@ string system = assembler.SystemFor(relicId);   // 그 도깨비의 시스템 �
     - wander_recall 이 없을 때 Verify 가 멈추지 않는다.
     - 가운데 감탄사와 손님 장면 '손님'은 고친 대사가 실제로 통과해 띄워지는지 본다.
   - 증명: `Verify` 의 `CheckReview1205e` 가 보고, 고침 일곱을 각각 끄면 실패한다.
+- **CodeRabbit 리뷰 넷째·Copilot 리뷰 (2026-12-05).**
+  - `RoleSwap`: 앞말은 앞 움직임 뒤부터 이 움직임 앞까지만 본다. 예전에는 "내가 장인처럼 다듬어 준 걸 닦아 줘서"의 '장인처럼'(내가 한 앞 움직임)이 뒤 '닦아 줘서'에 걸렸다.
+  - `SelfActorBreak`: '-서'로 마디가 바뀌면 나를 가리킨 주어를 끊는다("내가 아파서 손주처럼 챙겨 줘서"는 거른다). '에서·여기서'는 뺀다.
+  - `NpcOutputValidator.QuestionEnding`: '-래'는 받침 ㄹ 뒤만 묻는 말이다. 예전에는 "내 마음은 늘 그래?"가 됐다.
+  - `NpcOutputValidator.CleanLine`: 대사 전체를 감싼 짝과 짝 없는 끝 따옴표만 뗀다. 예전에는 "'몽실이'라니"의 앞 따옴표만 떼어 닫히지 않은 따옴표로 걸렸다.
+  - `RelicAsOther`: 부르는 말을 떼고 본다(`WithoutCall`). 닉네임 '마패이'면 예전에는 "어서 와, 마패이!"가 `SelfName` 으로 걸렸다.
+  - 증명: `Verify` 의 `CheckReview1205i` 가 보고, 고침 다섯을 각각 끄면 실패한다.
 - **부르는 말과 자기를 남처럼 부름·묻는 어미 (2026-12-05).**
   - `NpcLineChecks.WithoutCall`: 마디 하나를 차지한 부르는 말(뒤의 '아·야'까지)을 떼고 `SelfAsOther` 를 본다. 닉네임이 '정령이'면 예전에는 "어서 와, 정령이!"가 `SelfName` 으로 걸렸다. 검사기 안에 있던 같은 떼기를 이 함수로 옮겼고, 문자 묶음의 '...'(세 점은 '.' 하나와 같다)는 '…'로 고쳤다.
   - `FitClause`: 남긴 마디의 물음표를 '까·니·냐·래'로 끝날 때 붙인다(`FixGreetingTail` 과 같은 묻는 어미).

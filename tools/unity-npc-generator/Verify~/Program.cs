@@ -122,6 +122,7 @@ public static class Program
         CheckReview1205f(personas, forbidden, actions);
         CheckReview1205g(personas, forbidden, actions, lines);
         CheckReview1205h(personas, forbidden);
+        CheckReview1205i(personas, forbidden);
         if (args.Length > 3 && args[3] == "--live-store")
         {
             int liveRepeat;
@@ -9571,6 +9572,48 @@ public static class Program
     }
 
     // CodeRabbit 리뷰 (2026-12-05): 조사 '이자'·흙투성이 부정·첫 방문의 '또 왔네'·한 마디의 여러 '~해 줘서'·짝이 있는 따옴표·마디 끝 부호 자리·부탁 예시와 글자 수
+    // CodeRabbit 리뷰 넷째·Copilot 리뷰 (2026-12-05): 앞 움직임의 비유·'아파서'의 주어·'그래'·첫 낱말 따옴표·유물 이름 닉네임
+    private static void CheckReview1205i(PersonaCatalog personas, ForbiddenCatalog forbidden)
+    {
+        Console.WriteLine("=== CodeRabbit 리뷰 넷째 (앞 움직임의 비유·'아파서'·'그래'·첫 낱말 따옴표·유물 이름 닉네임) ===");
+        Persona night = personas.Find(6);
+        Persona turtle = personas.Find(1);
+        var validator = new NpcOutputValidator(new NpcLineFilter(forbidden), personas);
+
+        // 63) 내가 한 앞 움직임의 비유('장인처럼 다듬어 준')는 뒤 움직임('닦아 줘서')의 앞말이 아니다. 상대가 한 비유는 그대로 거른다
+        Check(NpcLineChecks.RoleSwap("내가 장인처럼 다듬어 준 걸 닦아 줘서 고마워!", night) == null && NpcLineChecks.RoleSwap("장인처럼 다듬어 줘서 고마워!", night) != null,
+                "앞 움직임의 비유는 뒤 움직임에 넘기지 않음 ← " + NpcLineChecks.RoleSwap("내가 장인처럼 다듬어 준 걸 닦아 줘서 고마워!", night));
+
+        // 64) '내가 아파서'의 '내가'는 '아파서'의 주어다 — 뒤의 '손주처럼 챙겨 줘서'는 상대가 한 일이라 거른다. '여기서'의 '서'는 자리 조사
+        Check(NpcLineChecks.RoleSwap("내가 아파서 손주처럼 챙겨 줘서 고마워.", turtle) != null && NpcLineChecks.RoleSwap("내가 손주처럼 챙겨 줬지!", turtle) == null
+                && NpcLineChecks.RoleSwap("내가 여기서 쿠키도 구워 줬지!", turtle) == null,
+                "'아파서' 뒤의 상대 움직임은 거르고 내 움직임은 둠 ← " + NpcLineChecks.RoleSwap("내가 여기서 쿠키도 구워 줬지!", turtle));
+
+        // 65) '그래'로 끝난 마디는 묻는 말이 아니다 ('갈래'는 묻는 말)
+        string kept = NpcOutputValidator.FitSentences("내 마음은 늘 그래, 찾아와 줘서 정말 반갑고 할 말도 많아.", 12, false);
+        Check(kept == "내 마음은 늘 그래." && NpcOutputValidator.QuestionEnding("같이 놀러 갈래") && !NpcOutputValidator.QuestionEnding("노래"),
+                "'그래'는 평서, '갈래'는 물음 ← " + kept);
+
+        // 66) 첫 낱말을 감싼 따옴표는 두고, 대사 전체를 감싼 짝과 짝 없는 끝 따옴표만 뗀다 — 남긴 대사가 닫히지 않은 따옴표로 걸리지 않는다
+        Check(NpcOutputValidator.CleanLine("'몽실이'라니, 정말 좋아!") == "'몽실이'라니, 정말 좋아!" && NpcOutputValidator.CleanLine("\"안녕!\"") == "안녕!"
+                && NpcOutputValidator.CleanLine("“안녕") == "안녕" && NpcOutputValidator.CleanLine("안녕!\"") == "안녕!" && NpcOutputValidator.CleanLine("안녕”") == "안녕"
+                && NpcOutputValidator.CleanLine("'몽실이'라니, 정말 '좋아'") == "'몽실이'라니, 정말 '좋아'" && NpcOutputValidator.CleanLine("“‘안녕’”") == "안녕",
+                "따옴표는 감싼 짝·짝 없는 끝만 뗌 ← " + NpcOutputValidator.CleanLine("'몽실이'라니, 정말 좋아!"));
+        ReactionRequest named = Request(8, InteractionMode.Owner, NpcInputs.Tap, NpcActions.Greet);
+        OutputCheck quoted = validator.Check(Out("greet", "player", "'순찰대장'이라니, 정말 좋아!"), named);
+        Check(quoted.Line == "'순찰대장'이라니, 정말 좋아!" && quoted.Problem != OutputProblem.Forbidden,
+                "첫 낱말 따옴표 대사가 닫히지 않은 따옴표로 걸리지 않음 ← " + quoted.Problem + " " + quoted.Line + " " + quoted.Detail);
+
+        // 67) 닉네임이 유물 이름에 조사를 붙인 꼴('마패이')이면 마디 하나를 차지한 부르는 말은 유물 이름 검사에 걸리지 않는다
+        ReactionRequest relicNick = Request(8, InteractionMode.Owner, NpcInputs.Tap, NpcActions.Greet);
+        relicNick.Nickname = "마패이";
+        relicNick.Intimacy = NpcAddress.NicknameLevel;
+        OutputCheck relicCalled = validator.Check(Out("greet", "player", "어서 와, 마패이!"), relicNick);
+        OutputCheck relicNamed = validator.Check(Out("greet", "player", "마패가 반짝여!"), Request(8, InteractionMode.Owner, NpcInputs.Tap, NpcActions.Greet));
+        Check(relicCalled.Problem == OutputProblem.None && relicCalled.Line == "어서 와, 마패이!" && relicNamed.Problem == OutputProblem.SelfName,
+                "부르는 말 '마패이'는 통과, '마패가'는 SelfName ← " + relicCalled.Problem + " " + relicCalled.Line + " " + relicCalled.Detail + " / " + relicNamed.Problem);
+    }
+
     // 사용자가 고친 두 곳 (2026-12-05): 부르는 말은 자기를 남처럼 부른 말이 아니다·묻는 어미 '까·니·냐·래'
     private static void CheckReview1205h(PersonaCatalog personas, ForbiddenCatalog forbidden)
     {
