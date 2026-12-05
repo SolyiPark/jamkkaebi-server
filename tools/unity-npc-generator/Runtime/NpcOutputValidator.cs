@@ -409,6 +409,7 @@ namespace Jamkkaebi.Npc
 
         // 닉네임이 든 이름의 반응에서 말투 다듬기가 지우지 않게 잠시 바꿔 두는 '네 이름' (대사에 나올 일이 없는 드문 낱말)
         private const string OwnerNameToken = "솔뫼누리";
+        private const string GuestHit = "손님"; // demeaning_address 묶음의 '손님'·'손님아' (run.py GUEST_HIT)
         private static readonly System.Text.RegularExpressions.Regex YourNameWords = new System.Text.RegularExpressions.Regex(
                 "(?<![가-힣])(?:너의|네|니)\\s*이름", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
@@ -433,13 +434,14 @@ namespace Jamkkaebi.Npc
                 // 부탁 문장을 남길지는 모델이 고른 행동으로 본다 (정화 부탁 AsksCare 와 같은 판정)
                 bool asksCare = NpcActions.AsksCare(request, action);
                 fixedLine = NpcLineChecks.KeepOneSentence(fixedLine, asksCare);
-                if (asksCare || noRecord)
-                {
-                    fixedLine = NpcLineChecks.FixTodayAlso(fixedLine);
-                }
+                // 인사 끝을 먼저 고친다: "오늘도 무사히 왔구나"의 '무사히'를 지워야 '오늘도'가 와 있는 일 앞에 붙어 '오늘'로 고쳐진다 (2026-12-05). run.py 와 같은 차례
                 if (action == NpcActions.Greet || action == NpcActions.WanderGreet || action == NpcActions.WanderRecall)
                 {
                     fixedLine = NpcLineChecks.FixGreetingTail(fixedLine);
+                }
+                if (asksCare || noRecord)
+                {
+                    fixedLine = NpcLineChecks.FixTodayAlso(fixedLine);
                 }
             }
             if (action == NpcActions.ThankCalm || action == NpcActions.ThankJoyful || action == NpcActions.AnswerStatus || action == NpcActions.RecallTalk)
@@ -515,7 +517,9 @@ namespace Jamkkaebi.Npc
             if (NormalizeSpeech && persona != null)
             {
                 bool noRecord = NpcLineChecks.NoRecordApplies(request.Input == NpcInputs.Visit, hasRecord, request.Situation);
-                string fixedLine = SpeechFixed(line, action, request, persona, noRecord, 0);
+                // 첫 낱말 앞에 붙은 글자를 뗀다 ("후훨씬" → "훨씬", 2026-12-04 시험 S33 #4)
+                string started = NpcLineChecks.FixStarterPrefix(line, PromptAssembler.Starter(request));
+                string fixedLine = SpeechFixed(started, action, request, persona, noRecord, 0);
                 // 기록 없는 '오랜만'을 바꿔 넣은 말 때문에 최근 대사와 같아졌으면 다른 말을 넣는다 (늘 "반가워"면 다른 인사들이 같은 대사로 모인다, 2026-11-18 22:16 시험)
                 // 견주는 것은 길이에 맞춰 줄인 뒤의 대사(마지막 반복 검사와 같은 글)이고, 인사에 지어낸 사정이 남는 말은 건너뛴다 (CodeRabbit 리뷰)
                 int fitLimit = FitLimitFor(request);
@@ -524,7 +528,7 @@ namespace Jamkkaebi.Npc
                 {
                     for (int variant = 1; variant < NpcLineChecks.NoRecordGreetings.Length; variant++)
                     {
-                        string other = SpeechFixed(line, action, request, persona, true, variant);
+                        string other = SpeechFixed(started, action, request, persona, true, variant);
                         string otherFitted = string.IsNullOrEmpty(other) ? other : FitShown(other, fitLimit, truncated, spoken);
                         if (otherFitted == null)
                         {
@@ -626,6 +630,13 @@ namespace Jamkkaebi.Npc
                     fitted = called;
                 }
             }
+            // 대사가 프롬프트의 첫 낱말뿐이다 (2026-12-04 시험: 첫 낱말 '자주'·'반가워'만 낸 손님 단골 인사, '마음껏 둘러봐'만 낸 손님 인사가 그대로 띄워졌다 — 할 일이 빠진 말).
+            // 인사말뿐인 짧은 인사는 위에서 부르는 말을 붙이거나 걸렀다. 걸리면 SLM 생성기가 다음 첫 낱말로 다시 만든다. run.py 의 starter_only 와 같다
+            string starter = persona != null ? PromptAssembler.Starter(request) : null;
+            if (starter != null && NpcLineChecks.Core(fitted) == NpcLineChecks.Core(starter))
+            {
+                return new OutputCheck(OutputProblem.TooPlain, "첫 낱말만 씀 '" + fitted + "'", action, target, fitted, line, truncated);
+            }
             string repeatedWord = persona != null ? NpcLineChecks.InnerRepeat(fitted) : null;
             if (repeatedWord != null)
             {
@@ -674,6 +685,10 @@ namespace Jamkkaebi.Npc
             {
                 return null; // 감사(thank_*)는 붙여도 고마운 까닭이 없어 그대로 거른다
             }
+            if (!NpcLineChecks.IsGreetingWord(fitted))
+            {
+                return null; // 첫 낱말 토막("이렇게")에 붙이면 "이렇게, 발굴자!"가 된다 (2026-12-04)
+            }
             string called = NpcLineChecks.CallPlain(fitted, request.AddressName, limit);
             // 붙인 대사도 모델이 쓴 대사와 같은 내용 검사(ContentCheck)를 모두 거친다 — 하나라도 걸리면 붙이지 않는다
             if (called == null || NpcLineChecks.Core(called).Length < MinGreetingCore || ContentCheck(called, rawLine, action, null, called, false, request, persona) != null)
@@ -720,7 +735,10 @@ namespace Jamkkaebi.Npc
                 string fittedCore = NpcLineFilter.Normalize(fitted);
                 foreach (ForbiddenMatch rawHit in filter.FindAll(rawLine))
                 {
-                    if (rawHit.GroupId == "cold" || (rawHit.GroupId == "narration" && NpcLineChecks.NarrationKept(rawHit.Text, fittedCore)))
+                    // 주인 장면에서 주인을 '손님'이라 부른 말도 다듬기 전 대사로 본다: 다듬기가 '손님'을 '친구'로 바꿔 "아침에 이렇게 반가운 친구가 있을 줄이야!"
+                    // (2026-12-05 13:20 시험 S24 #1)가 띄워졌다. 손님→친구는 구경 온 친구를 부르는 손님 장면의 말이다. run.py 의 GUEST_HIT 과 같다
+                    bool ownerAsGuest = request.Mode == InteractionMode.Owner && rawHit.GroupId == "demeaning_address" && rawHit.Text.StartsWith(GuestHit, StringComparison.Ordinal);
+                    if (rawHit.GroupId == "cold" || ownerAsGuest || (rawHit.GroupId == "narration" && NpcLineChecks.NarrationKept(rawHit.Text, fittedCore)))
                     {
                         bad = rawHit;
                         break;
@@ -750,17 +768,54 @@ namespace Jamkkaebi.Npc
             {
                 return new OutputCheck(OutputProblem.Typo, "오타 '" + typo + "'", action, target, fitted, line, truncated);
             }
+            // 문장 끝 '-다'와 받침에 맞지 않는 조사 (2026-12-05, run.py 의 plain_da_ending·wrong_particle 과 같은 자리)
+            string plainDa = NpcLineChecks.PlainDaEnding(fitted);
+            if (plainDa != null)
+            {
+                return new OutputCheck(OutputProblem.SpeechMismatch, "'-다'로 끝난 문장 '" + plainDa + "'", action, target, fitted, line, truncated);
+            }
+            var nouns = new List<string> { NpcAddress.Stranger, "친구", request.AddressName, request.Nickname };
+            if (persona != null)
+            {
+                nouns.Add(persona.name);
+                if (persona.ownThings != null)
+                {
+                    nouns.AddRange(persona.ownThings);
+                }
+            }
+            string particle = NpcLineChecks.WrongParticle(fitted, nouns);
+            if (particle != null)
+            {
+                return new OutputCheck(OutputProblem.Typo, "조사가 받침과 맞지 않음 '" + particle + "'", action, target, fitted, line, truncated);
+            }
+            string stacked = NpcLineChecks.StackedSubject(fitted, nouns);
+            if (stacked != null)
+            {
+                return new OutputCheck(OutputProblem.Incomplete, "주어가 겹침(사이의 말이 빠짐) '" + stacked + "'", action, target, fitted, line, truncated);
+            }
             string dangling = NpcLineChecks.IncompleteEnding(fitted, request.AddressName);
             if (dangling != null)
             {
                 return new OutputCheck(OutputProblem.Incomplete, "문장이 끝나지 않음 '" + dangling + "'", action, target, fitted, line, truncated);
+            }
+            // 부호를 뺀 글자가 MinGreetingCore 보다 짧은 말("어흠."·"발굴자!")은 뒤의 인사말뿐 검사(TooPlain)가 본다 (run.py 와 같다)
+            if (NpcLineChecks.Core(fitted).Length >= MinGreetingCore && NpcLineChecks.EmptyContent(fitted, request.AddressName))
+            {
+                return new OutputCheck(OutputProblem.Incomplete, "감탄사·부르는 말뿐 '" + fitted + "'", action, target, fitted, line, truncated);
+            }
+            string doubled = NpcLineChecks.DoubleAdverb(fitted);
+            if (doubled != null)
+            {
+                return new OutputCheck(OutputProblem.Typo, "꾸밈말이 겹침 '" + doubled + "'", action, target, fitted, line, truncated);
             }
             string conflict = RecordConflict(fitted, request);
             if (conflict != null)
             {
                 return new OutputCheck(OutputProblem.WrongHistory, "기록과 어긋남 '" + conflict + "'", action, target, fitted, line, truncated);
             }
-            string copied = NpcLineChecks.CopiedFromSituation(fitted, request.Situation, request.AddressName);
+            // 지난 대화 안부는 떠올림 문장을 뺀 상황과 견준다 — 기억의 일을 말하는 것이 할 일이다 (S14 가 요약과 10자 넘게 같다고 거의 늘 기본 대사였다). run.py 의 game_problem 과 같다
+            string situation = request.Memory != null && request.Memory.Count > 0 ? PromptAssembler.DropRecallSentence(request.Situation) : request.Situation;
+            string copied = NpcLineChecks.CopiedFromSituation(fitted, situation, request.AddressName);
             if (copied != null)
             {
                 return new OutputCheck(OutputProblem.SituationCopy, "상황 문장을 옮김 '" + copied + "'", action, target, fitted, line, truncated);
@@ -775,6 +830,12 @@ namespace Jamkkaebi.Npc
             if (addressWord != null)
             {
                 return new OutputCheck(OutputProblem.WrongAddress, "호칭이 규칙과 다름 '" + addressWord + "' (부를 이름: " + request.AddressName + ")",
+                        action, target, fitted, line, truncated);
+            }
+            string friend = request.Mode == InteractionMode.Owner ? NpcLineChecks.OwnerAsFriend(fitted) : null;
+            if (friend != null)
+            {
+                return new OutputCheck(OutputProblem.WrongAddress, "호칭이 규칙과 다름 '" + friend + "' (부를 이름: " + request.AddressName + ")",
                         action, target, fitted, line, truncated);
             }
             string reversedCall = NpcLineChecks.ReversedCall(fitted, request.AddressName);
@@ -794,9 +855,34 @@ namespace Jamkkaebi.Npc
                 {
                     return new OutputCheck(OutputProblem.PersonaCopy, "페르소나 설명문을 옮김 '" + personaCopy + "'", action, target, fitted, line, truncated);
                 }
+                string swapped = NpcLineChecks.RoleSwap(fitted, persona);
+                if (swapped != null)
+                {
+                    return new OutputCheck(OutputProblem.PersonaCopy, "성격 글의 내 몸가짐을 상대가 해 준 일로 말함 '" + swapped + "'", action, target, fitted, line, truncated);
+                }
+                string dirty = NpcLineChecks.DirtyAfterCare(fitted, action);
+                if (dirty != null)
+                {
+                    return new OutputCheck(OutputProblem.PersonaCopy, "관리받은 직후인데 더럽다고 함 '" + dirty + "'", action, target, fitted, line, truncated);
+                }
                 if (NpcLineChecks.ContainsSelfName(fitted, persona.name))
                 {
                     return new OutputCheck(OutputProblem.SelfName, "자기 이름 '" + persona.name + "'", action, target, fitted, line, truncated);
+                }
+                string otherSelf = NpcLineChecks.SelfAsOther(fitted);
+                if (otherSelf != null)
+                {
+                    return new OutputCheck(OutputProblem.SelfName, "자기를 남처럼 부름 '" + otherSelf + "'", action, target, fitted, line, truncated);
+                }
+                string relic = NpcLineChecks.RelicAsOther(fitted, persona, action);
+                if (relic != null)
+                {
+                    return new OutputCheck(OutputProblem.SelfName, "자기를 남처럼 부름 '" + relic + "'", action, target, fitted, line, truncated);
+                }
+                string late = NpcLineChecks.LateInterjection(fitted);
+                if (late != null)
+                {
+                    return new OutputCheck(OutputProblem.Incomplete, "감탄사가 말끝에 붙음 '" + late + "'", action, target, fitted, line, truncated);
                 }
                 string subjectThing = NpcLineChecks.SubjectContradiction(fitted, persona.ownThings);
                 if (subjectThing != null)
@@ -968,43 +1054,26 @@ namespace Jamkkaebi.Npc
                 }
                 if (core >= ClauseMinChars && FinalEndings.IndexOf(piece[piece.Length - 1]) >= 0)
                 {
-                    return piece;
+                    // 끝 부호를 붙인다: 버린 뒤 마디의 첫 끝 부호, 없으면 '.' (2026-12-04 23:59 시험: "자주 와줘서 고마워"가 부호 없이 띄워졌다). run.py 의 fit_clause 와 같다
+                    char mark = '.';
+                    for (int k = i; k < line.Length; k++)
+                    {
+                        if (".!?~".IndexOf(line[k]) >= 0)
+                        {
+                            mark = line[k];
+                            break;
+                        }
+                    }
+                    return piece + mark;
                 }
             }
             return null;
         }
 
-        // 문장이 끝나는 자리(끝 글자 다음 위치)들
+        // 문장이 끝나는 자리(끝 글자 다음 위치)들 — NpcLineChecks 와 한 규칙이다 (따옴표 안의 부호는 문장 끝이 아니다, 2026-12-04 19:58 시험 S33 #2)
         private static List<int> SentenceEnds(string line)
         {
-            var ends = new List<int>();
-            int i = 0;
-            while (i < line.Length)
-            {
-                if (SentenceEnd.IndexOf(line[i]) < 0)
-                {
-                    i++;
-                    continue;
-                }
-                int j = i;
-                bool onlyDots = true;
-                while (j < line.Length && SentenceEnd.IndexOf(line[j]) >= 0)
-                {
-                    onlyDots &= line[j] == '.';
-                    j++;
-                }
-                bool ellipsis = j - i >= 2 && onlyDots;
-                while (j < line.Length && SentenceClose.IndexOf(line[j]) >= 0)
-                {
-                    j++;
-                }
-                if (!ellipsis && (j == line.Length || char.IsWhiteSpace(line[j])))
-                {
-                    ends.Add(j);
-                }
-                i = j;
-            }
-            return ends;
+            return NpcLineChecks.SentenceEnds(line);
         }
 
         private static OutputCheck Fail(OutputProblem problem, string detail, string action, string target, string line)

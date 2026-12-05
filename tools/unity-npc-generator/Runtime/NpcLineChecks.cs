@@ -75,7 +75,13 @@ namespace Jamkkaebi.Npc
             // '으'로 끝나는 형용사의 합쇼체도 반말로 (run.py 와 같다)
             new[] { "뵙겠습니다", "볼게" }, new[] { "뵙겠어", "볼게" }, new[] { "뵐게", "볼게" }, new[] { "뵈어", "봐" }, new[] { "뵈러", "보러" }, new[] { "뵈세요", "봐" },
             new[] { "기쁩니다", "기뻐" }, new[] { "바쁩니다", "바빠" }, new[] { "예쁩니다", "예뻐" }, new[] { "슬픕니다", "슬퍼" },
-            new[] { "아픕니다", "아파" }, new[] { "나쁩니다", "나빠" }, new[] { "고픕니다", "고파" }
+            new[] { "아픕니다", "아파" }, new[] { "나쁩니다", "나빠" }, new[] { "고픕니다", "고파" },
+            // 해라체 '-다'로 맺은 마음 말을 반말 '-어'로 (run.py 의 PLAIN_FEELING_WORDS 와 같다, 2026-12-05). 그 밖의 '-다'(설명·지문)는 PlainDaEnding 이 거른다
+            new[] { "재미있다", "재미있어" }, new[] { "행복하다", "행복해" }, new[] { "뿌듯하다", "뿌듯해" }, new[] { "든든하다", "든든해" },
+            new[] { "개운하다", "개운해" }, new[] { "상쾌하다", "상쾌해" }, new[] { "근사하다", "근사해" }, new[] { "다행이다", "다행이야" }, new[] { "반갑다", "반가워" },
+            new[] { "고맙다", "고마워" }, new[] { "기쁘다", "기뻐" }, new[] { "즐겁다", "즐거워" }, new[] { "신난다", "신나" }, new[] { "설렌다", "설레" },
+            new[] { "멋지다", "멋져" }, new[] { "멋있다", "멋있어" }, new[] { "재밌다", "재밌어" }, new[] { "괜찮다", "괜찮아" }, new[] { "아쉽다", "아쉬워" },
+            new[] { "좋다", "좋아" }
         };
         private static readonly string[][] HaoWords =
         {
@@ -369,27 +375,75 @@ namespace Jamkkaebi.Npc
             return null;
         }
 
-        private static readonly Regex Guest = new Regex("손님(?:(이라서|이라고|이라는|이야|이다|께서|께|이랑|이|은|을|과|아)(?![가-힣]))?", RegexOptions.CultureInvariant);
+        private static readonly Regex Guest = new Regex("손님([가-힣]*)", RegexOptions.CultureInvariant);
+        // 받침 없는 말에 맞추는 꼴: 붙은 말의 앞을 바꾼다 (긴 것을 먼저 본다). run.py 의 VOWEL_PARTICLE_FIXES·VOWEL_SINGLE_FIXES 와 같다
+        private static readonly string[][] VowelParticleFixes =
+            { new[] { "이었", "였" }, new[] { "이에요", "예요" }, new[] { "이어", "여" }, new[] { "이여", "여" }, new[] { "으로", "로" } };
+        private static readonly string[][] VowelSingleFixes = { new[] { "은", "는" }, new[] { "을", "를" }, new[] { "과", "와" }, new[] { "아", "야" } };
 
-        private static string GuestParticle(string particle)
+        private static bool HasBatchim(char c)
         {
-            switch (particle)
+            return c >= '가' && c <= '힣' && (c - 0xAC00) % 28 != 0;
+        }
+
+        private static bool RieulBatchim(char c)
+        {
+            return c >= '가' && c <= '힣' && (c - 0xAC00) % 28 == 8;
+        }
+
+        /// <summary>
+        /// noun 바로 뒤에 붙은 말(tail: 띄어쓰기 없이 이어진 한글 — 조사·서술격 조사)을 noun 의 받침에 맞게 고친다. run.py 의 refit_particle 과 같다.
+        /// 받침 있는 말('손님'·'~님')을 받침 없는 말('친구'·'발굴자')로 바꿔 넣으면서 붙어 있던 조사를 그대로 두어 "친구이라니"·"발굴자이라서"가 됐다 (2026-12-05).
+        /// 받침 없는 말: 이었→였, 이에요→예요, 이어→여, 으로→로, 이(홀로)→가, 이+말(이라·이랑·이야·이다·이지)→'이'를 뺀다, 은→는, 을→를, 과→와, 아→야.
+        /// ㄹ 받침: 으로→로. 께서→이/가, 께→한테.
+        /// </summary>
+        public static string RefitParticle(string noun, string tail)
+        {
+            if (string.IsNullOrEmpty(tail) || string.IsNullOrEmpty(noun))
             {
-                case "이라서": return "라서";
-                case "이라고": return "라고";
-                case "이라는": return "라는";
-                case "이야": return "야";
-                case "이다": return "다";
-                case "께서": return "가";
-                case "께": return "한테";
-                case "이랑": return "랑";
-                case "이": return "가";
-                case "은": return "는";
-                case "을": return "를";
-                case "과": return "와";
-                case "아": return "야";
-                default: return "";
+                return tail;
             }
+            char last = noun[noun.Length - 1];
+            bool batchim = HasBatchim(last);
+            if (tail.StartsWith("께서", StringComparison.Ordinal))
+            {
+                return (batchim ? "이" : "가") + tail.Substring(2);
+            }
+            if (tail.StartsWith("께", StringComparison.Ordinal))
+            {
+                return "한테" + tail.Substring(1);
+            }
+            if (!batchim)
+            {
+                foreach (string[] fix in VowelParticleFixes)
+                {
+                    if (tail.StartsWith(fix[0], StringComparison.Ordinal))
+                    {
+                        return fix[1] + tail.Substring(fix[0].Length);
+                    }
+                }
+                if (tail == "이")
+                {
+                    return "가";
+                }
+                if (tail[0] == '이')
+                {
+                    return tail.Substring(1);
+                }
+                foreach (string[] fix in VowelSingleFixes)
+                {
+                    if (tail.StartsWith(fix[0], StringComparison.Ordinal))
+                    {
+                        return fix[1] + tail.Substring(1);
+                    }
+                }
+                return tail;
+            }
+            if (RieulBatchim(last) && tail.StartsWith("으로", StringComparison.Ordinal))
+            {
+                return "로" + tail.Substring(2);
+            }
+            return tail;
         }
 
         /// <summary>'손님'이 대사에 남으면 출력 직전에 '친구'로 바꾼다 (손님께서→친구가, 손님께→친구한테). run.py 의 guest_to_friend 와 같다.</summary>
@@ -399,13 +453,16 @@ namespace Jamkkaebi.Npc
             {
                 return line;
             }
-            return Guest.Replace(line, m => "친구" + GuestParticle(m.Groups[1].Value));
+            return Guest.Replace(line, m => "친구" + RefitParticle("친구", m.Groups[1].Value));
         }
 
-        private static readonly string[] RegularOnlyWords = { "처음" };
+        // 2026-12-05: '처음'만 보아 단골에게 "첫 방문 환영해"·"새 얼굴이네"·"낯선 친구네"·"새로 온 친구구나"·"못 보던 얼굴이네"가 통과했다
+        private static readonly string[] RegularOnlyWords = { "처음", "첫방문", "첫만남", "새얼굴", "낯선", "새로온", "못보던" };
         // 처음·기록 없음과 어긋나는 낱말 ("오랜만"·"오래간만"은 기록이 없는 주인 장면에도 걸린다)
         private static readonly string[] FirstOnlyWords =
-            { "또왔", "다시왔", "자주왔", "오랜만", "오래간만", "단골", "다시만나", "또만나", "또보네", "다시보네", "또보는", "또봐서", "또뵈" };
+            { "또왔", "다시왔", "자주왔", "오랜만", "오래간만", "단골", "다시만나", "또만나", "또보네", "다시보네", "또보는", "또봐서", "또뵈",
+              // 2026-12-05: 첫 방문에 "자주 와 줘서"·"오늘도 찾아와"·"이번에도"·"지난번에도 왔지?"·"익숙한 얼굴이네"가 통과했다 — 지울 수 있는 꾸밈말은 FirstVisitAgain 이 먼저 지운다
+              "자주와", "자주찾", "오늘도와", "오늘도찾", "이번에도", "지난번", "저번에", "전에도", "익숙한얼굴", "낯익은", "매번" };
 
         /// <summary>
         /// 손님 방문 횟수와 어긋나는 낱말. 단골(2번 이상)이면 '처음', 첫 방문이면 '또·다시·오랜만·단골'. 없으면 null.
@@ -475,6 +532,7 @@ namespace Jamkkaebi.Npc
                 texts.Add(OwnerToCall(situation, callName));
                 texts.Add(PlayerPronounsToName(OwnerToCall(situation, callName), callName));
             }
+            texts.Add(ModelView(situation, callName)); // 모델이 읽은 글을 옮긴 것도 잡는다
             foreach (string text in texts)
             {
                 string b = Core(text);
@@ -680,6 +738,13 @@ namespace Jamkkaebi.Npc
             {
                 clause = clause.Substring(0, clauseEnd.Index);
             }
+            // '덕분에' 뒤는 새 풀이말이라 '~하게'가 꾸미지 못한다 — "개운하게 덕분에 흙투성이가 돼도 신나"(2026-12-05 13:20 시험 S33 #2)의 '돼도'를 꾸밀 말로 보아 그대로 띄웠다.
+            // 원본은 "개운하게 발굴자 덕분에 …"이고 부르는 말을 지워 '-하게 덕분에'가 붙었다. run.py 와 같다
+            int thanks = clause.IndexOf("덕분", StringComparison.Ordinal);
+            if (thanks >= 0)
+            {
+                clause = clause.Substring(0, thanks);
+            }
             foreach (Match word in HangulWord.Matches(clause))
             {
                 foreach (string follower in AdverbFollowers)
@@ -752,6 +817,25 @@ namespace Jamkkaebi.Npc
             return !terminated && Regex.IsMatch(word, "(이|가|도|에|로|와|과|랑)$") ? word : null;
         }
 
+        // 마디 가운데 낀 감탄사 ("또 찾아줘서 어흠, 정말 반가워!" — 2026-12-05 11:12 시험 S25 #1): 이음 어미 바로 뒤의 감탄사는 대사 앞으로 옮기고,
+        // 이미 감탄사로 시작하면 가운데 것만 뗀다. run.py 의 move_mid_interjection 과 같다
+        private const string MidInterjectionWords = "어흠|에헴|허허|어허|히힛|히히|히잉|헤헤|킁킁|앗싸|오예|야호|어머나|어머|호호|아이고|옳지|후훗|끼끼|우와";
+        private static readonly Regex MidInterjection = new Regex(
+                "^(?<lead>(?:" + MidInterjectionWords + ")[,!~.…]*\\s+)?(?<head>[^,.!?…~]*?[가-힣](?:서|니|고|며|면|는데|니까)) (?<itj>" + MidInterjectionWords
+                + ")[,!~.…]* (?<tail>[가-힣].*)$", RegexOptions.CultureInvariant);
+
+        public static string MoveMidInterjection(string line)
+        {
+            Match m = MidInterjection.Match(line ?? "");
+            if (!m.Success)
+            {
+                return line;
+            }
+            return m.Groups["lead"].Success
+                    ? m.Groups["lead"].Value + m.Groups["head"].Value + " " + m.Groups["tail"].Value
+                    : m.Groups["itj"].Value + ", " + m.Groups["head"].Value + " " + m.Groups["tail"].Value;
+        }
+
         private static readonly Regex TrailingInterjection = new Regex(
                 "(?:[\\s,]*(?:히힛|히히|히잉|헤헤|킁킁|어흠|허허|에헴|호호|앗싸|야호|오예)[!?.~…]*)+\\s*$", RegexOptions.CultureInvariant);
 
@@ -766,6 +850,7 @@ namespace Jamkkaebi.Npc
             {
                 return line;
             }
+            line = MoveMidInterjection(line);
             Match m = TrailingInterjection.Match(line);
             if (!m.Success)
             {
@@ -786,10 +871,13 @@ namespace Jamkkaebi.Npc
         }
 
         /// <summary>
-        /// 방문 기록에 최근 방문(오늘 말고)이 7일 안에 있으면 "오랜만"·"오래간만"은 어긋난다. 3일 전에도 온 친구에게 "오랜만이야"라고 했다
-        /// (2026-11-13 시험 S06). visitDays 는 visit_days 사실("오늘, 3일 전, 9일 전"). 없으면 null. run.py 의 long_absence_contradiction 과 같다.
+        /// 같은 날 다시 온 손님의 방문한 날 표시: 서버는 방문을 하루에 한 줄만 적어(최근 30일 동안 온 날 수) 같은 날 두 번째 관람도 '1'로 왔다 — 게임이 "처음 온 친구"로 맞았다.
+        /// 서버 응답의 visitedEarlierToday 가 참이면 NpcContextBuilder 가 방문한 날에 "오늘(아까도 왔다)"를 싣는다 (2026-12-05). run.py 의 SAME_DAY_REVISIT_MARK 와 같다.
         /// </summary>
-        public static string LongAbsenceContradiction(string line, string visitDays)
+        public const string SameDayRevisitMark = "아까도";
+
+        // 지난 방문 중 가장 가까운 날이 며칠 전인지 (이번 방문인 '오늘'은 빼고, 오늘 아까 온 것은 0). 없으면 int.MaxValue. run.py 의 earlier_visit_gaps 와 같다
+        private static int EarlierVisitGap(string visitDays)
         {
             int gap = int.MaxValue;
             foreach (KeyValuePair<string, int> reference in DayRefs(visitDays, true))
@@ -799,6 +887,16 @@ namespace Jamkkaebi.Npc
                     gap = reference.Value;
                 }
             }
+            return visitDays != null && visitDays.Contains(SameDayRevisitMark) ? 0 : gap;
+        }
+
+        /// <summary>
+        /// 방문 기록에 최근 방문(오늘 말고)이 7일 안에 있으면 "오랜만"·"오래간만"은 어긋난다. 3일 전에도 온 친구에게 "오랜만이야"라고 했다
+        /// (2026-11-13 시험 S06). visitDays 는 visit_days 사실("오늘, 3일 전, 9일 전"). 없으면 null. run.py 의 long_absence_contradiction 과 같다.
+        /// </summary>
+        public static string LongAbsenceContradiction(string line, string visitDays)
+        {
+            int gap = EarlierVisitGap(visitDays);
             if (gap >= 7)
             {
                 return null;
@@ -817,7 +915,7 @@ namespace Jamkkaebi.Npc
         // ---------- 실제 기록: 며칠 전 · 시간대 · 호칭 · 페르소나 설명문 ----------
 
         private static readonly Regex DayRef = new Regex(
-                "(?<![0-9])([0-9]+)\\s?일\\s?전|어제|그저께|그제|엊그제|이틀\\s?전|사흘\\s?전|나흘\\s?전|닷새\\s?전|엿새\\s?전|이레\\s?전|일주일\\s?전|열흘\\s?전|오늘",
+                "(?<![0-9])([0-9]+)\\s?일\\s?전|어젯밤|어젯저녁|지난밤|어제|그저께|그제|엊그제|이틀\\s?전|사흘\\s?전|나흘\\s?전|닷새\\s?전|엿새\\s?전|이레\\s?전|일주일\\s?전|열흘\\s?전|오늘",
                 RegexOptions.CultureInvariant);
 
         private static int DaysOf(Match m)
@@ -831,7 +929,7 @@ namespace Jamkkaebi.Npc
             switch (t)
             {
                 case "오늘": return 0;
-                case "어제": return 1;
+                case "어제": case "어젯밤": case "어젯저녁": case "지난밤": return 1; // '어제'만 찾아 "어젯밤에 잠도 못 자고 기다렸어"가 통과했다 (2026-12-04 23:59 시험 S01 #1)
                 case "그저께": case "그제": case "엊그제": case "이틀전": return 2;
                 case "사흘전": return 3;
                 case "나흘전": return 4;
@@ -1288,11 +1386,22 @@ namespace Jamkkaebi.Npc
             {
                 return line;
             }
-            if (!string.IsNullOrEmpty(nickname))
+            if (line.IndexOf('님') < 0)
             {
-                line = line.Replace(nickname + "님께", nickname + "한테").Replace(nickname + "님", nickname);
+                return line;
             }
-            return line.Replace("발굴자님께", "발굴자한테").Replace("발굴자님", "발굴자").Replace("친구님께", "친구한테").Replace("친구님", "친구");
+            // 뗀 뒤 붙은 조사를 받침에 맞춘다: "친구님이라" → "친구라" (예전에는 "친구이라"), "하나님이" → "하나가", "발굴자님께서" → "발굴자가" (run.py 의 strip_nim 과 같다)
+            var nouns = new List<string>();
+            foreach (string noun in new[] { nickname, NpcAddress.Stranger, "친구" })
+            {
+                if (!string.IsNullOrEmpty(noun) && !nouns.Contains(noun))
+                {
+                    nouns.Add(noun);
+                }
+            }
+            nouns.Sort((a, b) => b.Length.CompareTo(a.Length));
+            Regex rx = Cached("(" + string.Join("|", nouns.Select(n => Regex.Escape(n)).ToArray()) + ")님([가-힣]*)");
+            return rx.Replace(line, m => m.Groups[1].Value + RefitParticle(m.Groups[1].Value, m.Groups[2].Value));
         }
 
         /// <summary>
@@ -1311,6 +1420,40 @@ namespace Jamkkaebi.Npc
         /// S23 #1·#2·#4·S24 #3 반복). 출력 검사기는 최근 대사와 겹치지 않는 것을 고른다 (NpcOutputValidator, run.py 의 pick_no_record_variant).
         /// </summary>
         public static readonly string[] NoRecordGreetings = { "반가워", "기다렸어", "보고 싶었어", "기뻐" };
+
+        // 바꿔 넣는 말마다 그 뜻의 줄기 (NoRecordGreetings 와 같은 차례). 대사에 이미 있는 줄기의 말은 넣지 않는다 (NoRecordGreeting)
+        private static readonly string[][] NoRecordGreetingStems =
+        {
+            new[] { "반가", "반갑" }, new[] { "기다" }, new[] { "보고 싶", "보고싶" }, new[] { "기뻐", "기쁘", "기쁜" }
+        };
+
+        /// <summary>
+        /// '오랜만이야' 자리에 바꿔 넣을 말: variant 번째부터, 대사에 이미 같은 뜻의 말이 없는 첫 것. 모두 있으면 variant 번째. run.py 의 no_record_greeting 과 같다.
+        /// 2026-12-04 시험 S22: "왔구나, 오랜만이야, 반갑다"의 '오랜만이야'를 "반가워"로 바꿔 "왔구나, 반가워, 반갑다"가 됐다.
+        /// </summary>
+        public static string NoRecordGreeting(string line, int variant)
+        {
+            int n = NoRecordGreetings.Length;
+            int start = ((variant % n) + n) % n;
+            for (int k = 0; k < n; k++)
+            {
+                int i = (start + k) % n;
+                bool present = false;
+                foreach (string stem in NoRecordGreetingStems[i])
+                {
+                    if ((line ?? "").Contains(stem))
+                    {
+                        present = true;
+                        break;
+                    }
+                }
+                if (!present)
+                {
+                    return NoRecordGreetings[i];
+                }
+            }
+            return NoRecordGreetings[start];
+        }
 
         /// <summary>대사에 FixNoRecord 가 고칠 '오랜만'이 있는지 (바꿔 넣는 말을 고를 필요가 있는지).</summary>
         public static bool HasLongAbsenceWord(string line)
@@ -1345,7 +1488,7 @@ namespace Jamkkaebi.Npc
             {
                 return line;
             }
-            string greeting = NoRecordGreetings[((variant % NoRecordGreetings.Length) + NoRecordGreetings.Length) % NoRecordGreetings.Length];
+            string greeting = NoRecordGreeting(line, variant);
             line = FixAbsenceClause(line, greeting);
             // '오랜만에'는 뒤가 혼자 문장이 되는 움직임말(왔·와·찾아·오·들렀·돌아…)일 때만 지운다. "오랜만에 보네"를 지우면 목적어 없는 "보네"가 남는다(2026-11-17 21:45 시험 S23 #1 "어서 와! 보네, 도윤아").
             // "오랜만에 보네"는 지우지 않고 뜻이 같은 말로 바꾼다 (22:07 시험: 남겨 두자 기록과 어긋남으로 거르고 다시 만들어 시도가 늘었다)
@@ -1441,9 +1584,26 @@ namespace Jamkkaebi.Npc
             return string.IsNullOrEmpty(line) ? line : ThanksOverlap.Replace(line, "$1 $2");
         }
 
+        // 처음 온 친구에게 "오늘 다시 찾아와 줘서"·"또 왔구나" — 온 적 없는 지난 방문을 지어낸 말 (2026-12-04 시험 S29 #2·#4, S05 #3 은 그대로 띄워졌고 S39 #2 는 '또왔'으로 걸러 다시 만들었다).
+        // 와 있는 일을 말하는 꼴(줘서·와서·왔·만나서·보니·들렀)의 '다시'·'또'만 지운다 — "다시 와 줘"·"또 놀러 와"(다음에 오라는 말)는 둔다. run.py 의 FIRST_VISIT_AGAIN_RE 와 같다
+        // 2026-12-05: '자주·늘·매번·항상·언제나·이번에도'("자주 와 줘서 고마워")도 지난 방문을 지어낸 말이라 지우고, '오늘도'는 '오늘'로 바꾼다 (FirstVisitTodayAlso)
+        private const string ArrivalAhead =
+                "(?=찾아 ?와 ?(?:줘|주)(?:서|어서)|찾아 ?(?:줘|주)(?:서|어서|니)|찾아 ?왔|돌아 ?와 ?(?:줘|주)(?:서|어서)|돌아 ?왔|와 ?(?:줘|주)(?:서|어서)|와서|왔|만나서|만나니|보니|봐서|들렀|놀러 ?왔|놀러 ?와 ?(?:줘|주)(?:서|어서))";
+        private static readonly Regex FirstVisitAgain = new Regex(
+                "(?<![가-힣])(?:다시|또|자주|늘|매번|항상|언제나|이번에도) " + ArrivalAhead, RegexOptions.CultureInvariant);
+        private static readonly Regex FirstVisitTodayAlso = new Regex("(?<![가-힣])오늘도 " + ArrivalAhead, RegexOptions.CultureInvariant);
+
         public static string FixLongAbsence(string line, string visitDays)
         {
-            if (string.IsNullOrEmpty(line) || string.IsNullOrEmpty(visitDays) || line.IndexOf("오", StringComparison.Ordinal) < 0)
+            if (string.IsNullOrEmpty(line) || string.IsNullOrEmpty(visitDays))
+            {
+                return line;
+            }
+            if (visitDays.Trim() == "오늘")
+            {
+                line = FirstVisitTodayAlso.Replace(FirstVisitAgain.Replace(line, ""), "오늘 ");
+            }
+            if (line.IndexOf("오", StringComparison.Ordinal) < 0)
             {
                 return line;
             }
@@ -1454,14 +1614,7 @@ namespace Jamkkaebi.Npc
                 line = FixAbsenceClause(line, "반가워");
                 return AbsenceToThisWay(line); // "오랜만에 와 줘서" → "이렇게 와 줘서" (2026-11-26, 예전에는 지웠다)
             }
-            int gap = int.MaxValue;
-            foreach (KeyValuePair<string, int> reference in DayRefs(visitDays, true))
-            {
-                if (reference.Value > 0 && reference.Value < gap)
-                {
-                    gap = reference.Value;
-                }
-            }
+            int gap = EarlierVisitGap(visitDays);
             if (gap >= 7)
             {
                 return line;
@@ -1502,6 +1655,147 @@ namespace Jamkkaebi.Npc
             }
             string whole = Core(name);
             return whole.Length > 0 && Core(line).Contains(whole);
+        }
+
+        // 자기를 남처럼 부른 말: 게임 이름 '잠깨비', 조사가 붙은 '도깨비·정령'("도깨비는 … 닦아드릴게요", "도깨비랑 대화 좀 더 하고 싶어", "잠깨비가 깨워줄게" — 2026-12-04 시험).
+        // 다른 도깨비를 가리키는 말("다른 도깨비가"·"도깨비들")은 둔다. 프롬프트 첫 줄에서 그 이름씨를 뺐고(PromptAssembler.SystemIntro), 이 검사는 그물이다. run.py 의 self_as_other 와 같다
+        private static readonly Regex SelfAsOtherPattern = new Regex(
+                "잠깨비|(?<!다른 )(?<!다른)(?:도깨비|정령)(?!들)(?:는|은|가|이|랑|와|를|도|한테|에게|의)(?![가-힣])", RegexOptions.CultureInvariant);
+
+        /// <summary>자기를 남처럼 부른 말('잠깨비', '도깨비는', '정령이'…). 없으면 null.</summary>
+        public static string SelfAsOther(string line)
+        {
+            Match match = SelfAsOtherPattern.Match(line ?? "");
+            return match.Success ? match.Value : null;
+        }
+
+        // 말 앞에 와야 할 감탄사가 말끝에 붙은 꼴 ("오랜만에 이렇게 꼼꼼히 해줘서 정말 어머!" — 2026-12-04 시험 S09). 도깨비별 첫 낱말 감탄사(PromptAssembler.PersonaStarters) 가운데
+        // 대사 끝 떼기(StripTrailingInterjection)가 모르는 것만 본다 — 떼면 "…해줘서 정말."처럼 토막이 남아 거른다. 쉼표 뒤("고마워, 어머!")는 감탄이라 둔다. run.py 의 late_interjection 과 같다
+        private static readonly Regex LateInterjectionPattern = new Regex("[가-힣] (?:어머나|어머|후훗|끼끼|우와|아이고)[!?.~…]*$", RegexOptions.CultureInvariant);
+
+        /// <summary>말끝에 붙은 감탄사 ('어머!'). 없으면 null.</summary>
+        public static string LateInterjection(string line)
+        {
+            Match match = LateInterjectionPattern.Match((line ?? "").Trim());
+            return match.Success ? match.Value.Substring(2) : null;
+        }
+
+        // 자기가 깃든 유물을 남의 물건처럼 부른 말 ("이렇게 마패를 찾아줘서 반가워", "마패가 불렀니?", "향로가 한결 예뻐졌어" — 2026-12-04 시험 S22·S01·S09).
+        // 유물 이름(origin 의 끝 낱말 '마패'·'금동대향로')과 그 뒷부분('향로')에 조사가 붙고 앞에 '내'·'나의'가 없으면 거른다. 실화(정해진 대사)는 보지 않는다.
+        // 자기 것(ownThings)과 겹치는 낱말은 빼고, "나전칠기가 될 수 있었어"처럼 자기가 되는 말은 둔다. run.py 의 relic_as_other 와 같다
+        private const string RelicParticles = "이랑|한테|에게|을|를|이|가|은|는|도|와|과|랑";
+
+        /// <summary>유물 이름 낱말: origin 의 끝 낱말과 그 뒷부분(두 글자 이상), 자기 것과 겹치는 것은 뺀다 ('금동대향로' → 금동대향로·동대향로·대향로·향로).</summary>
+        public static List<string> RelicWords(Persona persona)
+        {
+            List<string> result = new List<string>();
+            if (persona == null || string.IsNullOrEmpty(persona.origin))
+            {
+                return result;
+            }
+            string[] words = persona.origin.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            if (words.Length == 0)
+            {
+                return result;
+            }
+            string last = words[words.Length - 1];
+            for (int i = 0; i < last.Length - 1; i++)
+            {
+                string word = last.Substring(i);
+                if (persona.ownThings == null || !persona.ownThings.Contains(word))
+                {
+                    result.Add(word);
+                }
+            }
+            return result;
+        }
+
+        /// <summary>유물을 남의 물건처럼 부른 말('마패를'). 실화이거나 없으면 null.</summary>
+        public static string RelicAsOther(string line, Persona persona, string actionId)
+        {
+            if (actionId == NpcActions.TellStory)
+            {
+                return null;
+            }
+            List<string> words = RelicWords(persona);
+            if (words.Count == 0)
+            {
+                return null;
+            }
+            List<string> escaped = new List<string>();
+            foreach (string word in words)
+            {
+                escaped.Add(Regex.Escape(word));
+            }
+            string pattern = "(?<![가-힣])(?<!내 )(?<!나의 )(?:" + string.Join("|", escaped.ToArray()) + ")(?:" + RelicParticles + ")(?![가-힣])(?! ?(?:될|되|됐|돼))";
+            Match match = Regex.Match(line ?? "", pattern, RegexOptions.CultureInvariant);
+            return match.Success ? match.Value : null;
+        }
+
+        // 결과와 감사를 '~져서 고마워'로 한 마디에 이은 말 ("몸이 선명해져서 정말 고마워", "내 몸이 선명해져 고마워" — 2026-12-04 시험 S04·S32·S43).
+        // 고마운 것은 상대가 해 준 일인데 내 몸이 달라진 것에 고마워하는 꼴이라 어색하다. 결과를 맺고 쉼표로 감사를 잇는다 ("몸이 선명해졌어, 정말 고마워").
+        // 쉼표로 잇는 것은 한 문장 줄이기(KeepOneSentence)가 감사를 잘라 내지 않게 하려는 것이다. 형용사 + '-어지다'(해져·아져·어져·워져·뻐져)만 본다 — '만져'·'가져'는 둔다
+        private static readonly Regex ResultThanks = new Regex("([가-힣]*[해아어워뻐])져(?:서)?((?: (?:정말|너무|진짜|참|무척|많이|더))?) (고마|고맙|감사)", RegexOptions.CultureInvariant);
+        // 이미 와 있는 상대에게 "또 오네"·"다시 오는구나" — 지금 오는 중인 것처럼 말한다 (2026-12-04 시험 S44 #4). 온 것으로 고친다
+        private static readonly Regex ArrivalTense = new Regex("(또|다시|이번에도) 오(네|는구나|는군)(?![가-힣])", RegexOptions.CultureInvariant);
+        // "이번에도 또 찾아와 줘서"·"다시 또 왔네" — 같은 뜻의 말을 겹쳐 씀. 단골의 '오랜만에'를 '또'로 고칠 때도 생긴다(FixLongAbsence, 2026-12-04 시험 S13 #3)
+        private static readonly Regex AgainTwice = new Regex("(?<![가-힣])(이번에도|다시|자주) 또 ", RegexOptions.CultureInvariant);
+        // "이번에도 다시 보니"·"또 다시 와 줘서" — '다시'를 겹쳐 씀. 단골의 '오랜만에 보니'를 '다시 보니'로 고칠 때도 생긴다 (2026-12-04 23:59 시험 S25 #2). run.py 의 AGAIN_DOUBLE_RE 와 같다
+        private static readonly Regex AgainDouble = new Regex("(?<![가-힣])(이번에도|또|자주) 다시 ", RegexOptions.CultureInvariant);
+        // 끝난 말 뒤에 감사·반가움을 쉼표 없이 붙인 꼴 ("빛날 수 있을 것 같아 고마워", "기다렸어 반가워" — 2026-12-04 23:59 시험 S04 #2). 쉼표로 나눈다.
+        // 이어 주는 말("만나게 되어 반가워")은 건드리지 않게 끝난 말의 꼴만 본다: 지난 일('ㅆ' 받침 다음 '어'), '같아', '다행이야'. run.py 의 GLUED_THANKS_RE 와 같다
+        private static readonly Regex GluedThanks = new Regex("(?<![가-힣])([가-힣]+) (?=(?:(?:정말|너무|진짜) )?(?:고마워|고맙|반가워))", RegexOptions.CultureInvariant);
+
+        private static string GluedThanksWord(Match m)
+        {
+            string word = m.Groups[1].Value;
+            char before = word.Length >= 2 ? word[word.Length - 2] : ' ';
+            bool past = word.Length >= 2 && word[word.Length - 1] == '어' && before >= '가' && before <= '힣' && (before - 0xAC00) % 28 == 20;
+            bool ended = word.EndsWith("같아", StringComparison.Ordinal) || word.EndsWith("다행이야", StringComparison.Ordinal) || past;
+            return word + (ended ? ", " : " ");
+        }
+        // 말머리 감탄사에 말이 붙은 꼴 ("호호반갑구나" — 2026-12-04 시험 S05 #2). 감탄사가 늘어진 꼴("호호호", "우와아")은 둔다
+        private static readonly Regex GluedInterjection = new Regex("^(호호|히힛|킁킁|어흠|에헴|끼끼|후훗|야호|우와|어머나)(?=[가-힣])(?![아하호히헤흐앗잉])", RegexOptions.CultureInvariant);
+
+        // 부르는 말을 붙여 쓸 인사말: 그 자체로 인사가 되는 말로 끝나야 한다 (2026-12-04). 예전에는 짧기만 하면 붙여 첫 낱말 토막 "이렇게"가 "이렇게, 발굴자!"로 띄워질 수 있었다.
+        // 부호·띄어쓰기를 뺀 대사로 본다 ("어서 와!" → 어서와). run.py 의 is_greeting_word 와 같다
+        private static readonly Regex GreetingWord = new Regex("(?:안녕|반가워|반갑다|반갑구나|반갑네|환영해|환영한다|어서와|왔구나|왔네|왔어|기다렸어)$", RegexOptions.CultureInvariant);
+
+        /// <summary>그 자체로 인사가 되는 말로 끝나는지 ("왔구나!", "어서 와."). 부르는 말을 붙여 써도 되는 인사말뿐 대사.</summary>
+        public static bool IsGreetingWord(string line)
+        {
+            return GreetingWord.IsMatch(Core(line));
+        }
+
+        /// <summary>
+        /// 첫 낱말 앞에 한 글자가 붙은 꼴을 고친다 ("후훨씬 더 신나!" → "훨씬 더 신나!" — 2026-12-04 시험 S33 #4, 첫 낱말 '훨씬'). 모델이 감탄사('후훗')를 쓰다 만 글자가 붙었다.
+        /// 첫 낱말이 두 글자 이상이고 그 바로 앞에 한글 한 글자만 붙어 있을 때만 — '우와'(첫 낱말 '와')처럼 한 글자 첫 낱말은 보지 않는다. run.py 의 fix_starter_prefix 와 같다.
+        /// </summary>
+        public static string FixStarterPrefix(string line, string starter)
+        {
+            if (string.IsNullOrEmpty(line) || string.IsNullOrEmpty(starter) || starter.Length < 2 || line.StartsWith(starter, StringComparison.Ordinal))
+            {
+                return line;
+            }
+            return Regex.IsMatch(line, "^[가-힣]" + Regex.Escape(starter) + "(?![가-힣])", RegexOptions.CultureInvariant) ? line.Substring(1) : line;
+        }
+
+        /// <summary>어색하게 이어진 말을 고친다. 결과·감사 나누기는 반말 도깨비만 ('졌어'로 맺는다). run.py 의 fix_line_flow 와 같다.</summary>
+        public static string FixLineFlow(string line, string label)
+        {
+            if (string.IsNullOrEmpty(line))
+            {
+                return line;
+            }
+            if (label == null || label == "반말")
+            {
+                line = ResultThanks.Replace(line, m => m.Groups[1].Value + "졌어," + m.Groups[2].Value + " " + m.Groups[3].Value);
+            }
+            line = ArrivalTense.Replace(line, m => m.Groups[1].Value + " 왔" + (m.Groups[2].Value == "네" ? "네" : m.Groups[2].Value.Substring(1)));
+            line = AgainTwice.Replace(line, "$1 ");
+            line = AgainDouble.Replace(line, "$1 ");
+            line = GluedThanks.Replace(line, GluedThanksWord);
+            return GluedInterjection.Replace(line, "$1, ");
         }
 
         // 글자 사이의 띄어쓰기를 받는 정규식 ("향산이" → 향\s?산\s?이)
@@ -1613,10 +1907,16 @@ namespace Jamkkaebi.Npc
         // "편하게 구경해 줘"는 손님에게 구경을 부탁하는 말이라 어색하다(2026-11-16 시험 S05 #2·#3). 권하는 말로 "구경해"라고 한다. run.py 의 OFFER_ASK_RE 와 같다
         private static readonly Regex OfferAsk = new Regex("(구경해|구경하고 가|둘러봐|쉬었다 가|놀다 가)\\s?줘" + WordEnd, RegexOptions.CultureInvariant);
 
+        // '어서'는 시키는 말("어서 와")에만 붙는다. "어서 온 걸 환영해"·"어서 온 김에"(2026-12-05 13:20 시험 S29 #2)는 '어서'를 지난 일에 붙여 어색하다 — '어서'를 지우고,
+        // "어서 온 걸 환영해"(번역투)는 "환영해"로("다시 온 걸 환영해"는 둔다). 예전에는 되풀이 지우기가 앞의 "어서 와,"를 지워 "어서 온 걸 환영해!"만 띄웠다. run.py 의 ARRIVE_ADVERB_RE·WELCOME_CAME_RE 와 같다
+        private static readonly Regex ArriveAdverb = new Regex("(?<![가-힣])어서,?[ \\t]?(?=온[ \\t])", RegexOptions.CultureInvariant);
+        private static readonly Regex WelcomeCame = new Regex("(?<![가-힣])어서,?[ \\t]?온[ \\t](?:걸|것을)[ \\t]환영", RegexOptions.CultureInvariant);
+
         private static string FixAwkward(string line)
         {
             line = QuotedAsk.Replace(line, m => m.Groups[1].Value + " 줘");
             line = OfferAsk.Replace(line, m => m.Groups[1].Value);
+            line = ArriveAdverb.Replace(WelcomeCame.Replace(line, "환영"), "");
             return Arrive.Replace(line, m => m.Groups[1].Success ? "어서 와," : m.Groups[2].Success ? "어서 와!" : "어서 와");
         }
 
@@ -1813,6 +2113,11 @@ namespace Jamkkaebi.Npc
                     return m.Value;
                 }
                 string before = line.Substring(0, m.Index).TrimEnd();
+                // 꾸밈말 뒤("처음 찾아준 친구야")도 서술이다 — 바꾸면 "처음 찾아준 발굴자,"가 된다 (2026-12-04 16:57 시험 S29). run.py 의 unify_player_call 과 같다
+                if (AfterModifier(line, m.Index))
+                {
+                    return m.Value;
+                }
                 foreach (string skip in CallPrefixSkip)
                 {
                     if (before.EndsWith(skip, StringComparison.Ordinal))
@@ -1905,6 +2210,23 @@ namespace Jamkkaebi.Npc
             });
         }
 
+        // 모델이 읽는 상황·기억은 상대를 이름(주어)으로 적지 않는다 (2026-12-04 근본 원인). "주인이 아침에 찾아왔다"는 하인 같은 높임을(11-17 21:09), 호칭으로 바꾼
+        // "발굴자가 아침에 찾아왔다"는 3인칭 옮기기를 낳았다("발굴자가 와서", "도윤도 내 자개…" — 21:27 시험부터 0 → 10건). 손님 상황 "처음 온 친구가 와 있다"는 할 일의
+        // "친구에게"와 합쳐져 "처음 온 친구에게 반가워서 장난스럽게 인사한다" 같은 무대 지시가 됐다. 상대 명사를 떼어 주어 없는 한국어로 둔다("아침에 찾아왔다",
+        // "처음 구경 왔다"). 누구인지는 '지금 상대' 줄이 말한다. 저장하는 상황·기억 글(캐시 열쇠·기록 검사가 읽는다)은 그대로 두고 프롬프트에 실을 때만 바꾼다. run.py 의 model_view 와 같다
+        private static readonly Regex OwnerPhrase = new Regex("(?<![가-힣])주인(?:님)?(?:께서|께|에게|한테|이랑|이|가|은|는|을|를|의|도|과|와|랑) ", RegexOptions.CultureInvariant);
+        private static readonly Regex VisitorSituation = new Regex("(처음|[0-9]+번) 온 친구가 와 있다", RegexOptions.CultureInvariant);
+
+        public static string ModelView(string text, string callName)
+        {
+            if (string.IsNullOrEmpty(text))
+            {
+                return text;
+            }
+            text = VisitorSituation.Replace(OwnerPhrase.Replace(text, ""), m => m.Groups[1].Value + " 구경 왔다");
+            return OwnerToCall(text, callName);
+        }
+
         /// <summary>
         /// 호칭에 붙은 높임 조사를 반말 조사로: "발굴자께서"→"발굴자가", "도윤님께서"→"도윤이", "…께"→"…한테". 2026-11-17 21:27 시험 64건 중 2건이 어미 섞임('께서')으로 다시 만들어 5초대가 됐다.
         /// run.py 의 fix_call_honorific 와 같다.
@@ -1925,6 +2247,23 @@ namespace Jamkkaebi.Npc
         // 플레이어에게 플레이어를 3인칭으로 말하지 않는다 (2026-11-17 22:27 시험 뒤: "오랜만에 도윤을 찾아줘서"). 주어·목적어·여격은 말이 이어질 때 이름으로 바꾸지 않고 지운다.
         // 줄일 수 없는 꼴(너랑·너처럼·너도…)과 부르는 말은 이름으로 바꾼다. "네 덕분에"는 "덕분에"로. run.py 의 player_pronouns_to_name 과 같다
         private static readonly string[] PlayerDropParticles = { "가", "이", "는", "은", "를", "을", "한테서", "한테", "에게서", "에게", "의" };
+        // 플레이어가 지난날 한 일을 말하는 주어(이·가·은·는·넌)는 지우지 않는다. 주어를 빼면 말하는 나를 주어로 읽어 "모습에 도윤이 감탄했어"가
+        // "모습에 감탄했어"(내가 감탄)로 뜻이 뒤집혔다 (2026-12-05 11:12 시험 S14 #2). 그 마디에 지난 일(받침 ㅆ — '있'·'겠'은 빼고)이 있고,
+        // 상대가 나에게 한 일(와·찾아와·~해 줘·덕분)도 내 마음(반가워·고마워·보고 싶어)도 아닐 때다. "너는 최고야"·"도윤이 왔네"는 그대로 지운다.
+        // 지우지 않은 주어는 이름으로 남아 PlayerThirdPerson 이 거르고 다시 만든다. run.py 의 subject_drop_ok 와 같다
+        private static readonly string[] PlayerSubjectParticles = { "가", "이", "는", "은" };
+        private static readonly Regex SubjectDropOkRx = new Regex("왔|와서|와 ?줘|와 ?주|오니|오네|오다니|오는|오면|오셨|찾아|들렀|들러|놀러|줘|주어|주었|줬|준(?![가-힣])|주니|주면|주셔|주시|줄래|줄 수|덕분|반가|반갑|고마|고맙|좋아|보고 ?싶|기뻐|기쁘|생겼", RegexOptions.CultureInvariant);
+
+        private static bool SubjectDropOk(string following)
+        {
+            string clause = Regex.Split(following ?? "", "[,.!?…~]")[0];
+            bool past = false;
+            foreach (char ch in clause)
+            {
+                past = past || (ch >= '가' && ch <= '힣' && (ch - 0xAC00) % 28 == 20 && ch != '있' && ch != '겠');
+            }
+            return !past || SubjectDropOkRx.IsMatch(clause);
+        }
         private static readonly Regex FollowedByWords = new Regex("^\\s+[가-힣]", RegexOptions.CultureInvariant);
 
         // 꾸밈말(관형형) 뒤의 플레이어 말은 지우지 않는다. "처음 온 너를 만나니 기쁘다"에서 '너를'을 지우면 꾸밈말만 남아 "처음 온 만나니 기쁘다"가 됐다
@@ -1993,7 +2332,7 @@ namespace Jamkkaebi.Npc
                 if (m.Groups["so"].Success)
                 {
                     string sp = m.Groups["sp"].Value;
-                    if (Array.IndexOf(PlayerDropParticles, sp) >= 0 && canDrop)
+                    if (Array.IndexOf(PlayerDropParticles, sp) >= 0 && canDrop && (Array.IndexOf(PlayerSubjectParticles, sp) < 0 || SubjectDropOk(following)))
                     {
                         dropped = true;
                         return "";
@@ -2002,7 +2341,7 @@ namespace Jamkkaebi.Npc
                 }
                 if (m.Groups["neun"].Success)
                 {
-                    if (canDrop)
+                    if (canDrop && SubjectDropOk(following))
                     {
                         dropped = true;
                         return "";
@@ -2027,11 +2366,10 @@ namespace Jamkkaebi.Npc
                     {
                         return word; // 문장 첫머리의 "네 알겠어"는 대답이다. "네 덕분에"·"네 손길이"는 '너의'라서 바꾼다
                     }
-                    if (StartsWithAny(after, PossessedWords))
-                    {
-                        dropped = true;
-                        return ""; // "네 덕분에" → "덕분에"
-                    }
+                    // 뒤에 낱말이 이어지는 '네·니'는 '너의'다 — 예전에는 PossessedWords 밖의 낱말 앞에서 이름으로 바꿔 '의' 없는 "도윤 미소가"가 됐다
+                    // (2026-12-04 23:59 시험 S41 #1). run.py 의 player_pronouns_to_name 과 같다
+                    dropped = true;
+                    return ""; // "네 덕분에"·"빛나는 네 미소가" → "덕분에"·"빛나는 미소가"
                 }
                 return callName;
             });
@@ -2054,8 +2392,10 @@ namespace Jamkkaebi.Npc
             {
                 return line; // 호칭이 없으면 정규식을 쓰지 않는다 (성능)
             }
-            string result = Cached("(?<![가-힣])" + c + "(?:을|를|이|가|은|는|한테서|한테|에게서|에게)\\s+(?=[가-힣])(?!위[해한하])")
-                    .Replace(line, m => AfterModifier(line, m.Index) ? m.Value : "");
+            // 주어는 SubjectDropOk 일 때만 지운다 ("모습에 도윤이 감탄했어"를 "모습에 감탄했어"로 지우면 내가 감탄한 말이 된다)
+            string result = Cached("(?<![가-힣])" + c + "(을|를|이|가|은|는|한테서|한테|에게서|에게)\\s+(?=[가-힣])(?!위[해한하])")
+                    .Replace(line, m => AfterModifier(line, m.Index)
+                            || (Array.IndexOf(PlayerSubjectParticles, m.Groups[1].Value) >= 0 && !SubjectDropOk(line.Substring(m.Index + m.Length))) ? m.Value : "");
             result = Cached("(?<![가-힣])" + c + "\\s+(?=덕분)").Replace(result, "");
             return Core(result).Length >= 3 ? result : line;
         }
@@ -2124,9 +2464,10 @@ namespace Jamkkaebi.Npc
             }
             // 말투 어미를 고치다 새로 생긴 이름("향산이예요"→"향산이야")을 한 번 더 지운다
             // "덕분에, 관리해 줘서 고마워."처럼 첫 낱말 뒤에 쉼표를 찍으면 어색하다 (첫 낱말을 정해 준 뒤 생겼다)
-            line = DropPlayerReference(PlayerPronounsToName(UnifyPlayerCall(FixStatementQuestion(CollapseDoubleVerb(FixStarterAdverb(StarterComma.Replace(StripTrailingInterjection(DropRepeatedWord(DropRepeatedLead(GuestToFriend(StripAddress(FixCareGiver(FixStoryTeller(FixThanksOverlap(FixTypos(ApplySpeech(line, label))))), name))))), "$1 "), addressName))), addressName, nickname), addressName), addressName);
+            line = DropPlayerReference(PlayerPronounsToName(UnifyPlayerCall(FixStatementQuestion(CollapseDoubleVerb(FixStarterAdverb(StarterComma.Replace(StripTrailingInterjection(DropRepeatedWord(DropRepeatedLead(GuestToFriend(StripAddress(FixCareGiver(FixStoryTeller(FixLineFlow(FixThanksOverlap(FixTypos(ApplySpeech(line, label))), label))), name))))), "$1 "), addressName))), addressName, nickname), addressName), addressName);
             // 말줄임을 합치면 '?'가 어미 바로 뒤로 온다 ("기분이 좋구나...?"→"기분이 좋구나?"). 이때 평서 어미의 '?'를 한 번 더 고친다 (CodeRabbit 리뷰)
-            return FixStatementQuestion(CollapsePunctuation(line));
+            // 말끝의 "…, 도윤이!"는 부르는 말 "도윤아!"로 고친 뒤에 본다
+            return FixStatementQuestion(FixNameVocative(CollapsePunctuation(line), addressName));
         }
 
         // 연달아 붙은 문장 부호. 호칭·자기 이름을 지운 자리("반가워. 주인님!"→"반가워.!")나 '?'를 '.'로 고친 자리("왔구나?!"→"왔구나.!")에 생긴다 (2026-11-18 시험)
@@ -2219,6 +2560,8 @@ namespace Jamkkaebi.Npc
         // 묻는 말이 아닌데 '?'로 끝낸 것을 '.'로 고친다 ("오늘 아침부터 바쁘네?"·"나를 부르네?" — 2026-11-16 22:33 시험 S01 #3·#4). 감탄·서술 끝맺음(~네·~군·~구나·~더라) 뒤의 '?'만 건드리고,
         // 묻는 말("왔어?"·"볼래?"·"있지?")은 그대로 둔다. run.py 의 fix_statement_question 과 같다
         private static readonly Regex StatementQuestion = new Regex("(?<=[가-힣])(네|군|구나|로구나|더라)\\?", RegexOptions.CultureInvariant);
+        // 평서 어미 '-다' 뒤에 부르는 말만 붙이고 '?'로 끝낸 꼴 ("반갑다, 도윤아?" — 2026-12-04 23:59 시험 S25 #2) → '!'. run.py 의 STATEMENT_CALL_QUESTION_RE 와 같다
+        private static readonly Regex StatementCallQuestion = new Regex("(?<=[가-힣])(다|네|군|구나|로구나|더라)(,[ \\t]*[가-힣]{1,6}[아야])\\?", RegexOptions.CultureInvariant);
 
         // 프롬프트의 사실 칸 이름 '몸 상태'를 옮긴 "몸 상태가 선명해졌어"는 자기 몸을 남이 재듯 말한 것이다(2026-11-16 시험 S04 #4). "몸이 선명해졌어"로 고친다.
         // run.py 의 fix_body_state 와 같다
@@ -2239,7 +2582,7 @@ namespace Jamkkaebi.Npc
 
         public static string FixStatementQuestion(string line)
         {
-            return string.IsNullOrEmpty(line) ? line : StatementQuestion.Replace(line, "$1.");
+            return string.IsNullOrEmpty(line) ? line : StatementQuestion.Replace(StatementCallQuestion.Replace(line, "$1$2!"), "$1.");
         }
 
         public static string CollapseDoubleVerb(string line)
@@ -2390,7 +2733,8 @@ namespace Jamkkaebi.Npc
         /// </summary>
         public static string FixTodayAlso(string line)
         {
-            return string.IsNullOrEmpty(line) ? line : line.Replace("오늘도", "오늘은");
+            // 와 있는 일("오늘도 왔구나")은 '오늘은'이면 탓하는 말("오늘은 왔구나")이 되어 '오늘'로 한다 (2026-12-05 11:12 시험 S23 #2). run.py 의 fix_today_also 와 같다
+            return string.IsNullOrEmpty(line) ? line : FirstVisitTodayAlso.Replace(line, "오늘 ").Replace("오늘도", "오늘은");
         }
 
         private static readonly Regex DiscoveryEndingRegex = new Regex("(?:는구나|로구나|구나|군)(?:[.!?…~]|$)", RegexOptions.CultureInvariant);
@@ -2489,7 +2833,7 @@ namespace Jamkkaebi.Npc
 
         // 흐려진 안부에서 모델이 쓰는 부분은 "(말머리) 닦아 줄래?" 꼴이어야 한다 (2026-11-17 22:27 시험). 아니면 코드가 부탁 문장을 채운다. run.py 의 CLEAN_ASK_RE·is_clean_ask 와 같다
         private static readonly Regex CleanAsk = new Regex(
-                "^(?:(?:살살|괜찮으면|시간 되면|조심조심|이왕이면|혹시|천천히|조금|잠깐만|잠깐|한 ?번|좀|꼭|부디|가끔|오늘은)[ ,]*){0,3}"
+                "^(?:(?:살살|괜찮으면|시간 되면|조심조심|이왕이면|혹시|천천히|조금|잠깐만|잠깐|한 ?번|좀|꼭|부디|가끔|오늘은|마저)[ ,]*){0,3}"
                 + "(?:(?:내 몸을|내 몸|나를|날|몸을|나) ?)?(?:닦아|깨워) ?(?:줘|줄래|줄 ?수 ?있어|줄 ?수 ?있을까|주면 ?좋겠어|주라|주렴)[.?!~]*$",
                 RegexOptions.CultureInvariant);
 
@@ -2502,7 +2846,8 @@ namespace Jamkkaebi.Npc
         // '찾으러'는 "뭘 찾으러 왔어?"(캐묻기)만 거른다. "날 찾으러 왔구나"·"나를 찾으러 왔네"는 상황 문장("발굴자가 너를 보러 찾아왔다")과 같은 반가움이라 두고 쓴다.
         // 날·나를은 따로 선 낱말일 때만 뺀다 — 앞이 글의 처음이거나 한글이 아니어야 한다("전날 찾으러"·"하나를 찾으러"는 나가 아니다). run.py 의 PROBE_RE 와 같은 식
         // (2026-11-25: 기기·PC 시험에서 인사 실패(WrongHistory '찾으러')가 판마다 한두 건 — 모두 '날/나를 찾으러')
-        private static readonly Regex Probe = new Regex("무슨|뭘|뭐 |뭐하|왜|궁금|길래|일찍|늦게|(?<![^가-힣]날 )(?<!^날 )(?<![^가-힣]날)(?<!^날)(?<![^가-힣]나를 )(?<!^나를 )(?<![^가-힣]나를)(?<!^나를)찾으러|하러|급하게|보고 ?싶었|오늘은 좀|처음 온 친구야|어떤 일", RegexOptions.CultureInvariant);
+        // 2026-12-04 23:59 시험: "아침부터 웬일이야?"(S24)·"언제 오는 거야?"(S02, 상대는 이미 와 있다)·"이렇게 빨리 찾을 줄이야!"(S36)도 지어낸 사정·캐묻기다 (run.py 의 PROBE_RE 와 같다)
+        private static readonly Regex Probe = new Regex("웬일|언제 ?(?:와|오|올)|빨리|무슨|뭘|뭐 |뭐하|왜|궁금|길래|일찍|늦게|(?<![^가-힣]날 )(?<!^날 )(?<![^가-힣]날)(?<!^날)(?<![^가-힣]나를 )(?<!^나를 )(?<![^가-힣]나를)(?<!^나를)찾으러|하러|급하게|보고 ?싶었|오늘은 좀|처음 온 친구야|어떤 일|무사히|이제야|이제서야", RegexOptions.CultureInvariant);
         private const string ClauseEnd = ",，.!?…~";
 
         public static List<string> Clauses(string line)
@@ -2535,12 +2880,17 @@ namespace Jamkkaebi.Npc
             return result;
         }
 
+        // 인사의 "오늘도 무사히 왔구나"(2026-12-05 11:12 시험 S23 #2): 상대가 위험한 데를 다녀온 것처럼 지어낸 낱말만 지운다. 남으면 Probe 의 '무사히'가 거른다. run.py 의 SAFE_ARRIVAL_RE 와 같다
+        // '이제야·이제서야'도 같다: "어서 와, 이제야 찾아왔네."(2026-12-05 13:20 시험 S41 #2)는 늦게 왔다고 탓하는 말이다 — 지우고, 남으면 Probe 가 거른다
+        private static readonly Regex SafeArrival = new Regex("(?<![가-힣])(?:무사히|이제야|이제서야) (?=[가-힣])", RegexOptions.CultureInvariant);
+
         public static string FixGreetingTail(string line)
         {
             if (string.IsNullOrEmpty(line))
             {
                 return line;
             }
+            line = SafeArrival.Replace(line, "");
             List<string> parts = Clauses(line);
             var keep = new List<string>();
             foreach (string part in parts)
@@ -2555,11 +2905,309 @@ namespace Jamkkaebi.Npc
                 string text = Regex.Replace(string.Join(" ", keep.ToArray()), "[,，]+$", "");
                 line = Regex.IsMatch(text, "[.!?…~]$") ? text : text + ".";
             }
-            if (Regex.IsMatch(line, "\\?+$") && FindProbe(line) == null && Regex.IsMatch(line, "반가|환영|어서|안녕|왔"))
+            // 묻는 꼴로만 끝나는 말('~까?·~니?·~냐?·~래?')은 그대로 둔다 — 2026-12-04 시험: "참새랑 술래잡기 할까?"·"이렇게 왔니?"가 "할까!"·"왔니!"가 됐다 (run.py 와 같다)
+            if (Regex.IsMatch(line, "(?<![까니냐래])\\?+$") && FindProbe(line) == null && Regex.IsMatch(line, "반가|환영|어서|안녕|왔"))
             {
                 line = Regex.Replace(line, "\\?+$", "!");
             }
             return line;
+        }
+
+        // 도깨비별 첫 낱말의 감탄사 가운데 Interjection 에 없는 것 (그 정규식은 다른 곳에서도 쓰여 넓히지 않는다). run.py 의 FILLER_RE 와 같다
+        private static readonly Regex Filler = new Regex("^(?:어머나|어머|호호|아이고|옳지|짠|후훗|끼끼|우와|저기|에헴|어흠|흠)+$", RegexOptions.CultureInvariant);
+
+        /// <summary>
+        /// 감탄사와 부르는 말뿐이라 할 말이 없는 대사인지 ("킁킁, 도윤아." — 2026-12-04 23:59 시험 S02 #2 "킁킁, 도윤아, 언제 오는 거야?"에서 캐묻는 마디를 떼면 남는 꼴).
+        /// 마디마다 감탄사·호칭(부르는 꼴 포함)을 빼고 남는 말이 없으면 true. run.py 의 empty_content 와 같다.
+        /// </summary>
+        public static bool EmptyContent(string line, string callName)
+        {
+            if (string.IsNullOrEmpty(line))
+            {
+                return false;
+            }
+            var calls = new HashSet<string> { NpcAddress.Stranger, NpcAddress.Stranger + "야", "친구", "친구야" };
+            if (!string.IsNullOrEmpty(callName))
+            {
+                calls.Add(callName);
+                calls.Add(callName + "아");
+                calls.Add(callName + "야");
+                calls.Add(callName + "이");
+            }
+            foreach (string part in Clauses(line))
+            {
+                string core = Core(part);
+                if (core.Length > 0 && !IsInterjection(core) && !Filler.IsMatch(core) && !calls.Contains(core))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private static readonly Regex Benefactive = new Regex("(줘서|주어서|줬|주니|준)", RegexOptions.CultureInvariant);
+        private static readonly Regex Simile = new Regex("[가-힣]{2,}처럼", RegexOptions.CultureInvariant);
+
+        /// <summary>성격 글과 이만큼(글자) 이상 같은 말이 '~해 줘서'의 움직임말 자리까지 이어지면 내 몸가짐을 상대가 해 준 일로 뒤바꾼 것이다.</summary>
+        public const int RoleSwapMin = 4;
+
+        /// <summary>
+        /// 성격 글(traits)이 적은 '내 몸가짐'을 상대가 해 준 일로 뒤바꾼 마디 ("손주처럼 챙겨줘서 고마워" — 거북이의 성격 글 "누구든 손주처럼 챙긴다", 2026-12-04 23:59 시험 S28),
+        /// 없으면 null. 마디마다 '줘서·주니·줬·준' 앞의 말(띄어쓰기를 뺀 것)에서 ① 성격 글의 비유('손주처럼')가 있거나 ② 성격 글과 RoleSwapMin 글자 이상 같은 말이
+        /// 움직임말 자리(끝 글자, 활용으로 한 글자 다를 수 있다)까지 이어지면 걸린다. "내 흙투성이를 닦아줘서"처럼 성격 글의 낱말을 목적어로만 쓴 말은 아니다. run.py 의 role_swap 과 같다.
+        /// </summary>
+        private static readonly Regex DirtyState = new Regex("(?:흙|먼지|진흙|때|얼룩)투성이(?:가|도|지만|라도|여도|이어도|야|이야|인|이지)", RegexOptions.CultureInvariant);
+        private static readonly Regex Cleaning = new Regex("닦|털어|털었|씻|치워|관리", RegexOptions.CultureInvariant);
+
+        /// <summary>
+        /// 관리받은 직후에 내 몸이 더럽다고 한 말('흙투성이가'), 없으면 null. "덕분에 흙투성이가 돼도 신나"·"흙투성이지만 기분이 너무 좋아"(2026-12-05 13:20 시험 S33 #1·#2) —
+        /// 개굴이 성격 글 "흙투성이가 돼도 씩씩하게 웃는다"를 옮긴 말이라 방금 닦아 준 일과 어긋난다. 감사(thank_*)에서만 본다.
+        /// 지난 모습을 닦아 준 말("흙투성이가 된 나를 닦아 줘서")은 그 마디 뒤에 닦는 움직임이 있어 두고, "흙투성이였던"·"흙투성이를"도 둔다. run.py 의 dirty_after_care 와 같다.
+        /// </summary>
+        public static string DirtyAfterCare(string line, string action)
+        {
+            if (string.IsNullOrEmpty(line) || (action != NpcActions.ThankCalm && action != NpcActions.ThankJoyful))
+            {
+                return null;
+            }
+            foreach (Match found in DirtyState.Matches(line))
+            {
+                string rest = line.Substring(found.Index + found.Length);
+                Match end = FirstClauseEnd.Match(rest);
+                if (end.Success)
+                {
+                    rest = rest.Substring(0, end.Index);
+                }
+                if (!Cleaning.IsMatch(rest))
+                {
+                    return found.Value;
+                }
+            }
+            return null;
+        }
+
+        private static readonly Regex RoleSwapVerb = new Regex("([가-힣]+)\\s?(?:줘서|주어서|줬|주니|준)", RegexOptions.CultureInvariant);
+        private static readonly string[] CareActs = { "관리", "닦", "깨워", "씻겨", "챙겨", "돌봐", "찾아" };
+
+        public static string RoleSwap(string line, Persona persona)
+        {
+            string traits = persona == null ? "" : Regex.Replace(persona.traits ?? "", "\\s", "");
+            if (string.IsNullOrEmpty(line) || traits.Length == 0)
+            {
+                return null;
+            }
+            var similes = new List<string>();
+            foreach (Match sm in Simile.Matches(traits))
+            {
+                similes.Add(sm.Value);
+            }
+            foreach (string clause in Regex.Split(line, "[,.!?…~]"))
+            {
+                string core = Regex.Replace(clause, "\\s", "");
+                Match m = Benefactive.Match(core);
+                if (!m.Success)
+                {
+                    continue;
+                }
+                string before = core.Substring(0, m.Index);
+                bool copied = false;
+                foreach (int end in new[] { before.Length, before.Length - 1 })
+                {
+                    for (int i = 0; i + RoleSwapMin <= end && !copied; i++)
+                    {
+                        copied = traits.Contains(before.Substring(i, end - i));
+                    }
+                }
+                foreach (string simile in similes)
+                {
+                    copied = copied || before.Contains(simile);
+                }
+                // ③ '~해 줘서' 바로 앞의 움직임말이 성격 글에 그대로 있는 말 ("내 쿠키 맛있게 구워줘서" — 거북이 "쿠키 구워 나눠 주기", 2026-12-05 11:12 시험 S28 #2).
+                // 관리하는 움직임은 뺀다. run.py 의 ROLE_SWAP_VERB_RE 와 같다
+                Match acted = RoleSwapVerb.Match(clause);
+                if (acted.Success && acted.Groups[1].Value.Length >= 2 && traits.Contains(acted.Groups[1].Value) && !StartsWithAny(acted.Groups[1].Value, CareActs))
+                {
+                    copied = true;
+                }
+                if (copied)
+                {
+                    return clause.Trim();
+                }
+            }
+            return null;
+        }
+
+        // '-하게' 꾸밈말 둘을 잇달아 쓴 꼴 ("개운하게 씩씩하게 관리받아서" — 2026-12-04 23:59 시험 S32 #2, 첫 낱말 '개운하게' 뒤에 성격 글의 '씩씩하게'를 붙였다).
+        // 둘째가 '하게 해·만들·되'로 이어지는 시킴말("깨끗하게 관리하게 해 줘")은 꾸밈말이 아니라 뺀다. run.py 의 DOUBLE_ADVERB_RE 와 같다
+        private static readonly Regex DoubleAdverbRx = new Regex("(?<![가-힣])[가-힣]+하게 [가-힣]+하게 (?!(?:해|하|했|만들|돼|되))", RegexOptions.CultureInvariant);
+
+        /// <summary>'-하게' 꾸밈말을 잇달아 둘 쓴 구절, 없으면 null. run.py 의 double_adverb 와 같다.</summary>
+        public static string DoubleAdverb(string line)
+        {
+            Match m = DoubleAdverbRx.Match(line ?? "");
+            return m.Success ? m.Value.Trim() : null;
+        }
+
+        // 주인을 '친구'라고 부른 말 ("정말 고마워, 내 친구야!" — 2026-12-04 23:59 시험 S38 #1). 주인은 '발굴자'나 닉네임으로 부르고 '친구'는 구경 온 손님이다.
+        // UnifyPlayerCall 은 '내 친구야'를 서술로 보고 두므로 주인 요청에서만 따로 거른다. run.py 의 OWNER_FRIEND_RE 와 같다
+        private static readonly Regex OwnerFriend = new Regex("(?<![가-힣])(?:내 )?친구(?:야|아)(?=[\\s,.!?~…]|$)", RegexOptions.CultureInvariant);
+
+        /// <summary>주인에게 '친구야'라고 부른 말, 없으면 null (주인 요청에만 쓴다). run.py 의 owner_as_friend 와 같다.</summary>
+        public static string OwnerAsFriend(string line)
+        {
+            Match m = OwnerFriend.Match(line ?? "");
+            return m.Success ? m.Value : null;
+        }
+
+        /// <summary>
+        /// 받침 있는 닉네임을 쉼표 뒤 말끝에서 '이'로 부른 꼴을 '아'로 고친다 ("드디어 나타났다, 도윤이!" → "…, 도윤아!" — 2026-12-04 23:59 시험 S36 #1).
+        /// "도윤이 왔네"처럼 뒤에 말이 이어지는 '이'(주어)는 건드리지 않는다. run.py 의 fix_name_vocative 와 같다.
+        /// </summary>
+        public static string FixNameVocative(string line, string callName)
+        {
+            if (string.IsNullOrEmpty(line) || string.IsNullOrEmpty(callName) || callName == NpcAddress.Stranger)
+            {
+                return line;
+            }
+            char last = callName[callName.Length - 1];
+            if (!(last >= '가' && last <= '힣' && (last - 0xAC00) % 28 != 0))
+            {
+                return line;
+            }
+            return Regex.Replace(line, "(,[ \\t]*)" + Regex.Escape(callName) + "이(?=[!?.~…]*$)", m => m.Groups[1].Value + callName + "아", RegexOptions.CultureInvariant);
+        }
+
+        // 문장 끝 '-다'에서 떼어 보는 끝 부호·따옴표 (run.py 의 SENTENCE_TAIL 과 같다)
+        private static readonly char[] PlainDaTail = ".!?…~\"'”’) ".ToCharArray();
+
+        /// <summary>
+        /// '-다'로 끝난 첫 문장, 없으면 null ("잊지 않고 있다."·"반겨준다" — 해라체로 맺은 문장은 설명문·지문이거나 상태를 그대로 옮긴 말이다, 2026-12-05).
+        /// 마음 말("반갑다")은 말투 다듬기가 '-어'로 먼저 바꾼다. '바다'(밤바다)는 낱말이라 뺀다. 쉼표 뒤 부르는 말이 붙은 마디("나타났다, 도윤아!")는 문장 끝이 아니다.
+        /// run.py 의 plain_da_ending 과 같다.
+        /// </summary>
+        public static string PlainDaEnding(string line)
+        {
+            foreach (string sentence in Sentences(line ?? ""))
+            {
+                string core = sentence.TrimEnd(PlainDaTail);
+                if (core.EndsWith("다", StringComparison.Ordinal) && !core.EndsWith("바다", StringComparison.Ordinal))
+                {
+                    return sentence;
+                }
+            }
+            return null;
+        }
+
+        // 받침에 맞지 않게 붙은 조사 (run.py 의 VOWEL_WRONG_TAIL_RE·CONSONANT_WRONG_TAIL_RE·GENERAL_WRONG_TAIL_RE·I_ENDING_WORDS 와 같다)
+        private static readonly Regex VowelWrongTail = new Regex("^(?:이라|이랑|이야(?!기)|이여|이었|이였|이에요|으로|이$|[을은과아]$|과는|은커녕)", RegexOptions.CultureInvariant);
+        private static readonly Regex ConsonantWrongTail = new Regex("^(?:[가를는와랑야여로]$|라(?:서|고|니까|니|는|도|면)?$|예요|였)", RegexOptions.CultureInvariant);
+        private static readonly Regex GeneralWrongTail = new Regex("^(?:이라(?:서|고|니까|니|는|도|면)?|이랑|이야|이에요|이여서|이었(?:어|지|네|구나|던|잖아)?)$", RegexOptions.CultureInvariant);
+        private static readonly string[] IEndingWords = { "아이", "사이", "나이", "오이", "차이", "누이", "그이", "구이", "고이", "보이", "쓰이", "모이", "꼬이", "미이", "하이" };
+
+        /// <summary>
+        /// 받침에 맞지 않게 조사가 붙은 낱말, 없으면 null ("친구이라", "발굴자이랑", "도윤라서" — 2026-12-05). run.py 의 wrong_particle 과 같다.
+        /// ① 아는 낱말(nouns: 발굴자·친구·부를 이름·닉네임·자기 이름·자기 것, 두 글자 이상): 받침 없는 말 뒤의 이라·이랑·이야·이여·이었·이에요·으로·홀로 쓴 이/을/은/과/아,
+        /// 받침 있는 말 뒤의 홀로 쓴 가/를/는/와/랑/야/여/로(ㄹ 받침의 '로'는 맞다)·라(서·고·니·는·도·면)·예요·였, ㄹ 받침 뒤의 '으로'.
+        /// ② 모르는 낱말: 받침 없는 글자 뒤의 '이라(서·고·니·니까·는·도·면)·이랑·이야·이에요·이여서·이었'. '아이·사이·나이'처럼 '이'로 끝나는 낱말과 '하이'는 뺀다.
+        /// </summary>
+        public static string WrongParticle(string line, IEnumerable<string> nouns)
+        {
+            if (string.IsNullOrEmpty(line))
+            {
+                return null;
+            }
+            var known = new List<string>();
+            if (nouns != null)
+            {
+                foreach (string noun in nouns)
+                {
+                    if (!string.IsNullOrEmpty(noun) && noun.Replace(" ", "").Length >= 2 && !known.Contains(noun))
+                    {
+                        known.Add(noun);
+                    }
+                }
+            }
+            known.Sort((a, b) => b.Length.CompareTo(a.Length));
+            foreach (string noun in known)
+            {
+                char last = noun[noun.Length - 1];
+                foreach (Match m in Cached("(?<![가-힣])" + Regex.Escape(noun) + "([가-힣]+)").Matches(line))
+                {
+                    string tail = m.Groups[1].Value;
+                    bool wrong;
+                    if (!HasBatchim(last))
+                    {
+                        wrong = VowelWrongTail.IsMatch(tail);
+                    }
+                    else if (RieulBatchim(last))
+                    {
+                        wrong = tail.StartsWith("으로", StringComparison.Ordinal) || (tail != "로" && ConsonantWrongTail.IsMatch(tail));
+                    }
+                    else
+                    {
+                        wrong = ConsonantWrongTail.IsMatch(tail);
+                    }
+                    if (wrong)
+                    {
+                        return m.Value;
+                    }
+                }
+            }
+            foreach (Match m in HangulRun.Matches(line))
+            {
+                string word = m.Value;
+                for (int i = 1; i < word.Length; i++)
+                {
+                    if (word[i] != '이' || HasBatchim(word[i - 1]) || !GeneralWrongTail.IsMatch(word.Substring(i)))
+                    {
+                        continue;
+                    }
+                    string stem = word.Substring(0, i + 1);
+                    bool exempt = false;
+                    foreach (string ending in IEndingWords)
+                    {
+                        exempt = exempt || stem.EndsWith(ending, StringComparison.Ordinal);
+                    }
+                    if (!exempt)
+                    {
+                        return word;
+                    }
+                }
+            }
+            return null;
+        }
+
+        private static readonly Regex HangulRun = new Regex("[가-힣]+", RegexOptions.CultureInvariant);
+
+        /// <summary>
+        /// 부르는 이름에 주어 조사가 붙은 바로 뒤에 '내 ~이/가'가 또 주어로 오는 꼴: 사이의 움직임말("닦아 줘서")이 빠진 말이다
+        /// ("개운하게 도윤이가 내 몸이 선명해져서 너무 고마워!" — 2026-12-05 01:25 시험 S32 #2, 다듬은 뒤 "개운해, 도윤이가 내 몸이 선명해졌어"로 띄워졌다).
+        /// "도윤이 내 친구가 됐어"처럼 '되다·아니다'가 받는 말은 둔다. nouns 는 WrongParticle 과 같은 아는 낱말(두 글자 이상만 본다). 없으면 null. run.py 의 stacked_subject 와 같다.
+        /// </summary>
+        public static string StackedSubject(string line, IEnumerable<string> nouns)
+        {
+            if (string.IsNullOrEmpty(line) || nouns == null)
+            {
+                return null;
+            }
+            var known = new List<string>();
+            foreach (string noun in nouns)
+            {
+                if (!string.IsNullOrEmpty(noun) && noun.Replace(" ", "").Length >= 2 && !known.Contains(noun))
+                {
+                    known.Add(noun);
+                }
+            }
+            foreach (string noun in known.OrderByDescending(n => n.Length))
+            {
+                Match m = Regex.Match(line, "(?<![가-힣])" + Regex.Escape(noun) + "(?:이가|이|가) (?:내|나의) [가-힣]+(?:이|가)(?![가-힣])(?! ?(?:되|돼|됐|된|될|아니|아냐|아닌))",
+                        RegexOptions.CultureInvariant);
+                if (m.Success)
+                {
+                    return m.Value;
+                }
+            }
+            return null;
         }
 
         /// <summary>인사 행동의 대사에 지어낸 사정·캐묻기가 남았으면 그 말, 없으면 null. run.py 의 greeting_probe 와 같다.</summary>
@@ -2816,8 +3464,18 @@ namespace Jamkkaebi.Npc
             }
         }
 
-        // NpcOutputValidator 의 문장 끝과 같은 규칙
-        private static List<int> SentenceEnds(string line)
+        // 문장이 끝나는 자리(끝 글자 다음 위치)들. NpcOutputValidator 도 이것을 쓴다 (둘이 따로 있던 것을 하나로 — 따옴표 규칙을 한쪽에만 고치는 일이 없게)
+        private static int QuotesBefore(string line, int end)
+        {
+            int quotes = 0;
+            for (int k = 0; k < end; k++)
+            {
+                quotes += "\"“”'‘’".IndexOf(line[k]) >= 0 ? 1 : 0;
+            }
+            return quotes;
+        }
+
+        internal static List<int> SentenceEnds(string line)
         {
             var ends = new List<int>();
             int i = 0;
@@ -2840,7 +3498,8 @@ namespace Jamkkaebi.Npc
                 {
                     j++;
                 }
-                if (!ellipsis && (j == line.Length || char.IsWhiteSpace(line[j])))
+                // 따옴표가 열린 채인 자리는 문장 끝이 아니다 ("보여주며, '와! 진짜…"를 "'와!"에서 잘랐다, 2026-12-04 19:58 시험 S33 #2). run.py sentence_ends 와 같다
+                if (!ellipsis && (j == line.Length || char.IsWhiteSpace(line[j])) && QuotesBefore(line, j) % 2 == 0)
                 {
                     ends.Add(j);
                 }
