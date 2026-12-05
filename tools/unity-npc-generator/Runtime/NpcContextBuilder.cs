@@ -68,6 +68,13 @@ namespace Jamkkaebi.Npc
         /// </summary>
         public List<DateTime> VisitDates { get; set; }
 
+        /// <summary>
+        /// 손님 장면: 이 친구가 오늘 이미 내 전시관에 왔었는지 (친구 전시관 응답의 visitedEarlierToday 를 그대로 넘긴다).
+        /// 서버는 방문을 하루에 한 줄만 적어 같은 날 다시 와도 recentVisitDays·recentVisitDates 가 늘지 않는다 — 이 값이 없으면 같은 날 두 번째 관람이 "처음 온 친구"가 된다(2026-12-05).
+        /// 참이면 방문한 날에 "오늘(아까도 왔다)"를 싣고, 30일 동안 온 날이 오늘 하루뿐이면 단골처럼 알아보기로 맞는다.
+        /// </summary>
+        public bool VisitedEarlierToday { get; set; }
+
         /// <summary>기기에 저장한 대화 기억</summary>
         public List<MemoryEntry> Memory { get; set; }
 
@@ -348,7 +355,7 @@ namespace Jamkkaebi.Npc
                     RelicId = state.RelicId, Mode = state.Mode, Input = input, Today = state.Today, Clarity = state.Clarity,
                     ClarityAfterCare = input == NpcInputs.Care ? StepUp(state.Clarity) : null,   // 보통 난이도로 한 판 깬 뒤
                     AwakeningStage = state.AwakeningStage, LastPurifiedAt = state.LastPurifiedAt, RecentVisitDays = state.RecentVisitDays,
-                    CareCount = state.CareCount, Now = state.Now, Nickname = state.Nickname, VisitDates = state.VisitDates, RealStory = state.RealStory,
+                    CareCount = state.CareCount, Now = state.Now, Nickname = state.Nickname, VisitDates = state.VisitDates, VisitedEarlierToday = state.VisitedEarlierToday, RealStory = state.RealStory,
                     Memory = state.Memory != null ? new List<MemoryEntry>(state.Memory) : new List<MemoryEntry>()
                 };
                 ReactionRequest request = Build(copy).Request;
@@ -830,13 +837,19 @@ namespace Jamkkaebi.Npc
         {
             ReactionRequest request = context.Request;
             int visits = Math.Max(1, VisitCount(input) ?? 1);
+            // 같은 날 다시 온 친구: 서버의 날 수는 1이라도 처음 온 것이 아니다 (2026-12-05: 같은 날 두 번째 관람에 "처음 온 친구"로 맞았다)
+            bool againToday = input.VisitedEarlierToday && visits < RegularVisitorDays;
+            if (againToday)
+            {
+                visits = RegularVisitorDays;
+            }
             // 상황 문장은 짧게 둔다: "친구는 너를 건드릴 수 없고 구경만 한다. 너는 걸어 다니며 짧은 말풍선을 띄운다."를 달았더니 모델이 "너는 순찰을 돌며 친구에게 인사해."처럼
             // 옮겼고, 읽을 글도 길어졌다 (구경만 한다는 것은 프롬프트의 '지금 상대: 친구(구경만 한다)' 에 있다)
             // 2026-11-17 18:21 시험: "처음 온 친구가 전시관을 둘러보고 있다"를 읽은 모델이 자기가 구경하는 것처럼 말했다("전시관을 둘러보니 참 멋진데!"). '우리 전시관'으로 도깨비가 사는 곳임을 밝힌다
             const string watching = "";
             if (visits >= RegularVisitorDays)
             {
-                request.Situation = "최근 30일 동안 " + visits + "번 온 친구가 와 있다." + watching; // 22:07 시험: "전시관"을 읽은 모델이 "전시관이 참 포근하네"처럼 전시관의 인상을 말해 명사를 뺐다
+                request.Situation = (againToday ? "오늘 아까도 왔던 친구가 또 와 있다." : "최근 30일 동안 " + visits + "번 온 친구가 와 있다.") + watching; // 22:07 시험: "전시관"을 읽은 모델이 "전시관이 참 포근하네"처럼 전시관의 인상을 말해 명사를 뺐다
                 context.KeyFact = "regular_visit";
                 // 단골에게 인사 후보까지 주면 모델이 "처음 온 친구라서 반가워"라고 하는 인사를 골랐다(2026-11-12 11:45 시험, S13 말발굽 4번 중 2번).
                 // 알아보기 하나만 두면 행동 칸도 빠져 출력 토큰이 줄어든다
@@ -924,6 +937,11 @@ namespace Jamkkaebi.Npc
         private static string VisitDaysText(NpcContextInput input)
         {
             List<int> ago = VisitDaysAgo(input);
+            // 같은 날 다시 온 친구는 오늘이 방문한 날이고, 그 날에 아까도 왔다고 적는다 — 출력 검사가 "오랜만"을 지난 방문과 맞춰 본다 (NpcLineChecks.SameDayRevisitMark)
+            if (input.VisitedEarlierToday && !ago.Contains(0))
+            {
+                ago.Insert(0, 0);
+            }
             if (ago.Count == 0)
             {
                 return null;
@@ -931,7 +949,7 @@ namespace Jamkkaebi.Npc
             var parts = new List<string>();
             foreach (int days in ago.GetRange(0, Math.Min(10, ago.Count)))
             {
-                parts.Add(days == 0 ? "오늘" : days == 1 ? "어제" : days + "일 전");
+                parts.Add(days == 0 ? (input.VisitedEarlierToday ? "오늘(" + NpcLineChecks.SameDayRevisitMark + " 왔다)" : "오늘") : days == 1 ? "어제" : days + "일 전");
             }
             return string.Join(", ", parts.ToArray());
         }

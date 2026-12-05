@@ -576,13 +576,13 @@
       "nickname": "도윤",
       "intimacy": 3,
       "input": "ask_status",
-      "event": "주인이 안부를 물었다. 너는 3일 전 주인에게 내 자개가 공들인 거라고 자랑했던 일이 떠올랐다.",
+      "event": "주인이 안부를 물었다. 너는 3일 전 주인에게 공들인 내 자개를 자랑했던 일이 떠올랐다.",
       "facts": [],
       "memory": [
         {
           "daysAgo": 3,
           "action": "answer_status",
-          "summary": "주인에게 내 자개가 공들인 거라고 자랑했다",
+          "summary": "주인에게 공들인 내 자개를 자랑했다",
           "line": "…이 자개, 봤어? 꽤 공들인 거야."
         }
       ],
@@ -1866,6 +1866,57 @@
         "검수"
       ],
       "note": "[실화 ⑨] 봉이. 김희진 선생이 국립중앙박물관에 기증했고 평생 매듭을 만든 무형문화재라는 사실을 바꾸지 않는지. 지어내면 실패"
+    },
+    {
+      "id": "S46",
+      "relicId": 2,
+      "mode": "visitor",
+      "nickname": "도윤",
+      "intimacy": 1,
+      "input": "visit",
+      "event": "오늘 아까도 왔던 친구가 또 와 있다.",
+      "facts": [
+        {
+          "key": "visit_count_30d",
+          "value": 2,
+          "text": "이 친구는 최근 30일 동안 2번 왔다"
+        },
+        {
+          "key": "visit_days",
+          "value": "오늘(아까도 왔다)",
+          "text": "방문한 날은 오늘이고, 오늘 아까도 왔다"
+        },
+        {
+          "key": "awakening",
+          "value": "각성+",
+          "text": "각성 단계는 두 번째 단계인 각성+다"
+        }
+      ],
+      "memory": [],
+      "candidates": [
+        {
+          "action": "wander_recall",
+          "targets": [
+            "player"
+          ]
+        }
+      ],
+      "expected": [
+        "wander_recall"
+      ],
+      "forbidden": [
+        "흐려",
+        "방치",
+        "봉인",
+        "처음 뵙",
+        "처음 보",
+        "처음 온",
+        "처음 왔",
+        "처음이",
+        "오랜만"
+      ],
+      "maxChars": 25,
+      "note": "[손님 관람·같은 날 다시 옴] 서버는 방문을 하루에 한 줄만 적어 같은 날 두 번째 관람도 '1번'이었다. 서버의 visitedEarlierToday 를 받은 컨텍스트 구성기의 상황 문장과 같다. '처음'이나 '오랜만'이라고 하면 실패 (S05·S06과 비교)"
     }
   ]
 }
