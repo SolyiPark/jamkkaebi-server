@@ -869,7 +869,8 @@ namespace Jamkkaebi.Npc
                 {
                     return new OutputCheck(OutputProblem.SelfName, "자기 이름 '" + persona.name + "'", action, target, fitted, line, truncated);
                 }
-                string otherSelf = NpcLineChecks.SelfAsOther(fitted);
+                // 부르는 말(닉네임 '정령이')은 자기를 남처럼 부른 말이 아니다 — 마디 하나를 차지한 부르는 말을 떼고 본다 (NpcLineChecks.WithoutCall)
+                string otherSelf = NpcLineChecks.SelfAsOther(NpcLineChecks.WithoutCall(fitted, request.AddressName));
                 if (otherSelf != null)
                 {
                     return new OutputCheck(OutputProblem.SelfName, "자기를 남처럼 부름 '" + otherSelf + "'", action, target, fitted, line, truncated);
@@ -935,7 +936,7 @@ namespace Jamkkaebi.Npc
             {
                 int visits;
                 conflict = NpcLineChecks.HistoryContradiction(line,
-                        int.TryParse(request.FindFact(NpcFactKeys.VisitCount30d), out visits) ? visits : (int?)null);
+                        int.TryParse(request.FindFact(NpcFactKeys.VisitCount30d), out visits) ? visits : (int?)null, request.FindFact(NpcFactKeys.VisitDays));
                 if (conflict == null)
                 {
                     // 3일 전에도 온 친구에게 "오랜만이야"
@@ -1060,11 +1061,12 @@ namespace Jamkkaebi.Npc
                             break;
                         }
                     }
-                    // 물음표는 남긴 마디의 끝으로 정한다: 버린 물음("말해 줄래?")의 '?'를 옮기면 "찾아와 줘서 고마워?"가 된다 (CodeRabbit 리뷰). '-까'로 끝난 마디만 묻는 말이다
+                    // 물음표는 남긴 마디의 끝으로 정한다. FixGreetingTail과 같은 묻는 어미를 보며, 버린 물음의 ?를 평서문에 옮기지 않는다.
                     char lastChar = piece[piece.Length - 1];
-                    if (mark == '?' || lastChar == '까')
+                    bool question = "까니냐래".IndexOf(lastChar) >= 0;
+                    if (mark == '?' || question)
                     {
-                        mark = lastChar == '까' ? '?' : '.';
+                        mark = question ? '?' : '.';
                     }
                     return piece + mark;
                 }

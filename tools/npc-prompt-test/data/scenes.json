@@ -1878,8 +1878,8 @@
       "facts": [
         {
           "key": "visit_count_30d",
-          "value": 2,
-          "text": "이 친구는 최근 30일 동안 2번 왔다"
+          "value": 1,
+          "text": "이 친구는 최근 30일 동안 1번 왔다"
         },
         {
           "key": "visit_days",

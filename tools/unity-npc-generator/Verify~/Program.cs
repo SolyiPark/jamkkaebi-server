@@ -120,6 +120,8 @@ public static class Program
         CheckReview1205d(personas, forbidden);
         CheckReview1205e(personas, forbidden, actions);
         CheckReview1205f(personas, forbidden, actions);
+        CheckReview1205g(personas, forbidden, actions, lines);
+        CheckReview1205h(personas, forbidden);
         if (args.Length > 3 && args[3] == "--live-store")
         {
             int liveRepeat;
@@ -4705,8 +4707,9 @@ public static class Program
         Check(NpcLineCache.TemplateKeyOf(templates[0]) == NpcLineCache.TemplateKeyOf(builder.Build(realState).Request), "서버 값이 온 뒤 빌더가 만든 요청은 견본과 같은 열쇠");
         Check(builder.PrefetchTemplates(Owner(8, NpcInputs.Tap, null, null)).Count == 1, "선명도를 모르면 탭 인사만");
         List<ReactionRequest> guestTemplates = builder.PrefetchTemplates(Guest(8, NpcInputs.Visit, null));
-        Check(guestTemplates.Count == 2 && guestTemplates[0].Candidates[0].ActionId == NpcActions.WanderGreet && guestTemplates[1].Candidates[0].ActionId == NpcActions.WanderRecall,
-                "손님: 처음 온 친구(인사)와 단골(알아보기) 견본 둘 ← " + guestTemplates.Count);
+        Check(guestTemplates.Count == 3 && guestTemplates[0].Candidates[0].ActionId == NpcActions.WanderGreet && guestTemplates[1].Candidates[0].ActionId == NpcActions.WanderRecall
+                && guestTemplates[2].Candidates[0].ActionId == NpcActions.WanderRecall && guestTemplates[2].Situation == NpcLineChecks.SameDayRevisitSituation,
+                "손님: 처음 온 친구(인사)·단골(알아보기)·같은 날 다시 온 친구(알아보기) 견본 셋 ← " + guestTemplates.Count);
     }
 
     private static void CheckSpeechFix(string expectedPath)
@@ -9386,7 +9389,7 @@ public static class Program
         ReactionRequest againReq = againCtx.Request;
         Check(againReq.Situation == "오늘 아까도 왔던 친구가 또 와 있다." && againCtx.KeyFact == "regular_visit"
                 && againReq.Candidates.Count == 1 && againReq.Candidates[0].ActionId == NpcActions.WanderRecall
-                && againReq.FindFact(NpcFactKeys.VisitDays) == "오늘(아까도 왔다)" && againReq.FindFact(NpcFactKeys.VisitCount30d) == "2",
+                && againReq.FindFact(NpcFactKeys.VisitDays) == "오늘(아까도 왔다)" && againReq.FindFact(NpcFactKeys.VisitCount30d) == "1",
                 "같은 날 다시 온 친구는 처음 온 친구가 아니라 다시 온 친구 ← " + againReq.Situation + " / " + againCtx.KeyFact + " / " + againReq.FindFact(NpcFactKeys.VisitDays));
         NpcContextInput first = Guest(2, NpcInputs.Visit, null);
         first.VisitDates = new List<DateTime> { Today };
@@ -9568,6 +9571,86 @@ public static class Program
     }
 
     // CodeRabbit 리뷰 (2026-12-05): 조사 '이자'·흙투성이 부정·첫 방문의 '또 왔네'·한 마디의 여러 '~해 줘서'·짝이 있는 따옴표·마디 끝 부호 자리·부탁 예시와 글자 수
+    // 사용자가 고친 두 곳 (2026-12-05): 부르는 말은 자기를 남처럼 부른 말이 아니다·묻는 어미 '까·니·냐·래'
+    private static void CheckReview1205h(PersonaCatalog personas, ForbiddenCatalog forbidden)
+    {
+        Console.WriteLine("=== 부르는 말과 자기를 남처럼 부름·묻는 어미 ===");
+        var validator = new NpcOutputValidator(new NpcLineFilter(forbidden), personas);
+
+        // 61) 닉네임이 '정령이'면 마디 하나를 차지한 "정령이"는 부르는 말이다. 마디 안에 이어 쓴 "정령이 깨워 줄게"는 그대로 거른다 ('잠깨비'는 금칙어 자기소개가 먼저 거른다)
+        ReactionRequest nick = Request(8, InteractionMode.Owner, NpcInputs.Tap, NpcActions.Greet);
+        nick.Nickname = "정령이";
+        nick.Intimacy = NpcAddress.NicknameLevel;
+        OutputCheck called = validator.Check(Out("greet", "player", "어서 와, 정령이!"), nick);
+        OutputCheck named = validator.Check(Out("greet", "player", "정령이 깨워 줄게!"), Request(8, InteractionMode.Owner, NpcInputs.Tap, NpcActions.Greet));
+        Check(called.Problem == OutputProblem.None && called.Line == "어서 와, 정령이!" && named.Problem == OutputProblem.SelfName
+                && NpcLineChecks.WithoutCall("어서 와, 정령이!", "정령이") == "어서 와, !" && NpcLineChecks.WithoutCall("정령이 깨워 줄게!", "정령이") == "정령이 깨워 줄게!"
+                && NpcLineChecks.WithoutCall("반가워… 정령이야!", "정령이") == "반가워… !",
+                "부르는 말 '정령이'는 통과, 이어 쓴 '정령이'는 SelfName ← " + called.Problem + " " + called.Line + " " + called.Detail + " / " + named.Problem);
+
+        // 62) 쉼표 앞 마디만 남길 때 '-래'로 끝난 묻는 말에는 물음표를 붙인다
+        string kept = NpcOutputValidator.FitSentences("오늘 같이 놀러 갈래, 아니면 여기서 쉬어도 좋고 아무거나 해도 돼.", 12, false);
+        Check(kept == "오늘 같이 놀러 갈래?", "묻는 어미 '-래'의 마디에 물음표 ← " + kept);
+    }
+
+    // CodeRabbit 리뷰 셋째 (2026-12-05): 같은 날 다시 온 손님(날 수·견본·모델 보기)·'이'로 끝나는 닉네임·닫히지 않은 따옴표
+    private static void CheckReview1205g(PersonaCatalog personas, ForbiddenCatalog forbidden, ActionCatalog actions, DefaultLineCatalog lines)
+    {
+        Console.WriteLine("=== CodeRabbit 리뷰 셋째 (같은 날 다시 온 손님·'이'로 끝나는 닉네임·닫히지 않은 따옴표) ===");
+        var builder = new NpcContextBuilder(personas);
+        var filter = new NpcLineFilter(forbidden);
+        var validator = new NpcOutputValidator(filter, personas);
+        var assembler = new PromptAssembler(personas, actions);
+
+        // 56) 같은 날 다시 온 손님: 날 수는 서버 값(1) 그대로 — 칸 {횟수}도 1. 다시 온 것은 방문한 날의 "아까도"로 가른다 (검사·기본 대사)
+        NpcContextInput again = Guest(2, NpcInputs.Visit, null);
+        again.Nickname = "도윤";
+        again.VisitDates = new List<DateTime> { Today };
+        again.VisitedEarlierToday = true;
+        ReactionRequest againReq = builder.Build(again).Request;
+        SlotValues slots = SlotValues.FromRequest(againReq);
+        Check(againReq.FindFact(NpcFactKeys.VisitCount30d) == "1" && slots.VisitCount == 1 && againReq.Situation == NpcLineChecks.SameDayRevisitSituation,
+                "같은 날 다시 온 손님의 날 수는 서버 값 1 그대로 (칸도 1) ← " + againReq.FindFact(NpcFactKeys.VisitCount30d) + " / " + slots.VisitCount);
+        Check(NpcLineChecks.HistoryContradiction("또 왔구나!", 1, "오늘(아까도 왔다)") == null && NpcLineChecks.HistoryContradiction("처음 왔구나!", 1, "오늘(아까도 왔다)") == "처음"
+                && NpcLineChecks.HistoryContradiction("또 왔구나!", 1, "오늘") == "또왔" && NpcLineChecks.ReturningVisitor(1, "오늘(아까도 왔다)") && !NpcLineChecks.ReturningVisitor(1, "오늘"),
+                "날 수 1이어도 오늘 아까도 왔으면 다시 온 손님 ('또 왔구나'는 통과, '처음'은 거름)");
+        againReq.Candidates.Insert(0, new ActionCandidate(NpcActions.WanderGreet, NpcTargets.Player));
+        ReactionResult ruled = new RuleBasedReactionGenerator(lines, new Random(7)).GenerateAsync(againReq, CancellationToken.None).Result;
+        Check(ruled.ActionId == NpcActions.WanderRecall, "기본 대사도 같은 날 다시 온 손님은 알아보기 ← " + ruled.ActionId + " " + ruled.Line);
+
+        // 57) 같은 날 다시 온 손님의 견본: 서버 값(닉네임·시각·날 수)이 온 뒤의 요청과 열쇠가 같다
+        List<ReactionRequest> guestTemplates = builder.PrefetchTemplates(Guest(2, NpcInputs.Visit, null));
+        NpcContextInput real = Guest(2, NpcInputs.Visit, 1);
+        real.Nickname = "도윤";
+        real.Now = Today.Date.AddHours(20);
+        real.VisitedEarlierToday = true;
+        string realKey = NpcLineCache.TemplateKeyOf(builder.Build(real).Request);
+        Check(guestTemplates.Any(t => NpcLineCache.TemplateKeyOf(t) == realKey),
+                "같은 날 다시 온 손님도 미리 만든 견본과 열쇠가 같음 ← " + realKey);
+
+        // 58) 모델이 읽는 같은 날 다시 온 손님의 상황에는 상대 명사('왔던 친구가')가 없다
+        string view = NpcLineChecks.ModelView(NpcLineChecks.SameDayRevisitSituation, "도윤");
+        string user = assembler.Build(builder.Build(again).Request).User;
+        Check(view == "오늘 아까도 왔는데 또 구경 왔다." && user.Contains("오늘 아까도 왔는데 또 구경 왔다.") && !user.Contains("왔던 친구"),
+                "같은 날 다시 온 손님의 상황을 주어 없이 실음 ← " + view);
+
+        // 59) '이'로 끝나는 닉네임('루이')의 '이'는 조사가 아니다. 모르는 낱말의 '축제이라'는 그대로 거른다
+        ReactionRequest rui = Request(8, InteractionMode.Owner, NpcInputs.Tap, NpcActions.Greet);
+        rui.Nickname = "루이";
+        rui.Intimacy = NpcAddress.NicknameLevel;
+        OutputCheck ruiCheck = validator.Check(Out("greet", "player", "어서 와, 루이야!"), rui);
+        Check(ruiCheck.Problem == OutputProblem.None && ruiCheck.Line == "어서 와, 루이야!"
+                && NpcLineChecks.WrongParticle("어서 와, 루이야!", new[] { "발굴자" }) == "루이야"
+                && NpcLineChecks.WrongParticle("오늘은 축제이라 신나, 루이야!", new[] { "발굴자", "루이" }) == "축제이라",
+                "닉네임 '루이'는 '루이야'로 불러도 통과, '축제이라'는 거름 ← " + ruiCheck.Problem + " " + ruiCheck.Line + " " + ruiCheck.Detail);
+
+        // 60) 따옴표는 수가 아니라 열고 닫은 차례로 본다: 짝수라도 둘 다 열린 채면 거른다
+        ForbiddenMatch open2 = filter.Find("안녕, “보러 와 줘서 ‘고마워!");
+        Check(open2 != null && open2.GroupId == "narration" && open2.Text == NpcLineFilter.UnclosedQuoteText
+                && filter.Find("안녕, “고마워!") != null && filter.Find("‘반짝’이라는 이름이 좋아!") == null,
+                "닫히지 않은 따옴표 둘도 거름, 닫힌 따옴표는 둠 ← " + (open2 == null ? "안 걸림" : open2.ToString()));
+    }
+
     // CodeRabbit 리뷰 둘째 (2026-12-05): '준비'·내가 한 움직임·부를 이름 '판다'·'친구'·버린 물음표·부탁 글자 수와 앞 문장
     private static void CheckReview1205f(PersonaCatalog personas, ForbiddenCatalog forbidden, ActionCatalog actions)
     {

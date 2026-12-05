@@ -259,7 +259,7 @@ NpcResponse response = await manager.RequestAsync(builder.Build(input).Request, 
   - `AdaptiveIdleDelay`(기본 켬): 미리 만들기 한 번의 시간(최근 다섯 번의 중앙값) × 2 (1초 이상)가 `PrefetchIdleDelay` 보다 짧으면 그만큼만 쉰다. 끼어든 생성이 플레이어를 막는 시간은 생성 한 번보다 길지 않기 때문이다. 한 번에 1~2초인 PC 는 2~3초만 쉬고, 한 번에 10초가 넘는 폰은 예전과 같다. PC 시험 `--no-adaptive-idle`, 기기 시험 화면 `adaptiveIdle` 로 끈다.  출력 검사도 두 가지를 고쳤다. 흐려진 안부의 부탁 부분까지 최근 대사와 같으면 기본 대사로 넘기지 않고 코드의 부탁 문장 중 겹치지 않는 것으로 바꾸고(`PromptAssembler.AskFallbackAvoiding`), 인사의 "날 찾으러 왔구나"·"나를 찾으러 왔네"는 지어낸 사정으로 거르지 않는다("뭘 찾으러 왔어?"는 계속 거른다).
 - **서버 값을 기다리지 않고 미리 만들기 (칸 있는 대사)**: 서버가 시간대·닉네임·방문 횟수를 넘겨주기 전에도 한가할 때 대사를 만들어 둘 수 있다.
   ```csharp
-  // 서버 값이 오기 전, 한가할 때 — 견본(낮·'발굴자'·처음 온 친구/단골 3번)으로 만든다
+  // 서버 값이 오기 전, 한가할 때 — 견본(낮·'발굴자'·처음 온 친구/단골 3번/같은 날 다시 온 친구)으로 만든다
   foreach (ReactionRequest template in builder.PrefetchTemplates(state))   // state 에 선명도·마지막 관리·기억이 있으면 안부·관리도
   {
       manager.PrefetchTemplate(template, 2);
@@ -795,7 +795,7 @@ string system = assembler.SystemFor(relicId);   // 그 도깨비의 시스템 �
 - **방문 횟수·주어 겹침 점검 (2026-12-05).**
   - 같은 날 다시 온 손님: 서버는 방문을 하루에 한 줄만 적어, 같은 날 두 번째 관람도 날 수가 1이었다. 그래서 "처음 온 친구"로 맞았다.
     - `NpcContextInput.VisitedEarlierToday`(친구 전시관 응답의 `visitedEarlierToday`)가 참이면 다시 온 친구로 맞는다.
-      - 날 수가 1이면 상황 "오늘 아까도 왔던 친구가 또 와 있다.", `regular_visit`, 알아보기 후보, 방문 횟수 2.
+      - 날 수가 1이면 상황 "오늘 아까도 왔던 친구가 또 와 있다.", `regular_visit`, 알아보기 후보. 방문 횟수는 서버 값 그대로 1이다(처음에는 2로 올렸다가 CodeRabbit 리뷰 셋째에서 고쳤다).
       - 방문한 날의 오늘은 "오늘(아까도 왔다)"로 싣는다.
     - `NpcLineChecks.EarlierVisitGap` 은 이 표시(`SameDayRevisitMark`)를 지난 방문으로 본다. 그래서 "오랜만"은 거르고, "오랜만에 와 줘서"는 "또 와 줘서"로 고친다.
     - 게임은 이 값을 넘겨야 한다(아래 손님 장면 예).
@@ -842,6 +842,19 @@ string system = assembler.SystemFor(relicId);   // 그 도깨비의 시스템 �
     - wander_recall 이 없을 때 Verify 가 멈추지 않는다.
     - 가운데 감탄사와 손님 장면 '손님'은 고친 대사가 실제로 통과해 띄워지는지 본다.
   - 증명: `Verify` 의 `CheckReview1205e` 가 보고, 고침 일곱을 각각 끄면 실패한다.
+- **부르는 말과 자기를 남처럼 부름·묻는 어미 (2026-12-05).**
+  - `NpcLineChecks.WithoutCall`: 마디 하나를 차지한 부르는 말(뒤의 '아·야'까지)을 떼고 `SelfAsOther` 를 본다. 닉네임이 '정령이'면 예전에는 "어서 와, 정령이!"가 `SelfName` 으로 걸렸다. 검사기 안에 있던 같은 떼기를 이 함수로 옮겼고, 문자 묶음의 '...'(세 점은 '.' 하나와 같다)는 '…'로 고쳤다.
+  - `FitClause`: 남긴 마디의 물음표를 '까·니·냐·래'로 끝날 때 붙인다(`FixGreetingTail` 과 같은 묻는 어미).
+  - 증명: `Verify` 의 `CheckReview1205h` 가 보고, 두 고침을 각각 끄면 실패한다.
+- **CodeRabbit 리뷰 셋째 (2026-12-05).**
+  - `NpcContextBuilder.Visit`: 같은 날 다시 온 손님의 날 수를 2로 올리지 않는다. 예전에는 사실 `visit_count_30d` 와 칸 `{횟수}`(`NpcLineSlots`)가 실제보다 많은 "2번"이 됐다.
+    - 다시 온 손님인지는 `NpcLineChecks.ReturningVisitor`(날 수 2 이상이거나 방문한 날에 "아까도")가 가른다.
+    - `HistoryContradiction(line, visits, visitDays)` 와 `RuleBasedReactionGenerator` 의 후보 고르기가 이것을 쓴다.
+  - `PrefetchTemplates`: 손님 견본에 같은 날 다시 온 친구를 더해 셋이다. 예전에는 열쇠(`TemplateKeyOf`)가 맞는 견본이 없어 늘 그 자리에서 만들었다.
+  - `ModelView`: 같은 날 재방문 상황(`SameDayRevisitSituation`)도 "오늘 아까도 왔는데 또 구경 왔다."로 싣는다. 저장하는 상황 문장(캐시 열쇠)은 그대로다.
+  - `WrongParticle`: '이'로 끝나는 아는 낱말(닉네임 '루이')의 '이'를 조사로 보지 않는다. 예전에는 "어서 와, 루이야!"가 `Typo` 로 걸렸다.
+  - `ForbiddenGroup.unclosedQuote`: narration 묶음이 `QuoteOpen` 으로 닫히지 않은 따옴표를 거른다. 따옴표 수의 홀짝을 보던 정규식은 뺐다. 예전에는 "안녕, “보러 와 줘서 ‘고마워!"가 통과했다.
+  - 증명: `Verify` 의 `CheckReview1205g` 가 보고, 고침 여덟(날 수 그대로·다시 온 손님 가르기·방문한 날 넘기기·기본 대사·셋째 견본·모델 보기·'이' 닉네임·따옴표)을 각각 끄면 실패한다.
 - **CodeRabbit 리뷰 둘째 (2026-12-05).**
   - `RoleSwap`: '준비'의 '준'은 '~해 준'으로 보지 않는다(`Benefactive`·`RoleSwapVerb`). 예전에는 "닦아 준 덕에 쿠키 구워 준비했어"를 걸렀다.
   - `RoleSwap`: 내가 했다고 밝힌 움직임("닦아 준 뒤 내가 쿠키도 구워 줬지")은 건너뛴다(`SelfActed`). "내가 아플 때 손주처럼 챙겨 줘서"처럼 주어 뒤에 마디가 바뀌면 그대로 거른다.

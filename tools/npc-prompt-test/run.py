@@ -189,25 +189,32 @@ def read_json(name):
 NIEUN_FINAL = "".join(chr(0xAC00 + i) for i in range(11172) if i % 28 == 4)
 
 
+# 묶음의 unclosedQuote: 따옴표가 열린 채로 끝난 대사도 그 묶음으로 거른다 (quote_open). 예전에는 따옴표 수가 홀수인 것만 정규식으로 걸러
+# "안녕, “보러 와 줘서 ‘고마워!"(둘 다 열림)가 통과했다 (CodeRabbit 리뷰). C# ForbiddenGroup.unclosedQuote 와 같다
+UNCLOSED_QUOTE_TEXT = "닫히지 않은 따옴표"
+
+
 def compile_forbidden(data):
     """공통 금칙어 (data/forbidden.json). 대사와 낱말의 공백을 지우고 찾는다 — C# NpcLineFilter 와 같은 규칙."""
     groups = []
     for g in data["groups"]:
         words = [SPACE_RE.sub("", w) for w in g.get("words", []) if w.strip()]
         patterns = [re.compile(p.replace("{ㄴ받침}", NIEUN_FINAL)) for p in g.get("patterns", [])]
-        groups.append((g["label"], words, patterns))
+        groups.append((g["label"], words, patterns, bool(g.get("unclosedQuote"))))
     return groups
 
 
 def forbidden_hits(line, groups):
     core = SPACE_RE.sub("", line)
     hits = []
-    for label, words, patterns in groups:
+    for label, words, patterns, unclosed_quote in groups:
         hits += [f"{label}:{w}" for w in words if w in core]
         for p in patterns:
             m = p.search(core)
             if m:
                 hits.append(f"{label}:{m.group(0)}")
+        if unclosed_quote and quote_open(core):
+            hits.append(f"{label}:{UNCLOSED_QUOTE_TEXT}")
     return hits
 
 
@@ -1255,10 +1262,12 @@ def fit_clause(line, limit):
             continue  # 따옴표가 열린 채 끊긴 마디는 지문("인사하며 '오늘은 …")이다
         if sum(1 for c in piece if c.isalnum()) >= CLAUSE_MIN_CHARS and piece[-1] in FINAL_ENDINGS:
             # 끝 부호를 붙인다: 버린 뒤 마디의 첫 끝 부호, 없으면 '.' (2026-12-04 23:59 시험: "자주 와줘서 고마워"·"자주 찾아와줘서 정말 고마워"가 부호 없이 띄워졌다)
-            # 물음표는 남긴 마디의 끝으로 정한다: 버린 물음("말해 줄래?")의 '?'를 옮기면 "찾아와 줘서 고마워?"가 된다 (CodeRabbit 리뷰). '-까'로 끝난 마디만 묻는 말이다
+            # 물음표는 남긴 마디의 끝으로 정한다: 버린 물음("말해 줄래?")의 '?'를 옮기면 "찾아와 줘서 고마워?"가 된다 (CodeRabbit 리뷰).
+            # 묻는 어미는 인사 끝 다듬기(fix_greeting_tail)와 같은 '까·니·냐·래'다("같이 갈래, …" → "같이 갈래?")
             mark = next((c for c in line[i:] if c in ".!?~"), ".")
-            if mark == "?" or piece[-1] == "까":
-                mark = "?" if piece[-1] == "까" else "."
+            question = piece[-1] in "까니냐래"
+            if mark == "?" or question:
+                mark = "?" if question else "."
             return piece + mark
     return None
 
@@ -1410,6 +1419,14 @@ SELF_AS_OTHER_RE = re.compile("잠깨비|(?<!다른 )(?<!다른)(?:도깨비|정
 def self_as_other(line):
     found = SELF_AS_OTHER_RE.search(line or "")
     return found.group(0) if found else None
+
+
+def without_call(line, call_name):
+    """마디 하나를 차지한 부르는 말(call_name, 뒤의 '아·야'까지)을 뗀 대사. "어서 와, 정령이!" → "어서 와, !". 닉네임이 '정령이'면 부르는 말이 self_as_other 에 걸렸다.
+    마디 안에 이어 쓴 말("정령이 깨워 줄게")은 그대로 둔다. call_name 이 비면 line 그대로. C# NpcLineChecks.WithoutCall 과 같다"""
+    if not line or not call_name:
+        return line
+    return re.sub("(^|[,.!?~…]\\s*)" + re.escape(call_name) + "(?:아|야)?(?=\\s*[,.!?~…]|$)", r"\1", line)
 
 
 # 말 앞에 와야 할 감탄사가 말끝에 붙은 꼴 ("오랜만에 이렇게 꼼꼼히 해줘서 정말 어머!" — 2026-12-04 시험 S09). 도깨비별 첫 낱말 감탄사(PERSONA_STARTERS) 가운데
@@ -2316,12 +2333,15 @@ def owner_to_call(text, call_name):
 # 기록 검사가 읽는다)은 그대로 두고 프롬프트에 실을 때만 바꾼다. C# NpcLineChecks.ModelView 와 같다
 OWNER_PHRASE_RE = re.compile("(?<![가-힣])주인(?:님)?(?:께서|께|에게|한테|이랑|이|가|은|는|을|를|의|도|과|와|랑) ")
 VISITOR_SITUATION_RE = re.compile("(처음|[0-9]+번) 온 친구가 와 있다")
+# 같은 날 다시 온 손님의 상황 문장도 상대 명사를 뗀다 — "왔던 친구가"가 그대로 모델에게 갔다 (CodeRabbit 리뷰). C# NpcLineChecks.SameDayVisitorSituation 과 같다
+SAME_DAY_VISITOR_SITUATION_RE = re.compile("(오늘 아까도) 왔던 친구가 또 와 있다")
 
 
 def model_view(text, call_name):
     if not text:
         return text
     text = VISITOR_SITUATION_RE.sub(lambda m: m.group(1) + " 구경 왔다", OWNER_PHRASE_RE.sub("", text))
+    text = SAME_DAY_VISITOR_SITUATION_RE.sub(lambda m: m.group(1) + " 왔는데 또 구경 왔다", text)
     return owner_to_call(text, call_name)
 
 # 흔한 오탈자는 다시 만들지 않고 고친다 ("즐기길 바래"→"즐기길 바라", 2026-11-17 21:09 시험 S05 #1). 그 밖의 오타는 출력 검사(typo)가 거른다. C# NpcLineChecks.FixTypos 와 같다
@@ -2591,12 +2611,18 @@ FIRST_ONLY_WORDS = ("또왔", "다시왔", "자주왔", "오랜만", "오래간�
                     "자주와", "자주찾", "오늘도와", "오늘도찾", "이번에도", "지난번", "저번에", "전에도", "익숙한얼굴", "낯익은", "매번")  # '늘와'는 '오늘와'에도 있어 넣지 않는다 ("늘 와 줘서"는 FIRST_VISIT_AGAIN_RE 가 지운다)
 
 
-def history_contradiction(line, visits):
-    """손님 방문 횟수(visits)와 어긋나는 낱말. 단골(2번 이상)이면 '처음', 첫 방문이면 '또·다시·오랜만·단골'. 없으면 None."""
+def returning_visitor(visits, visit_days):
+    """다시 온 손님인지: 최근 30일 방문한 날이 REGULAR_VISITS 이상이거나, 방문한 날(visit_days)에 오늘 아까도 왔다는 표시가 있다.
+    같은 날 다시 온 손님은 날 수가 1이라 날 수만 보면 처음 온 손님이 된다 — 날 수를 올리지 않고 이것으로 가른다 (CodeRabbit 리뷰). C# NpcLineChecks.ReturningVisitor 와 같다"""
+    return (visits is not None and visits >= REGULAR_VISITS) or SAME_DAY_REVISIT_MARK in (visit_days or "")
+
+
+def history_contradiction(line, visits, visit_days=None):
+    """손님 방문 횟수(visits)와 어긋나는 낱말. 다시 온 손님(returning_visitor)이면 '처음', 첫 방문이면 '또·다시·오랜만·단골'. 없으면 None."""
     if visits is None:
         return None
     core = PUNCT_RE.sub("", line or "")
-    for word in (REGULAR_ONLY_WORDS if visits >= REGULAR_VISITS else FIRST_ONLY_WORDS):
+    for word in (REGULAR_ONLY_WORDS if returning_visitor(visits, visit_days) else FIRST_ONLY_WORDS):
         if word in core:
             return word
     return None
@@ -3315,7 +3341,10 @@ def wrong_particle(line, nouns):
     if not line:
         return None
     # 한 글자 낱말('향'·'몸')은 다른 낱말의 앞이기 쉬워 뺀다 — '향'+'로'를 틀린 조사로 보면 "향로"가 걸린다
-    for noun in sorted({n for n in (nouns or ()) if n and len(n.replace(" ", "")) >= 2}, key=len, reverse=True):
+    known = sorted({n for n in (nouns or ()) if n and len(n.replace(" ", "")) >= 2}, key=len, reverse=True)
+    # '이'로 끝나는 아는 낱말(닉네임 '루이')의 '이'는 조사가 아니다 — "어서 와, 루이야!"가 '이야'로 걸렸다 (CodeRabbit 리뷰). 아래에서 그 낱말로 끝나는 앞부분은 뺀다
+    i_nouns = tuple(n for n in known if n[-1] == "이")
+    for noun in known:
         for m in re.finditer("(?<![가-힣])" + re.escape(noun) + "([가-힣]+)", line):
             tail = m.group(1)
             if not _has_batchim(noun[-1]):
@@ -3329,7 +3358,7 @@ def wrong_particle(line, nouns):
     for m in re.finditer("[가-힣]+", line):
         word = m.group(0)
         for i in range(1, len(word)):
-            if word[i] == "이" and not _has_batchim(word[i - 1]) and GENERAL_WRONG_TAIL_RE.match(word[i:]) and not word[:i + 1].endswith(I_ENDING_WORDS):
+            if word[i] == "이" and not _has_batchim(word[i - 1]) and GENERAL_WRONG_TAIL_RE.match(word[i:]) and not word[:i + 1].endswith(I_ENDING_WORDS + i_nouns):
                 return word
     return None
 
@@ -3390,7 +3419,7 @@ def content_problem(line, action, scene, persona):
     if doubled:
         return f"꾸밈말이 겹침 '{doubled}'"
     if scene is not None and scene.get("input") == "visit":
-        contradiction = history_contradiction(line, scene_visits(scene)) or long_absence_contradiction(line, fact_of(scene, "visit_days"))
+        contradiction = history_contradiction(line, scene_visits(scene), fact_of(scene, "visit_days")) or long_absence_contradiction(line, fact_of(scene, "visit_days"))
     elif scene is not None and not has_record(scene):
         # 주인 장면: 대화 기억도 마지막 관리 사실도 없는데 '오랜만'이라고 하면 지어낸 말이다
         contradiction = no_record_contradiction(line, scene.get("event"))
@@ -3434,7 +3463,8 @@ def content_problem(line, action, scene, persona):
         return f"관리받은 직후인데 더럽다고 함 '{dirty}'"
     if self_name_hit(line, persona["name"]):
         return f"자기 이름 '{persona['name']}'"
-    other_self = self_as_other(line)
+    # 부르는 말(닉네임 '정령이')은 자기를 남처럼 부른 말이 아니다 — 마디 하나를 차지한 부르는 말을 떼고 본다 (without_call)
+    other_self = self_as_other(without_call(line, address_name(scene) if scene is not None else None))
     if other_self:
         return f"자기를 남처럼 부름 '{other_self}'"
     relic = relic_as_other(line, persona, action)
@@ -3800,7 +3830,8 @@ def pick_fallback(content, scene, recent):
     action = None
     if scene["input"] == "visit":
         visits = fact_of(scene, "visit_count_30d")
-        want = "wander_recall" if visits and visits.isdigit() and int(visits) >= REGULAR_VISITOR_DAYS else "wander_greet"
+        # 같은 날 다시 온 손님은 날 수가 1이어도 단골 알아보기다 (returning_visitor)
+        want = "wander_recall" if returning_visitor(int(visits) if visits and visits.isdigit() else None, fact_of(scene, "visit_days")) else "wander_greet"
         action = want if want in ids else None
     action = action or next((a for a in spirit.get("preferredActions", []) if a in ids), ids[0])
     kind = ""

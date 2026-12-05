@@ -471,12 +471,18 @@ namespace Jamkkaebi.Npc
         /// </summary>
         public static string HistoryContradiction(string line, int? visits)
         {
+            return HistoryContradiction(line, visits, null);
+        }
+
+        /// <summary>visitDays(사실 visit_days)에 오늘 아까도 왔다는 표시가 있으면 날 수가 1이어도 다시 온 손님으로 본다 (ReturningVisitor).</summary>
+        public static string HistoryContradiction(string line, int? visits, string visitDays)
+        {
             if (!visits.HasValue || string.IsNullOrEmpty(line))
             {
                 return null;
             }
             string core = Core(line);
-            foreach (string word in visits.Value >= RuleBasedReactionGenerator.RegularVisitorDays ? RegularOnlyWords : FirstOnlyWords)
+            foreach (string word in ReturningVisitor(visits, visitDays) ? RegularOnlyWords : FirstOnlyWords)
             {
                 if (core.Contains(word))
                 {
@@ -876,6 +882,19 @@ namespace Jamkkaebi.Npc
         /// 서버 응답의 visitedEarlierToday 가 참이면 NpcContextBuilder 가 방문한 날에 "오늘(아까도 왔다)"를 싣는다 (2026-12-05). run.py 의 SAME_DAY_REVISIT_MARK 와 같다.
         /// </summary>
         public const string SameDayRevisitMark = "아까도";
+
+        /// <summary>같은 날 다시 온 손님의 상황 문장 (NpcContextBuilder). 모델에게는 ModelView 가 "오늘 아까도 왔는데 또 구경 왔다"로 바꿔 싣는다.</summary>
+        public const string SameDayRevisitSituation = "오늘 아까도 왔던 친구가 또 와 있다.";
+
+        /// <summary>
+        /// 다시 온 손님인지: 최근 30일 방문한 날이 RegularVisitorDays 이상이거나, 방문한 날(visit_days)에 오늘 아까도 왔다는 표시가 있다.
+        /// 같은 날 다시 온 손님은 날 수가 1이라 날 수만 보면 처음 온 손님이 된다 — 날 수를 올리지 않고 이것으로 가른다 (CodeRabbit 리뷰). run.py 의 returning_visitor 와 같다.
+        /// </summary>
+        public static bool ReturningVisitor(int? visits, string visitDays)
+        {
+            return (visits.HasValue && visits.Value >= RuleBasedReactionGenerator.RegularVisitorDays)
+                    || (!string.IsNullOrEmpty(visitDays) && visitDays.Contains(SameDayRevisitMark));
+        }
 
         // 지난 방문 중 가장 가까운 날이 며칠 전인지 (이번 방문인 '오늘'은 빼고, 오늘 아까 온 것은 0). 없으면 int.MaxValue. run.py 의 earlier_visit_gaps 와 같다
         private static int EarlierVisitGap(string visitDays)
@@ -1663,6 +1682,19 @@ namespace Jamkkaebi.Npc
         private static readonly Regex SelfAsOtherPattern = new Regex(
                 "잠깨비|(?<!다른 )(?<!다른)(?:도깨비|정령)(?!들)(?:는|은|가|이|랑|와|를|도|한테|에게|의)(?![가-힣])", RegexOptions.CultureInvariant);
 
+        /// <summary>
+        /// 마디 하나를 차지한 부르는 말(callName, 뒤의 '아·야'까지)을 뗀 대사. "어서 와, 정령이!" → "어서 와, !". 닉네임이 '정령이'면 부르는 말이 SelfAsOther 에 걸렸다.
+        /// 마디 안에 이어 쓴 말("정령이 깨워 줄게")은 그대로 둔다. callName 이 비면 line 그대로. run.py 의 without_call 과 같다.
+        /// </summary>
+        public static string WithoutCall(string line, string callName)
+        {
+            if (string.IsNullOrEmpty(line) || string.IsNullOrEmpty(callName))
+            {
+                return line;
+            }
+            return Cached("(^|[,.!?~…]\\s*)" + Regex.Escape(callName) + "(?:아|야)?(?=\\s*[,.!?~…]|$)").Replace(line, "$1");
+        }
+
         /// <summary>자기를 남처럼 부른 말('잠깨비', '도깨비는', '정령이'…). 없으면 null.</summary>
         public static string SelfAsOther(string line)
         {
@@ -2217,6 +2249,8 @@ namespace Jamkkaebi.Npc
         // "처음 구경 왔다"). 누구인지는 '지금 상대' 줄이 말한다. 저장하는 상황·기억 글(캐시 열쇠·기록 검사가 읽는다)은 그대로 두고 프롬프트에 실을 때만 바꾼다. run.py 의 model_view 와 같다
         private static readonly Regex OwnerPhrase = new Regex("(?<![가-힣])주인(?:님)?(?:께서|께|에게|한테|이랑|이|가|은|는|을|를|의|도|과|와|랑) ", RegexOptions.CultureInvariant);
         private static readonly Regex VisitorSituation = new Regex("(처음|[0-9]+번) 온 친구가 와 있다", RegexOptions.CultureInvariant);
+        // 같은 날 다시 온 손님의 상황 문장도 상대 명사를 뗀다 — "왔던 친구가"가 그대로 모델에게 갔다 (CodeRabbit 리뷰)
+        private static readonly Regex SameDayVisitorSituation = new Regex("(오늘 아까도) 왔던 친구가 또 와 있다", RegexOptions.CultureInvariant);
 
         public static string ModelView(string text, string callName)
         {
@@ -2225,6 +2259,7 @@ namespace Jamkkaebi.Npc
                 return text;
             }
             text = VisitorSituation.Replace(OwnerPhrase.Replace(text, ""), m => m.Groups[1].Value + " 구경 왔다");
+            text = SameDayVisitorSituation.Replace(text, m => m.Groups[1].Value + " 왔는데 또 구경 왔다");
             return OwnerToCall(text, callName);
         }
 
@@ -3189,6 +3224,8 @@ namespace Jamkkaebi.Npc
                 }
             }
             known.Sort((a, b) => b.Length.CompareTo(a.Length));
+            // '이'로 끝나는 아는 낱말(닉네임 '루이')의 '이'는 조사가 아니다 — "어서 와, 루이야!"가 '이야'로 걸렸다 (CodeRabbit 리뷰). 아래 ②에서 그 낱말로 끝나는 앞부분은 뺀다
+            var iNouns = known.FindAll(n => n[n.Length - 1] == '이');
             foreach (string noun in known)
             {
                 char last = noun[noun.Length - 1];
@@ -3228,6 +3265,10 @@ namespace Jamkkaebi.Npc
                     foreach (string ending in IEndingWords)
                     {
                         exempt = exempt || stem.EndsWith(ending, StringComparison.Ordinal);
+                    }
+                    foreach (string noun in iNouns)
+                    {
+                        exempt = exempt || stem.EndsWith(noun, StringComparison.Ordinal);
                     }
                     if (!exempt)
                     {
