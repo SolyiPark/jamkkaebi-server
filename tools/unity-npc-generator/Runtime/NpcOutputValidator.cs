@@ -769,7 +769,7 @@ namespace Jamkkaebi.Npc
                 return new OutputCheck(OutputProblem.Typo, "오타 '" + typo + "'", action, target, fitted, line, truncated);
             }
             // 문장 끝 '-다'와 받침에 맞지 않는 조사 (2026-12-05, run.py 의 plain_da_ending·wrong_particle 과 같은 자리)
-            string plainDa = NpcLineChecks.PlainDaEnding(fitted);
+            string plainDa = NpcLineChecks.PlainDaEnding(fitted, request.AddressName);
             if (plainDa != null)
             {
                 return new OutputCheck(OutputProblem.SpeechMismatch, "'-다'로 끝난 문장 '" + plainDa + "'", action, target, fitted, line, truncated);
@@ -832,7 +832,7 @@ namespace Jamkkaebi.Npc
                 return new OutputCheck(OutputProblem.WrongAddress, "호칭이 규칙과 다름 '" + addressWord + "' (부를 이름: " + request.AddressName + ")",
                         action, target, fitted, line, truncated);
             }
-            string friend = request.Mode == InteractionMode.Owner ? NpcLineChecks.OwnerAsFriend(fitted) : null;
+            string friend = request.Mode == InteractionMode.Owner ? NpcLineChecks.OwnerAsFriend(fitted, request.AddressName) : null;
             if (friend != null)
             {
                 return new OutputCheck(OutputProblem.WrongAddress, "호칭이 규칙과 다름 '" + friend + "' (부를 이름: " + request.AddressName + ")",
@@ -1059,6 +1059,12 @@ namespace Jamkkaebi.Npc
                             mark = line[k];
                             break;
                         }
+                    }
+                    // 물음표는 남긴 마디의 끝으로 정한다: 버린 물음("말해 줄래?")의 '?'를 옮기면 "찾아와 줘서 고마워?"가 된다 (CodeRabbit 리뷰). '-까'로 끝난 마디만 묻는 말이다
+                    char lastChar = piece[piece.Length - 1];
+                    if (mark == '?' || lastChar == '까')
+                    {
+                        mark = lastChar == '까' ? '?' : '.';
                     }
                     return piece + mark;
                 }

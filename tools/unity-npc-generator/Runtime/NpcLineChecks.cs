@@ -2953,7 +2953,8 @@ namespace Jamkkaebi.Npc
             return true;
         }
 
-        private static readonly Regex Benefactive = new Regex("(줘서|주어서|줬|주니|준)", RegexOptions.CultureInvariant);
+        // '준비'(낱말)의 '준'은 '~해 준'이 아니다: "닦아 준 덕에 쿠키 구워 준비했어"의 '구워 준'(비)을 내 몸가짐을 상대가 해 준 일로 봤다 (CodeRabbit 리뷰). run.py 의 BENEFACTIVE_RE 와 같다
+        private static readonly Regex Benefactive = new Regex("(줘서|주어서|줬|주니|준(?!비))", RegexOptions.CultureInvariant);
         private static readonly Regex Simile = new Regex("[가-힣]{2,}처럼", RegexOptions.CultureInvariant);
 
         /// <summary>성격 글과 이만큼(글자) 이상 같은 말이 '~해 줘서'의 움직임말 자리까지 이어지면 내 몸가짐을 상대가 해 준 일로 뒤바꾼 것이다.</summary>
@@ -2996,8 +2997,23 @@ namespace Jamkkaebi.Npc
             return null;
         }
 
-        private static readonly Regex RoleSwapVerb = new Regex("([가-힣]+)\\s?(?:줘서|주어서|줬|주니|준)", RegexOptions.CultureInvariant);
+        private static readonly Regex RoleSwapVerb = new Regex("([가-힣]+)\\s?(?:줘서|주어서|줬|주니|준(?!비))", RegexOptions.CultureInvariant);
         private static readonly string[] CareActs = { "관리", "닦", "깨워", "씻겨", "챙겨", "돌봐", "찾아" };
+
+        // 그 움직임을 내가 했다고 밝힌 말("닦아 준 뒤 내가 쿠키도 구워 줬지")은 내 몸가짐 그대로라 둔다 (CodeRabbit 리뷰). 앞 움직임 뒤부터 이 움직임 앞까지에
+        // 나를 가리키는 주어가 있고, 그 뒤에 '때·면·니까·는데·도록'으로 마디가 바뀌지 않았을 때다 ("내가 아플 때 챙겨 줘서"는 상대가 한 일). run.py 의 SELF_ACTOR_RE·self_acted 와 같다
+        private static readonly Regex SelfActor = new Regex("(?<![가-힣])(?:내가|제가|나는|저는|나도|저도|난)(?![가-힣])", RegexOptions.CultureInvariant);
+        private static readonly Regex SelfActorBreak = new Regex("(?:때|면|니까|는데|도록)(?![가-힣])", RegexOptions.CultureInvariant);
+
+        private static bool SelfActed(string segment)
+        {
+            Match last = null;
+            foreach (Match m in SelfActor.Matches(segment))
+            {
+                last = m;
+            }
+            return last != null && !SelfActorBreak.IsMatch(segment.Substring(last.Index + last.Length));
+        }
 
         public static string RoleSwap(string line, Persona persona)
         {
@@ -3013,12 +3029,19 @@ namespace Jamkkaebi.Npc
             }
             foreach (string clause in Regex.Split(line, "[,.!?…~]"))
             {
-                string core = Regex.Replace(clause, "\\s", "");
                 bool copied = false;
-                // 한 마디의 '~해 줘서'를 모두 본다 — "닦아 준 뒤 쿠키도 구워 줘서"는 앞의 '닦아 준'(관리)에서 멈춰 뒤의 '구워 줘서'를 놓쳤다 (CodeRabbit 리뷰). run.py 와 같다
-                foreach (Match m in Benefactive.Matches(core))
+                // 한 마디의 '~해 줘서'를 모두 본다 — "닦아 준 뒤 손주처럼 챙겨 줘서"는 앞의 '닦아 준'(관리)에서 멈춰 뒤의 '챙겨 줘서'를 놓쳤다 (CodeRabbit 리뷰).
+                // 띄어쓰기를 뺀 앞말로 견주되, 내가 했다고 밝힌 움직임(SelfActed)은 건너뛴다. run.py 와 같다
+                int start = 0;
+                foreach (Match m in Benefactive.Matches(clause))
                 {
-                    string before = core.Substring(0, m.Index);
+                    string segment = clause.Substring(start, m.Index - start);
+                    start = m.Index + m.Length;
+                    if (SelfActed(segment))
+                    {
+                        continue;
+                    }
+                    string before = Regex.Replace(clause.Substring(0, m.Index), "\\s", "");
                     foreach (int end in new[] { before.Length, before.Length - 1 })
                     {
                         for (int i = 0; i + RoleSwapMin <= end && !copied; i++)
@@ -3033,9 +3056,12 @@ namespace Jamkkaebi.Npc
                 }
                 // ③ '~해 줘서' 바로 앞의 움직임말이 성격 글에 그대로 있는 말 ("내 쿠키 맛있게 구워줘서" — 거북이 "쿠키 구워 나눠 주기", 2026-12-05 11:12 시험 S28 #2).
                 // 관리하는 움직임은 뺀다. run.py 의 ROLE_SWAP_VERB_RE 와 같다
+                start = 0;
                 foreach (Match acted in RoleSwapVerb.Matches(clause))
                 {
-                    if (acted.Groups[1].Value.Length >= 2 && traits.Contains(acted.Groups[1].Value) && !StartsWithAny(acted.Groups[1].Value, CareActs))
+                    string segment = clause.Substring(start, acted.Index - start);
+                    start = acted.Index + acted.Length;
+                    if (acted.Groups[1].Value.Length >= 2 && traits.Contains(acted.Groups[1].Value) && !StartsWithAny(acted.Groups[1].Value, CareActs) && !SelfActed(segment))
                     {
                         copied = true;
                     }
@@ -3066,6 +3092,16 @@ namespace Jamkkaebi.Npc
         /// <summary>주인에게 '친구야'라고 부른 말, 없으면 null (주인 요청에만 쓴다). run.py 의 owner_as_friend 와 같다.</summary>
         public static string OwnerAsFriend(string line)
         {
+            return OwnerAsFriend(line, null);
+        }
+
+        /// <summary>닉네임이 '친구'라 부를 이름(callName)이 '친구'면 맞는 호칭이라 거르지 않는다 (CodeRabbit 리뷰). run.py 의 owner_as_friend 와 같다.</summary>
+        public static string OwnerAsFriend(string line, string callName)
+        {
+            if (callName == "친구")
+            {
+                return null;
+            }
             Match m = OwnerFriend.Match(line ?? "");
             return m.Success ? m.Value : null;
         }
@@ -3098,9 +3134,23 @@ namespace Jamkkaebi.Npc
         /// </summary>
         public static string PlainDaEnding(string line)
         {
+            return PlainDaEnding(line, null);
+        }
+
+        /// <summary>
+        /// 문장 끝(쉼표 뒤나 홀로)이 부를 이름(callName)이면 어미가 아니라 부르는 말이다 — 닉네임이 '판다'면 "어서 와, 판다!"의 '다'를 어미로 봤다 (CodeRabbit 리뷰).
+        /// 쉼표 뒤 부르는 말이 붙은 마디("나타났다, 도윤아!")를 두는 것과 같다. "잊지 않고 있다."는 그대로 거른다. run.py 의 plain_da_ending 과 같다.
+        /// </summary>
+        public static string PlainDaEnding(string line, string callName)
+        {
+            Regex tailCall = string.IsNullOrEmpty(callName) ? null : new Regex("(?:^|,)[ \\t]*" + Regex.Escape(callName) + "(?:아|야)?$", RegexOptions.CultureInvariant);
             foreach (string sentence in Sentences(line ?? ""))
             {
                 string core = sentence.TrimEnd(PlainDaTail);
+                if (tailCall != null && tailCall.IsMatch(core))
+                {
+                    continue;
+                }
                 if (core.EndsWith("다", StringComparison.Ordinal) && !core.EndsWith("바다", StringComparison.Ordinal))
                 {
                     return sentence;

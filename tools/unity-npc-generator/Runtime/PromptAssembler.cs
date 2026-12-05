@@ -405,6 +405,15 @@ namespace Jamkkaebi.Npc
         /// </summary>
         public NpcPrompt Build(ReactionRequest request)
         {
+            return Build(request, DefaultDelivered);
+        }
+
+        /// <summary>검사기의 기본 길이 제한(여유 포함). 띄울 수 있는 길이를 모를 때 쓴다 (run.py 의 DEFAULT_MAX_CHARS + LENGTH_TOLERANCE).</summary>
+        public const int DefaultDelivered = NpcOutputValidator.DefaultMaxChars + NpcOutputValidator.LengthTolerance;
+
+        /// <param name="delivered">이 요청에서 띄울 수 있는 대사 길이 (검사기의 길이 제한 + 여유, SlmReactionGenerator.MaxLineLength). 흐려진 안부의 부탁 글자 수·예시를 앞 문장 뒤 남은 자리에 맞춘다.</param>
+        public NpcPrompt Build(ReactionRequest request, int delivered)
+        {
             if (request == null)
             {
                 throw new ArgumentNullException("request");
@@ -435,7 +444,7 @@ namespace Jamkkaebi.Npc
             // 형식 제약(GBNF·스키마)이 있어도 같은 모양으로 줄인다 — 기기에서 응답 시간은 쓰는 토큰 수에 비례하고, JSON 틀 `{"action": "greet", "target": "player", "line": "`
             // 이 약 17토큰, `{"line": "` 이 약 5토큰이다. 빠진 칸은 NpcOutputValidator 가 후보로 채운다
             int shape = targetIds.Count != 1 ? 2 : (actionIds.Count == 1 ? 0 : 1);
-            string user = string.Join("\n", head.ToArray()) + "\n\n" + CandidatesBlock(request, targetIds, shape) + "\n" + LineRule(request, persona);
+            string user = string.Join("\n", head.ToArray()) + "\n\n" + CandidatesBlock(request, targetIds, shape, delivered) + "\n" + LineRule(request, persona, delivered);
             if (options.DescribeFormat)
             {
                 user += "\n\n" + (shape == 0 ? "" : (shape == 1 ? RuleChooseAction : RuleChoose) + "\n") + RuleJson + "\n"
@@ -848,6 +857,12 @@ namespace Jamkkaebi.Npc
         /// <summary>흐려진 안부의 '할 일' 줄. 재봉인은 깨워 달라고, 흐려짐은 닦아 달라고 이어 부탁한다. 흐려진 안부가 아니면 null.</summary>
         public static string AskTask(ReactionRequest request)
         {
+            return AskTask(request, DefaultDelivered);
+        }
+
+        /// <param name="delivered">띄울 수 있는 대사 길이 (AskExample).</param>
+        public static string AskTask(ReactionRequest request, int delivered)
+        {
             if (AskVariant(request) == null)
             {
                 return null;
@@ -855,14 +870,50 @@ namespace Jamkkaebi.Npc
             // 2026-12-04 시험: "이어서 깨워 달라고 부탁하는 말을 한다"(남의 말을 옮기는 꼴)를 읽은 모델이 그 줄을 그대로 옮겼다("깨워 달라고 부탁해.", "시간 되면 깨워 달라고 부탁하는 말을 한다").
             // 부탁을 받는 쪽으로 읽고 "닦아줄게"·"닦아드릴게요"처럼 거꾸로 말하기도 했다. 흐려진 안부 20건 중 19건이 출력 검사(IsCleanAsk)를 못 넘어 코드가 부탁을 채웠다.
             // 상대에게 직접 하는 말의 꼴을 보여 준다. 한 꼴만 보이면 모든 부탁이 그 끝말이어서, 요청 번호로 끝말을 돌린다(첫 낱말과 같은 번호). 꼴은 모두 IsCleanAsk 가 받는다. run.py 의 ask_task 와 같다
-            return "첫 낱말에 이어, '" + AskExample(request) + "'처럼 직접 부탁한다"; // 2026-12-04: '상대에게'를 뺐다 — 모델은 상대를 가리키는 3인칭 구절을 옮긴다 (NpcLineChecks.ModelView 와 같은 까닭)
+            return "첫 낱말에 이어, '" + AskExample(request, delivered) + "'처럼 직접 부탁한다"; // 2026-12-04: '상대에게'를 뺐다 — 모델은 상대를 가리키는 3인칭 구절을 옮긴다 (NpcLineChecks.ModelView 와 같은 까닭)
         }
 
         /// <summary>할 일 줄이 보여 주는 부탁 꼴 ('닦아 줄래?'). 끝말은 요청 번호로 돌린다. run.py 의 ask_example 과 같다.</summary>
         public static string AskExample(ReactionRequest request)
         {
+            return AskExample(request, DefaultDelivered);
+        }
+
+        /// <summary>
+        /// 첫 낱말을 붙인 꼴이 앞 문장 뒤 남은 자리(AskRoom)를 넘으면 다음 끝말로 넘어가 드는 첫 것을 쓴다 — 예시를 따라 쓴 부탁이 앞 문장 뒤에서 잘려
+        /// 사실 문장만 남으면 부탁 없음으로 거르고 다시 만들었다 (CodeRabbit 리뷰). 어느 것도 안 들면 가장 짧은 끝말을 쓴다. run.py 의 ask_example 과 같다.
+        /// </summary>
+        public static string AskExample(ReactionRequest request, int delivered)
+        {
             string verb = NpcClarity.IsResealed(request.FindFact(NpcFactKeys.Clarity)) ? "깨워" : PartlyRestoredAsk(request) ? "마저 닦아" : "닦아";
-            return verb + " " + AskTaskEndings[(((request.Variation + request.RelicId) % AskTaskEndings.Length) + AskTaskEndings.Length) % AskTaskEndings.Length];
+            int start = (((request.Variation + request.RelicId) % AskTaskEndings.Length) + AskTaskEndings.Length) % AskTaskEndings.Length;
+            int? room = AskRoom(request, delivered);
+            string starter = Starter(request);
+            int lead = string.IsNullOrEmpty(starter) ? 0 : starter.Length + 1;
+            string shortest = AskTaskEndings[0];
+            for (int k = 0; k < AskTaskEndings.Length; k++)
+            {
+                string ending = AskTaskEndings[(start + k) % AskTaskEndings.Length];
+                if (room == null || lead + verb.Length + 1 + ending.Length <= room.Value)
+                {
+                    return verb + " " + ending;
+                }
+            }
+            foreach (string ending in AskTaskEndings)
+            {
+                shortest = ending.Length < shortest.Length ? ending : shortest;
+            }
+            return verb + " " + shortest;
+        }
+
+        /// <summary>
+        /// 흐려진 안부에서 모델의 부탁 문장이 쓸 수 있는 글자 수: 띄울 수 있는 길이(delivered)에서 코드가 붙이는 앞 문장과 이음 띄어쓰기를 뺀 것.
+        /// 흐려진 안부가 아니면 null. run.py 의 ask_room 과 같다.
+        /// </summary>
+        public static int? AskRoom(ReactionRequest request, int delivered)
+        {
+            string prefix = LinePrefix(request);
+            return prefix == null ? (int?)null : delivered - prefix.Length - 1;
         }
 
         /// <summary>흐려진 안부의 '할 일' 줄에 보여 주는 부탁 끝말. run.py 의 ASK_TASK_ENDINGS 와 같다.</summary>
@@ -1044,12 +1095,12 @@ namespace Jamkkaebi.Npc
         // 'player(주인)'처럼 붙여 쓰면 형식 제약이 없을 때 그 모양 그대로 대상 칸에 적는다. ID와 뜻을 따로 보여 준다.
         // 어느 칸에 무엇을 적을지는 형식 제약이 없을 때만 말한다
         // shape: 0 = line 만, 1 = action+line, 2 = 전부(대상 칸·'대상 ID 뜻' 줄 포함)
-        private string CandidatesBlock(ReactionRequest request, List<string> targetIds, int shape)
+        private string CandidatesBlock(ReactionRequest request, List<string> targetIds, int shape, int delivered)
         {
             if (shape == 0)
             {
                 // 행동이 하나뿐이면 고를 것이 없다 — 후보 목록 대신 할 일 한 줄 (행동 ID 도 대상 줄도 싣지 않는다)
-                return "할 일: " + (AskTask(request) ?? RecentCareTask(request) ?? NpcNaming.Task(request) ?? TaskMeaning(request));
+                return "할 일: " + (AskTask(request, delivered) ?? RecentCareTask(request) ?? NpcNaming.Task(request) ?? TaskMeaning(request));
             }
             string head = shape == 2 ? (options.DescribeFormat ? CandidatesHeadFree : CandidatesHead) : (options.DescribeFormat ? CandidatesHeadAction : CandidatesHead);
             var lines = new List<string> { head };
@@ -1069,7 +1120,7 @@ namespace Jamkkaebi.Npc
         public const int ShortLineChars = 15;
 
         // 대사 줄. 작은 모델은 글자 수를 잘 못 세서, 문장 수를 같이 주면 길이를 더 잘 지킨다 (MaxSentences)
-        private string LineRule(ReactionRequest request, Persona persona)
+        private string LineRule(ReactionRequest request, Persona persona, int delivered)
         {
             int chars;
             if (request.Input == null || !options.LineChars.TryGetValue(request.Input, out chars))
@@ -1089,10 +1140,12 @@ namespace Jamkkaebi.Npc
                 chars = Math.Min(chars, AskLineChars); // 모델은 이어지는 부탁 한 문장만 쓴다
                 // 할 일 줄이 보여 주는 부탁 꼴(첫 낱말 + 예시)이 적은 글자 수보다 길면 그 길이까지 적는다 — "시간 되면 닦아 줄 수 있어?"(16자)를 보이며
                 // "12자 이내"라고 해 예시와 제한이 어긋났다 (CodeRabbit 리뷰). 길이 검사는 출력 검사의 제한으로 하므로 바뀌지 않는다. run.py 의 line_rule 과 같다
-                if (AskVariant(request) != null)
+                // 다만 코드가 붙이는 앞 문장 뒤에 남은 자리(AskRoom)를 넘게 적지 않는다 — 넘친 부탁은 잘려 사실 문장만 남는다 (CodeRabbit 리뷰). 예시는 그 자리에 드는 것을 고른다
+                int? room = AskRoom(request, delivered);
+                if (AskVariant(request) != null && room != null)
                 {
                     string starter = Starter(request);
-                    chars = Math.Max(chars, (string.IsNullOrEmpty(starter) ? "" : starter + " ").Length + AskExample(request).Length);
+                    chars = Math.Min(Math.Max(chars, (string.IsNullOrEmpty(starter) ? "" : starter + " ").Length + AskExample(request, delivered).Length), room.Value);
                 }
             }
             // 부탁 문장에는 "(짧아도 된다)"를 적지 않는다 (예전처럼 — 위에서 15자를 넘어도)

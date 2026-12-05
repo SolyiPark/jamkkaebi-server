@@ -582,10 +582,12 @@ def line_rule(args, scene, persona, with_memory=True, variation=0):
         chars = min(chars, ASK_LINE_CHARS)  # 모델은 이어지는 부탁 한 문장만 쓴다
         # 할 일 줄이 보여 주는 부탁 꼴(첫 낱말 + 예시)이 적은 글자 수보다 길면 그 길이까지 적는다 — "시간 되면 닦아 줄 수 있어?"(16자)를 보이며
         # "12자 이내"라고 해 예시와 제한이 어긋났다 (CodeRabbit 리뷰). 길이 검사는 maxChars 로 하므로 바뀌지 않는다. C# PromptAssembler.LineRule 과 같다
-        example = ask_example(scene, variation) if ask_variant(scene, variation) is not None else None
+        # 다만 코드가 붙이는 앞 문장 뒤에 남은 자리(ask_room)를 넘게 적지 않는다 — 넘친 부탁은 잘려 사실 문장만 남는다 (CodeRabbit 리뷰). 예시는 그 자리에 드는 것을 고른다
+        delivered = max_chars(args, scene) + LENGTH_TOLERANCE
+        example = ask_example(scene, variation, delivered) if ask_variant(scene, variation) is not None else None
         if example:
             starter = starter_word(scene, variation)
-            chars = max(chars, len((starter + " " if starter else "") + example))
+            chars = min(max(chars, len((starter + " " if starter else "") + example)), ask_room(scene, variation, delivered))
     # 부탁 문장에는 "(짧아도 된다)"를 적지 않는다 (예전처럼 — 위에서 15자를 넘어도)
     rule = f"대사: 한국어 반말, {chars}자 이내" + (f", {sentences}문장 이내" if sentences else "") + ("" if ask or chars <= SHORT_LINE_CHARS else "(짧아도 된다)")
     # 첫 낱말을 줄 바로 옆에서 다시 말해 준다: 시스템 규칙과 '첫 낱말' 줄만으로는 모델이 따르지 않아 감사가 "관리해 줘서 고마워"로 거듭 같았다(S07·S09·S13·S25 반복).
@@ -760,24 +762,46 @@ def find_repeat(line, recent):
     return None
 
 
-def ask_task(scene, variation):
-    """흐려진 안부의 '할 일' 줄. 재봉인은 깨워 달라고, 흐려짐은 닦아 달라고 이어 부탁한다."""
+def ask_task(scene, variation, delivered=None):
+    """흐려진 안부의 '할 일' 줄. 재봉인은 깨워 달라고, 흐려짐은 닦아 달라고 이어 부탁한다. delivered 는 띄울 수 있는 길이 (ask_example)."""
     if ask_variant(scene, variation) is None:
         return None
     # 2026-12-04 시험: "이어서 깨워 달라고 부탁하는 말을 한다"(남의 말을 옮기는 꼴)를 읽은 모델이 그 줄을 그대로 옮겼다("깨워 달라고 부탁해.", "시간 되면 깨워 달라고 부탁하는 말을 한다").
     # 부탁을 받는 쪽으로 읽고 "닦아줄게"·"닦아드릴게요"처럼 거꾸로 말하기도 했다. 흐려진 안부 20건 중 19건이 출력 검사(is_clean_ask)를 못 넘어 코드가 부탁을 채웠다.
     # 상대에게 직접 하는 말의 꼴을 보여 준다. 한 꼴만 보이면('나를 깨워 줄래?') 20건 모두 그 끝말이었다 — 요청 번호로 끝말을 돌린다(첫 낱말과 같은 번호).
     # 꼴은 모두 is_clean_ask 가 받는 것이다. C# PromptAssembler.AskTask 와 같다
-    return f"첫 낱말에 이어, '{ask_example(scene, variation)}'처럼 직접 부탁한다"  # 2026-12-04: '상대에게'를 뺐다 — 모델은 상대를 가리키는 3인칭 구절을 옮긴다("최근 이 상대와 있었던 일" 14건). model_view 와 같은 까닭
+    return f"첫 낱말에 이어, '{ask_example(scene, variation, delivered)}'처럼 직접 부탁한다"  # 2026-12-04: '상대에게'를 뺐다 — 모델은 상대를 가리키는 3인칭 구절을 옮긴다("최근 이 상대와 있었던 일" 14건). model_view 와 같은 까닭
 
 
 ASK_TASK_ENDINGS = ("줄래?", "줘.", "주면 좋겠어.", "줄 수 있어?")
 
 
-def ask_example(scene, variation):
-    """할 일 줄이 보여 주는 부탁 꼴 ('닦아 줄래?'). 끝말은 요청 번호로 돌린다. C# PromptAssembler.AskExample 과 같다."""
+DEFAULT_MAX_CHARS = 40  # 장면에 maxChars 가 없을 때의 길이 제한 (C# NpcOutputValidator.DefaultMaxChars, run.py --max-chars 기본값)
+
+
+def ask_room(scene, variation, delivered=None):
+    """흐려진 안부에서 모델의 부탁 문장이 쓸 수 있는 글자 수: 띄울 수 있는 길이(delivered = 길이 제한 + LENGTH_TOLERANCE)에서
+    코드가 붙이는 앞 문장과 이음 띄어쓰기를 뺀 것. 흐려진 안부가 아니면 None. C# PromptAssembler.AskRoom 과 같다"""
+    prefix = ask_prefix(scene, variation)
+    if prefix is None:
+        return None
+    return (delivered if delivered is not None else DEFAULT_MAX_CHARS + LENGTH_TOLERANCE) - len(prefix) - 1
+
+
+def ask_example(scene, variation, delivered=None):
+    """할 일 줄이 보여 주는 부탁 꼴 ('닦아 줄래?'). 끝말은 요청 번호로 돌린다. C# PromptAssembler.AskExample 과 같다.
+    첫 낱말을 붙인 꼴이 남은 자리(ask_room)를 넘으면 다음 끝말로 넘어가 드는 첫 것을 쓴다 — 예시를 따라 쓴 부탁이 앞 문장 뒤에서 잘려
+    사실 문장만 남으면 부탁 없음으로 거르고 다시 만들었다 (CodeRabbit 리뷰). 어느 것도 안 들면 가장 짧은 끝말을 쓴다."""
     verb = "깨워" if clarity_of(fact_of(scene, "clarity")) == "재봉인" else "마저 닦아" if partly_restored_ask(scene) else "닦아"
-    return verb + " " + ASK_TASK_ENDINGS[(variation + scene["relicId"]) % len(ASK_TASK_ENDINGS)]
+    start = (variation + scene["relicId"]) % len(ASK_TASK_ENDINGS)
+    room = ask_room(scene, variation, delivered)
+    starter = starter_word(scene, variation)
+    lead = len(starter) + 1 if starter else 0
+    for k in range(len(ASK_TASK_ENDINGS)):
+        example = verb + " " + ASK_TASK_ENDINGS[(start + k) % len(ASK_TASK_ENDINGS)]
+        if room is None or lead + len(example) <= room:
+            return example
+    return verb + " " + min(ASK_TASK_ENDINGS, key=len)
 
 
 # (이전 기록) 흐려진 안부는 사실을 하나만 말하게 한다 (2026-11-17 20:39 시험 뒤). "마지막 관리가 9일 전이었어. 닦아 줄래?"에 "흐려져서"까지 넣으면("흐려진 몸이지만, 마지막 관리가 9일 전이라
@@ -869,14 +893,14 @@ def recent_care_task(scene):
     return "닦아 줘서 내 몸이 선명해져 고마운 마음을 한 문장으로 말한다"
 
 
-def candidates_block(scene, content, describe_format, shape="full", variation=0):
+def candidates_block(scene, content, describe_format, shape="full", variation=0, delivered=None):
     """후보 행동과 대상. ID와 뜻을 따로 보여 준다.
 
     'player(주인)'처럼 붙여 쓰면, 형식 제약이 없을 때 모델이 그 모양 그대로 대상 칸에 적는다.
     행동이 하나뿐(shape="line")이면 고를 것이 없어 후보 목록 대신 '할 일' 한 줄만 싣는다 (행동 ID 도 대상 줄도 없다) — 읽는 토큰을 줄인다.
     """
     if shape == "line":
-        return f"할 일: {ask_task(scene, variation) or recent_care_task(scene) or task_meaning(content, scene, variation)}"
+        return f"할 일: {ask_task(scene, variation, delivered) or recent_care_task(scene) or task_meaning(content, scene, variation)}"
     if shape == "full":
         out = [CANDIDATES_HEAD_FREE if describe_format else CANDIDATES_HEAD]
     else:
@@ -952,7 +976,7 @@ def build_prompts(args, variant, scene, persona, content, variation=0):
     # 형식 제약(JSON 스키마·GBNF)이 있어도 모델이 적을 칸을 줄인다 — 응답 시간은 쓰는 토큰 수에 비례하고 `{"action": "greet", "target": "player", "line": "` 가
     # 약 17토큰, `{"line": "` 이 약 5토큰이다. 빠진 칸은 evaluate 가 후보로 채운다
     shape = output_shape(scene)
-    candidates = candidates_block(scene, content, describe, shape, variation)
+    candidates = candidates_block(scene, content, describe, shape, variation, max_chars(args, scene) + LENGTH_TOLERANCE)
     fmt = {"line": lambda: format_block(FORMAT_LINE, None), "action_line": lambda: format_block(FORMAT_ACTION_LINE, RULE_CHOOSE_ACTION),
            "full": lambda: format_block(FORMAT_SINGLE)}[shape]
     user = (f"{situation}\n\n{candidates}\n{line_rule(args, scene, persona, with_memory, variation)}"
@@ -1231,7 +1255,10 @@ def fit_clause(line, limit):
             continue  # 따옴표가 열린 채 끊긴 마디는 지문("인사하며 '오늘은 …")이다
         if sum(1 for c in piece if c.isalnum()) >= CLAUSE_MIN_CHARS and piece[-1] in FINAL_ENDINGS:
             # 끝 부호를 붙인다: 버린 뒤 마디의 첫 끝 부호, 없으면 '.' (2026-12-04 23:59 시험: "자주 와줘서 고마워"·"자주 찾아와줘서 정말 고마워"가 부호 없이 띄워졌다)
+            # 물음표는 남긴 마디의 끝으로 정한다: 버린 물음("말해 줄래?")의 '?'를 옮기면 "찾아와 줘서 고마워?"가 된다 (CodeRabbit 리뷰). '-까'로 끝난 마디만 묻는 말이다
             mark = next((c for c in line[i:] if c in ".!?~"), ".")
+            if mark == "?" or piece[-1] == "까":
+                mark = "?" if piece[-1] == "까" else "."
             return piece + mark
     return None
 
@@ -3157,13 +3184,26 @@ def empty_content(line, call_name=None):
     return bool(line)
 
 
-BENEFACTIVE_RE = re.compile("(줘서|주어서|줬|주니|준)")
+# '준비'(낱말)의 '준'은 '~해 준'이 아니다: "닦아 준 덕에 쿠키 구워 준비했어"의 '구워 준'(비)을 내 몸가짐을 상대가 해 준 일로 봤다 (CodeRabbit 리뷰). C# NpcLineChecks.Benefactive 와 같다
+BENEFACTIVE_RE = re.compile("(줘서|주어서|줬|주니|준(?!비))")
 ROLE_SWAP_MIN = 4  # 성격 글과 이만큼(글자) 이상 같은 말이 '~해 줘서'의 움직임말 자리까지 이어지면 내 몸가짐을 상대가 해 준 일로 뒤바꾼 것
 SIMILE_RE = re.compile("[가-힣]{2,}처럼")
 # ③ '~해 줘서' 바로 앞의 움직임말이 성격 글에 그대로 있는 말: "내 쿠키 맛있게 구워줘서 고마워" — 거북이의 성격 글 "쿠키 구워 나눠 주기를 좋아하고"
 # (2026-12-05 11:12 시험 S28 #2, 관리를 받고 쿠키를 구워 줘서 고맙다고 했다). 사이에 '맛있게'가 끼어 ②(이어진 네 글자)로는 못 찾았다. 관리하는 움직임은 뺀다. C# NpcLineChecks.RoleSwapVerb 와 같다
-ROLE_SWAP_VERB_RE = re.compile(r"([가-힣]+)\s?(?:줘서|주어서|줬|주니|준)")
+ROLE_SWAP_VERB_RE = re.compile(r"([가-힣]+)\s?(?:줘서|주어서|줬|주니|준(?!비))")
 CARE_ACTS = ("관리", "닦", "깨워", "씻겨", "챙겨", "돌봐", "찾아")
+# 그 움직임을 내가 했다고 밝힌 말("닦아 준 뒤 내가 쿠키도 구워 줬지")은 내 몸가짐 그대로라 둔다 (CodeRabbit 리뷰). 앞 움직임 뒤부터 이 움직임 앞까지에
+# 나를 가리키는 주어가 있고, 그 뒤에 '때·면·니까·는데·도록'으로 마디가 바뀌지 않았을 때다 ("내가 아플 때 챙겨 줘서"는 상대가 한 일). C# NpcLineChecks.SelfActor 와 같다
+SELF_ACTOR_RE = re.compile("(?<![가-힣])(?:내가|제가|나는|저는|나도|저도|난)(?![가-힣])")
+SELF_ACTOR_BREAK_RE = re.compile("(?:때|면|니까|는데|도록)(?![가-힣])")
+
+
+def self_acted(segment):
+    """segment(앞 움직임 뒤부터 이 움직임 앞까지)가 이 움직임을 내가 했다고 밝히는지."""
+    last = None
+    for last in SELF_ACTOR_RE.finditer(segment):
+        pass
+    return last is not None and not SELF_ACTOR_BREAK_RE.search(segment[last.end():])
 
 
 def role_swap(line, persona):
@@ -3176,15 +3216,22 @@ def role_swap(line, persona):
         return None
     similes = set(SIMILE_RE.findall(traits))
     for clause in re.split("[,.!?…~]", line or ""):
-        core = SPACE_RE.sub("", clause)
-        # 한 마디의 '~해 줘서'를 모두 본다 — "닦아 준 뒤 쿠키도 구워 줘서"는 앞의 '닦아 준'(관리)에서 멈춰 뒤의 '구워 줘서'를 놓쳤다 (CodeRabbit 리뷰)
-        for m in BENEFACTIVE_RE.finditer(core):
-            before = core[:m.start()]
+        # 한 마디의 '~해 줘서'를 모두 본다 — "닦아 준 뒤 손주처럼 챙겨 줘서"는 앞의 '닦아 준'(관리)에서 멈춰 뒤의 '챙겨 줘서'를 놓쳤다 (CodeRabbit 리뷰).
+        # 띄어쓰기를 뺀 앞말로 견주되, 내가 했다고 밝힌 움직임(self_acted)은 건너뛴다
+        start = 0
+        for m in BENEFACTIVE_RE.finditer(clause):
+            segment, start = clause[start:m.start()], m.end()
+            if self_acted(segment):
+                continue
+            before = SPACE_RE.sub("", clause[:m.start()])
             copied_verb = any(before[i:e] in traits for e in (len(before), len(before) - 1) for i in range(0, e - ROLE_SWAP_MIN + 1))
             if copied_verb or any(simile in before for simile in similes):
                 return clause.strip()
-        if any(len(a.group(1)) >= 2 and a.group(1) in traits and not a.group(1).startswith(CARE_ACTS) for a in ROLE_SWAP_VERB_RE.finditer(clause)):
-            return clause.strip()
+        start = 0
+        for a in ROLE_SWAP_VERB_RE.finditer(clause):
+            segment, start = clause[start:a.start()], a.end()
+            if len(a.group(1)) >= 2 and a.group(1) in traits and not a.group(1).startswith(CARE_ACTS) and not self_acted(segment):
+                return clause.strip()
     return None
 
 
@@ -3223,7 +3270,10 @@ def double_adverb(line):
 OWNER_FRIEND_RE = re.compile("(?<![가-힣])(?:내 )?친구(?:야|아)(?=[\\s,.!?~…]|$)")
 
 
-def owner_as_friend(line):
+def owner_as_friend(line, call_name=None):
+    """주인에게 '친구야'라고 부른 말, 없으면 None. 닉네임이 '친구'라 부를 이름(call_name)이 '친구'면 맞는 호칭이라 거르지 않는다 (CodeRabbit 리뷰)."""
+    if call_name == "친구":
+        return None
     found = OWNER_FRIEND_RE.search(line or "")
     return found.group(0) if found else None
 
@@ -3234,10 +3284,15 @@ def owner_as_friend(line):
 SENTENCE_TAIL = ".!?…~\"'”’) "
 
 
-def plain_da_ending(line):
-    """'-다'로 끝난 첫 문장, 없으면 None."""
+def plain_da_ending(line, call_name=None):
+    """'-다'로 끝난 첫 문장, 없으면 None. 문장 끝(쉼표 뒤나 홀로)이 부를 이름(call_name)이면 어미가 아니라 부르는 말이다 —
+    닉네임이 '판다'면 "어서 와, 판다!"의 '다'를 어미로 봤다 (CodeRabbit 리뷰). 쉼표 뒤 부르는 말이 붙은 마디("나타났다, 도윤아!")를 두는 것과 같다.
+    "잊지 않고 있다."는 그대로 거른다."""
+    tail_call = re.compile("(?:^|,)[ \t]*" + re.escape(call_name) + "(?:아|야)?$") if call_name else None
     for sentence in sentences_of(line or ""):
         core = sentence.rstrip(SENTENCE_TAIL)
+        if tail_call and tail_call.search(core):
+            continue
         if core.endswith("다") and not core.endswith("바다"):
             return sentence
     return None
@@ -3316,7 +3371,7 @@ def content_problem(line, action, scene, persona):
     wrong_spelling = typo(line)
     if wrong_spelling:
         return f"오타 '{wrong_spelling}'"
-    plain = plain_da_ending(line)
+    plain = plain_da_ending(line, address_name(scene) if scene is not None else None)
     if plain:
         return f"'-다'로 끝난 문장 '{plain}'"
     particle = wrong_particle(line, known_nouns(scene, persona))
@@ -3359,7 +3414,7 @@ def content_problem(line, action, scene, persona):
         wrong_address = address_contradiction(line, scene)
         if wrong_address:
             return f"호칭이 규칙과 다름 '{wrong_address}' (부를 이름: {address_name(scene)})"
-        friend = owner_as_friend(line) if scene.get("mode") == "owner" else None
+        friend = owner_as_friend(line, address_name(scene)) if scene.get("mode") == "owner" else None
         if friend:
             return f"호칭이 규칙과 다름 '{friend}' (부를 이름: {address_name(scene)})"
         reversed_word = reversed_call(line, address_name(scene))

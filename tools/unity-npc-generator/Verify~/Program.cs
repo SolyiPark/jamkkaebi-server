@@ -119,6 +119,7 @@ public static class Program
         CheckReview1205c(personas, forbidden);
         CheckReview1205d(personas, forbidden);
         CheckReview1205e(personas, forbidden, actions);
+        CheckReview1205f(personas, forbidden, actions);
         if (args.Length > 3 && args[3] == "--live-store")
         {
             int liveRepeat;
@@ -9567,6 +9568,108 @@ public static class Program
     }
 
     // CodeRabbit 리뷰 (2026-12-05): 조사 '이자'·흙투성이 부정·첫 방문의 '또 왔네'·한 마디의 여러 '~해 줘서'·짝이 있는 따옴표·마디 끝 부호 자리·부탁 예시와 글자 수
+    // CodeRabbit 리뷰 둘째 (2026-12-05): '준비'·내가 한 움직임·부를 이름 '판다'·'친구'·버린 물음표·부탁 글자 수와 앞 문장
+    private static void CheckReview1205f(PersonaCatalog personas, ForbiddenCatalog forbidden, ActionCatalog actions)
+    {
+        Console.WriteLine("=== CodeRabbit 리뷰 둘째 (준비·내가 한 움직임·판다·친구·버린 물음표·부탁 글자 수) ===");
+        Persona turtle = personas.Find(1);
+
+        // 49) '준비'의 '준'은 '~해 준'이 아니다 ("쿠키 구워 준비했어"는 내 일). 뒤의 '구워 줘서'는 그대로 거른다
+        Check(NpcLineChecks.RoleSwap("닦아 준 덕에 쿠키 구워 준비했어, 고마워!", turtle) == null && NpcLineChecks.RoleSwap("닦아 준 덕에 쿠키 구워 줘서 고마워!", turtle) != null,
+                "'준비'는 거르지 않고 '구워 줘서'는 거름 ← " + NpcLineChecks.RoleSwap("닦아 준 덕에 쿠키 구워 준비했어, 고마워!", turtle));
+
+        // 50) 내가 했다고 밝힌 움직임은 둔다 ("내가 쿠키도 구워 줬지"). 나를 가리킨 뒤 마디가 바뀌면("내가 아플 때 … 챙겨 줘서") 상대가 한 일이라 거른다
+        Check(NpcLineChecks.RoleSwap("닦아 준 뒤 내가 쿠키도 구워 줬지, 고마워!", turtle) == null
+                && NpcLineChecks.RoleSwap("내가 아플 때 손주처럼 챙겨 줘서 고마워.", turtle) != null
+                && NpcLineChecks.RoleSwap("닦아 준 뒤 쿠키도 구워 줘서 고마워!", turtle) != null,
+                "내가 한 '구워 줬지'는 둠, 상대가 한 것은 거름 ← " + NpcLineChecks.RoleSwap("닦아 준 뒤 내가 쿠키도 구워 줬지, 고마워!", turtle));
+
+        // 51) 부를 이름이 '판다'면 "어서 와, 판다!"의 '다'는 어미가 아니다 — 검사기에서도 그대로 띄운다. "잊지 않고 있다."는 거른다
+        var validator = new NpcOutputValidator(new NpcLineFilter(forbidden), personas);
+        ReactionRequest panda = Request(8, InteractionMode.Owner, NpcInputs.Tap, NpcActions.Greet);
+        panda.Nickname = "판다";
+        panda.Intimacy = NpcAddress.NicknameLevel;
+        OutputCheck pandaCheck = validator.Check(Out("greet", "player", "어서 와, 판다!"), panda);
+        Check(pandaCheck.Problem == OutputProblem.None && pandaCheck.Line == "어서 와, 판다!"
+                && NpcLineChecks.PlainDaEnding("잊지 않고 있다. 판다야!", "판다") == "잊지 않고 있다."
+                && NpcLineChecks.PlainDaEnding("어서 와, 판다!", "발굴자") == "어서 와, 판다!",
+                "부를 이름 '판다'는 '-다' 어미가 아님 ← " + pandaCheck.Problem + " " + pandaCheck.Line + " " + pandaCheck.Detail);
+
+        // 52) 부를 이름이 '친구'면 주인에게 "친구야"는 맞는 호칭이다. 부를 이름이 다르면 그대로 거른다
+        ReactionRequest friendNick = Request(8, InteractionMode.Owner, NpcInputs.Tap, NpcActions.Greet);
+        friendNick.Nickname = "친구";
+        friendNick.Intimacy = NpcAddress.NicknameLevel;
+        OutputCheck friendCheck = validator.Check(Out("greet", "player", "어서 와, 친구야!"), friendNick);
+        ReactionRequest otherNick = Request(8, InteractionMode.Owner, NpcInputs.Tap, NpcActions.Greet);
+        otherNick.Nickname = "하늘";
+        otherNick.Intimacy = NpcAddress.NicknameLevel;
+        OutputCheck otherCheck = validator.Check(Out("greet", "player", "반가워, 내 친구야!"), otherNick);
+        Check(friendCheck.Problem == OutputProblem.None && friendCheck.Line == "어서 와, 친구야!" && otherCheck.Problem == OutputProblem.WrongAddress,
+                "닉네임 '친구'는 '친구야'로 불러도 통과, 닉네임이 다르면 WrongAddress ← " + friendCheck.Problem + " " + friendCheck.Line + " " + friendCheck.Detail + " / " + otherCheck.Problem);
+
+        // 53) 쉼표 앞 마디만 남길 때 버린 물음의 '?'를 옮기지 않는다 ('-까'로 끝난 마디만 묻는 말)
+        string kept = NpcOutputValidator.FitSentences("찾아와 줘서 고마워, 오늘 있었던 일을 자세히 말해 줄래?", 11, false);
+        Check(kept == "찾아와 줘서 고마워."
+                && NpcOutputValidator.FitSentences("찾아와 줘서 고마워, 오늘 정말 신나는 하루야!", 11, false) == "찾아와 줘서 고마워!"
+                && NpcOutputValidator.FitSentences("오늘은 같이 놀까, 아니면 쉬어도 좋고 아무거나 해도 돼.", 10, false) == "오늘은 같이 놀까?",
+                "남긴 마디의 끝으로 부호를 정함 ← " + kept);
+
+        // 54) 부탁 글자 수·예시가 앞 문장 뒤 남은 자리 안 — 띄울 수 있는 길이 30(제한 25 + 여유 5)으로 모든 도깨비·번호·흐려짐·재봉인
+        var assembler = new PromptAssembler(personas, actions);
+        var builder = new NpcContextBuilder(personas);
+        var over = new List<string>();
+        int shortened = 0;
+        foreach (Persona persona in personas.personas)
+        {
+            foreach (string clarity in new[] { "FADED", "RESEALED" })
+            {
+                ReactionRequest ask = builder.Build(Owner(persona.relicId, NpcInputs.AskStatus, clarity, clarity == "FADED" ? 9 : 16)).Request;
+                for (int v = 0; v < 6; v++)
+                {
+                    ask.Variation = v;
+                    if (PromptAssembler.AskVariant(ask) == null)
+                    {
+                        continue;
+                    }
+                    int room = 30 - PromptAssembler.LinePrefix(ask).Length - 1;
+                    string starter = PromptAssembler.Starter(ask);
+                    string example = PromptAssembler.AskExample(ask, 30);
+                    string full = (string.IsNullOrEmpty(starter) ? "" : starter + " ") + example;
+                    string user = assembler.Build(ask, 30).User;
+                    var said = System.Text.RegularExpressions.Regex.Match(user, "대사: 한국어 반말, ([0-9]+)자 이내");
+                    int n = said.Success ? int.Parse(said.Groups[1].Value) : -1;
+                    if (full.Length > room || n > room || n < full.Length || !user.Contains("'" + example + "'처럼"))
+                    {
+                        over.Add(persona.relicId + "/" + clarity + "/" + v + ": '" + full + "' " + n + "자 남은 " + room);
+                    }
+                    shortened += example != PromptAssembler.AskExample(ask) ? 1 : 0;
+                }
+            }
+        }
+        Check(over.Count == 0 && shortened > 0, "부탁 예시·글자 수가 앞 문장 뒤 남은 자리 안 (바뀐 예시 " + shortened + "건) ← " + string.Join(" / ", over.Take(3).ToArray()));
+
+        // 55) 생성기는 검사기의 길이 제한으로 프롬프트를 만든다 (흐려진 안부 제한 25 → 띄울 수 있는 길이 30)
+        var narrow = new NpcOutputValidator(new NpcLineFilter(forbidden), personas);
+        narrow.MaxChars[NpcInputs.AskStatus] = 25;
+        var backend = new FakeBackend { Reply = Out("answer_status", "player", "닦아 줘.") };
+        var slm = new SlmReactionGenerator(backend, assembler, narrow) { MaxAttempts = 1 };
+        slm.LoadAsync(CancellationToken.None).Wait();
+        ReactionRequest narrowAsk = null;
+        for (int v = 0; v < 6 && narrowAsk == null; v++)
+        {
+            ReactionRequest candidate = builder.Build(Owner(4, NpcInputs.AskStatus, "FADED", 9)).Request;
+            candidate.Variation = v;
+            narrowAsk = PromptAssembler.AskVariant(candidate) != null && PromptAssembler.AskExample(candidate, 30) != PromptAssembler.AskExample(candidate) ? candidate : null;
+        }
+        Check(narrowAsk != null, "띄울 수 있는 길이 30에서 예시가 바뀌는 요청이 있음 (도깨비 4 흐려짐)");
+        if (narrowAsk != null)
+        {
+            Run(slm, narrowAsk);
+            Check(backend.LastPrompt != null && backend.LastPrompt.User == assembler.Build(narrowAsk, 30).User,
+                    "생성기가 검사기의 길이 제한(25 + 5)으로 프롬프트를 만듦 ← " + (backend.LastPrompt == null ? "프롬프트 없음" : backend.LastPrompt.User));
+        }
+    }
+
     private static void CheckReview1205e(PersonaCatalog personas, ForbiddenCatalog forbidden, ActionCatalog actions)
     {
         Console.WriteLine("=== CodeRabbit 리뷰 (이자·흙투성이 부정·첫 방문 또·여러 줘서·따옴표·마디 부호·부탁 예시) ===");
@@ -9588,10 +9691,11 @@ public static class Program
                 && NpcLineChecks.NormalizeSpeech("또 놀러 와!", "반말", null, null, null, "오늘") == "또 놀러 와!",
                 "첫 방문·기록 없음의 '또 왔네'를 고침 ← " + firstVisit + " / " + noRecordAgain);
 
-        // 45) 한 마디의 '~해 줘서'를 모두 본다 ("닦아 준 뒤 쿠키도 구워 줘서" — 관리 '닦아 준'에서 멈추지 않는다)
+        // 45) 한 마디의 '~해 줘서'를 모두 본다 ("닦아 준 뒤 손주처럼 챙겨 줘서" — 관리 '닦아 준'에서 멈추지 않는다). 뒤의 것은 성격 글의 비유('손주처럼')로만 걸리고
+        //     움직임말 검사로는 안 걸린다('챙겨'는 관리) — 예전 예시 '구워 줘서'는 움직임말 검사가 먼저 잡아 이 고침을 증명하지 못했다 (CodeRabbit 리뷰)
         Persona turtle = personas.Find(1);
-        Check(NpcLineChecks.RoleSwap("닦아 준 뒤 쿠키도 구워 줘서 고마워.", turtle) != null && NpcLineChecks.RoleSwap("깨끗하게 닦아 줘서 고마워.", turtle) == null,
-                "뒤의 '구워 줘서'도 거름 ← " + NpcLineChecks.RoleSwap("닦아 준 뒤 쿠키도 구워 줘서 고마워.", turtle));
+        Check(NpcLineChecks.RoleSwap("닦아 준 뒤 손주처럼 챙겨 줘서 고마워.", turtle) == "닦아 준 뒤 손주처럼 챙겨 줘서 고마워" && NpcLineChecks.RoleSwap("깨끗하게 닦아 줘서 고마워.", turtle) == null,
+                "뒤의 '손주처럼 챙겨 줘서'도 거름 ← " + NpcLineChecks.RoleSwap("닦아 준 뒤 손주처럼 챙겨 줘서 고마워.", turtle));
 
         // 46) 짝이 있는 따옴표는 여는 것과 닫는 것을 따로 센다 ("“친구가 ‘와!"는 둘 다 열려 문장 끝이 아니다)
         Check(NpcOutputValidator.FitSentences("기뻐서 “친구가 ‘와! 정말 멋져’라고 했어”라는 말을 들었어.", 15, false) == null
