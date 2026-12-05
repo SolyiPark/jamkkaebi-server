@@ -67,6 +67,9 @@ public class FriendVisitService {
         User friend = requireFriend(me, rawFriendCode);
         friendUsers.lock(me.getId());
         LocalDate today = gameClock.today();
+        // 방문은 하루에 한 행이라 같은 날 다시 와도 날 수가 늘지 않는다 — 오늘 이미 왔었는지는 이 열람이 행을 남기기 전에 본다
+        boolean visitedEarlierToday = visitLogRepository
+                .findByVisitorIdAndHostIdAndVisitDate(me.getId(), friend.getId(), today).isPresent();
         recordVisit(me.getId(), friend.getId(), today);
         ExhibitionSnapshotService.Snapshot snapshot = snapshotService.findOrEmpty(friend.getId());
         // 방문 기록: 지금 이 열람이 오늘 방문으로 들어간 뒤에 읽는다 (첫 방문이면 오늘 하나)
@@ -83,7 +86,8 @@ public class FriendVisitService {
                 !visitLogRepository.existsByVisitorIdAndVisitDateAndRewardedTrue(me.getId(), today),
                 visitDates.size(),
                 me.getNickname(),
-                visitDates);
+                visitDates,
+                visitedEarlierToday);
     }
 
     /**

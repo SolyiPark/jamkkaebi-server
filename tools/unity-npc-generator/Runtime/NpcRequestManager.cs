@@ -569,7 +569,7 @@ namespace Jamkkaebi.Npc
         /// </summary>
         public int RecentLineCount { get; set; }
 
-        /// <summary>관리 감사·선명한 안부의 첫 낱말(깨끗하게·훨씬·몸이·덕분에·정말·개운하게)을 고르는 난수 (PromptAssembler.PicksStarterAtRandom). 비우면 처음 쓸 때 만든다. 시험은 씨앗을 준다.</summary>
+        /// <summary>관리 감사·선명한 안부의 첫 낱말(깨끗하게·고마워·몸이·덕분에·정말·개운하게)을 고르는 난수 (PromptAssembler.PicksStarterAtRandom). 비우면 처음 쓸 때 만든다. 시험은 씨앗을 준다.</summary>
         public Random StarterRandom { get; set; }
 
         /// <summary>
@@ -1491,7 +1491,7 @@ namespace Jamkkaebi.Npc
             }
             if (atRandom && ties.Count > 1)
             {
-                // 관리 감사·선명한 안부(깨끗하게·훨씬·몸이·덕분에·정말·개운하게): 차례로 돌리지 않고 똑같이 덜 겹치는 것 가운데 무작위로 (2026-11-26)
+                // 관리 감사·선명한 안부(깨끗하게·고마워·몸이·덕분에·정말·개운하게): 차례로 돌리지 않고 똑같이 덜 겹치는 것 가운데 무작위로 (2026-11-26)
                 int pick;
                 lock (gate)
                 {

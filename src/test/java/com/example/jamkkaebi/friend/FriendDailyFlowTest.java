@@ -178,11 +178,15 @@ class FriendDailyFlowTest extends FriendApiTestSupport {
                 // 방문 기록: 도깨비가 "며칠 전에 왔다"를 실제 기록대로 말하도록 날짜 목록과, 나를 부를 닉네임도 내린다
                 .andExpect(jsonPath("$.data.recentVisitDates.length()").value(1))
                 .andExpect(jsonPath("$.data.recentVisitDates[0]").value("2026-09-12"))
-                .andExpect(jsonPath("$.data.visitorNickname").value("방문객"));
+                .andExpect(jsonPath("$.data.visitorNickname").value("방문객"))
+                // 오늘 처음 연 것이다
+                .andExpect(jsonPath("$.data.visitedEarlierToday").value(false));
         // 같은 날 다시 열어도, 다른 친구 전시관을 열어도 이 친구의 날 수는 늘지 않는다.
         get(visitor, "/api/friends/{code}/exhibition", other.code()).andExpect(status().isOk());
         get(visitor, "/api/friends/{code}/exhibition", owner.code())
-                .andExpect(jsonPath("$.data.recentVisitDays").value(1));
+                .andExpect(jsonPath("$.data.recentVisitDays").value(1))
+                // 날 수는 그대로지만 오늘 앞서 왔었다는 것은 알린다 — 도깨비가 같은 날 두 번째 손님을 "처음 온 친구"로 맞지 않게
+                .andExpect(jsonPath("$.data.visitedEarlierToday").value(true));
         // 보상을 받지 않아도 친구 목록에서 오늘 방문한 것으로 나온다. 다만 방문 보상은 아직 받지 않은 상태다.
         get(visitor, "/api/friends")
                 .andExpect(jsonPath("$.data.friends[?(@.friendCode == '%s')].visitedToday".formatted(owner.code()))
@@ -192,6 +196,8 @@ class FriendDailyFlowTest extends FriendApiTestSupport {
         clock.set(NEXT_DAY);
         get(visitor, "/api/friends/{code}/exhibition", owner.code())
                 .andExpect(jsonPath("$.data.recentVisitDays").value(2))
+                // 다음 날 처음 연 것은 앞선 방문이 아니다 (어제 방문은 recentVisitDates 에 있다)
+                .andExpect(jsonPath("$.data.visitedEarlierToday").value(false))
                 // 가까운 날부터, 날 수와 목록 길이가 같다
                 .andExpect(jsonPath("$.data.recentVisitDates.length()").value(2))
                 .andExpect(jsonPath("$.data.recentVisitDates[1]").value("2026-09-12"));

@@ -164,6 +164,9 @@ SPEECH_SAMPLES = [
 expected["_speechSamples"] = [
     {"label": label, "line": line, "want": run.normalize_speech(line, label)} for label, line in SPEECH_SAMPLES
 ]
+# 2026-12-04: 말 이음 고침(fix_line_flow)이 다듬기 흐름 안에서 같은 결과를 내는지
+for line in ["몸이 선명해져서 정말 고마워.", "깨끗하게 닦아주셔서 내 몸이 선명해져 고마워요.", "또 오네, 반가워!", "호호반갑구나", "이번에도 또 와 줘서 고마워!"]:
+    expected["_speechSamples"].append({"label": "반말", "line": line, "want": run.normalize_speech(line, "반말")})
 # 플레이어를 가리키는 2인칭(너·네가·너를·네 덕분에)을 호칭('발굴자' 또는 닉네임)으로 — 조사는 받침에 맞춘다 (2026-11-17)
 CALL_SAMPLES = [
     ("발굴자", "네가 관리해 줘서 고마워. 너를 기다렸어, 너는 최고야!"),
@@ -183,6 +186,7 @@ NO_RECORD_SAMPLES = [
     "오랜만에 보자고 했지.",  # CodeRabbit 리뷰: '보자'는 온전한 꼴만 ("반가워고 했지"가 되지 않게)
     # 2026-11-24: 문장 안의 다른 꼴의 '오랜만'도 고친다 (기기 시험에서 인사 실패의 첫째 원인)
     "드디어 오랜만에 하늘이 나를 찾았네.", "오랜만이라 반가워!", "오랜만인데 잘 지냈어?", "와, 정말 오랜만!", "왔구나! 오랜만이네요.",
+    "왔구나, 오랜만이야, 반갑다", "오랜만이야, 반가워! 기다렸어.",  # 2026-12-04 시험 S22: 이미 있는 뜻의 말은 바꿔 넣지 않는다 (no_record_greeting)
     "오랜만이구나, 기다렸어.", "오랜만에 반가워!", "오랜만에 봤네!", "오랜만이라고 해야겠다.", "오랜만에 보러 왔구나.", "오랫만에 왔네!", "오랜만에야 왔구나.", "오랜만이라 그런지 반가워!",
 ]
 for line in NO_RECORD_SAMPLES:
@@ -285,6 +289,60 @@ FN_SAMPLES = [
     ("ownAlias", "네 향기가 좋아.", ""), ("ownAlias", "그 향기는 연꽃에서 와.", ""), ("ownAlias", "네 향이 은은해.", ""), ("ownAlias", "네 깃털이 반짝여.", ""),
     ("ownAlias", "너의 깃털처럼 고와.", ""), ("ownAlias", "네 향기로운 마음.", ""), ("ownAlias", "향기로운 차야.", ""),
 ]
+# 2026-12-04 Kanana 시험: 자기를 남처럼 부름·말끝 감탄사·묻는 끝말의 '?'·흐려진 안부 할 일의 새 끝말
+FN_SAMPLES += [
+    ("selfAsOther", "살살, 도깨비는 발굴자가 찾아온 마음을 살살 닦아드릴게요.", ""), ("selfAsOther", "괜찮으면 도깨비랑 대화 좀 더 하고 싶어.", ""),
+    ("selfAsOther", "잠깨비가 깨워줄게.", ""), ("selfAsOther", "정령이 깨어났어!", ""), ("selfAsOther", "다른 도깨비가 부러워하겠어.", ""),
+    ("selfAsOther", "도깨비들이랑 놀자!", ""), ("selfAsOther", "도깨비불처럼 반짝여!", ""), ("selfAsOther", "반가워, 발굴자!", ""),
+    ("lateInterjection", "오랜만에 이렇게 꼼꼼히 해줘서 정말 어머!", ""), ("lateInterjection", "정말 우와!", ""), ("lateInterjection", "고마워, 어머!", ""),
+    ("lateInterjection", "어머, 정말 고마워!", ""), ("lateInterjection", "우와, 신나!", ""), ("lateInterjection", "관리해 줘서 고마워 아이고.", ""),
+    ("greetingTail", "킁킁, 왔네! 참새랑 술래잡기 할까?", ""), ("greetingTail", "왔구나, 이렇게 왔니?", ""), ("greetingTail", "반가워, 같이 놀래?", ""),
+    ("greetingTail", "안녕, 반가워?", ""),
+    ("cleanAsk", "살살 닦아 줄래?", ""), ("cleanAsk", "괜찮으면 닦아 줘.", ""), ("cleanAsk", "시간 되면 깨워 주면 좋겠어.", ""), ("cleanAsk", "조심조심 닦아 줄 수 있어?", ""),
+    ("cleanAsk", "이왕이면 마저 닦아 줘.", ""), ("cleanAsk", "깨워 달라고 부탁해.", ""), ("cleanAsk", "시간 되면 깨워 달라고 부탁하는 말을 한다", ""),
+]
+# 2026-12-04 두 번째 점검: 결과와 감사를 '~져서 고마워'로 잇기·"또 오네"·"이번에도 또"·붙은 감탄사 (lineFlow), 유물을 남의 물건처럼 부름 (relicAsOther, arg = "origin|자기 것,…")
+MAPAE = "조선의 마패|몸,갓,불꽃,말 그림,붉은 술,구리 빛,모습"
+INCENSE = "백제 금동대향로|몸,향,연꽃잎,연꽃,리본,모습"
+POMEGRANATE = "고려 청자 석류 모양 연적|몸,석류,석류 씨,꼬리,귀,잎사귀,모습"
+FN_SAMPLES += [
+    ("lineFlow", "몸이 선명해져서 정말 고마워.", ""), ("lineFlow", "저기, 닦아줘서 내 몸이 선명해져 정말 고마워.", ""),
+    ("lineFlow", "깨끗하게 닦아줘서 내 몸이 선명해져 고마워.", ""), ("lineFlow", "관리 덕분에 내 몸이 선명해져서 너무 고마워!", ""),
+    ("lineFlow", "몸이 편안해져서 감사해.", ""), ("lineFlow", "가벼워져서 고맙다!", ""), ("lineFlow", "만져서 고마워", ""), ("lineFlow", "가져 줘서 고마워", ""),
+    ("lineFlow", "몸이 깨끗해져서 너무 기뻐, 오랜만에 관리해줘서 고마워!", ""), ("lineFlow", "닦아 줘서 고마워.", ""),
+    ("lineFlow", "또 오네, 반가워!", ""), ("lineFlow", "다시 오는구나!", ""), ("lineFlow", "이번에도 오는군.", ""), ("lineFlow", "자주 오네", ""), ("lineFlow", "또 오네요", ""),
+    ("lineFlow", "이번에도 또 찾아와 줘서 반갑다!", ""), ("lineFlow", "다시 또 왔네", ""), ("lineFlow", "또 또 왔네", ""), ("lineFlow", "또 와 줘서 고마워", ""),
+    ("lineFlow", "호호반갑구나", ""), ("lineFlow", "끼끼놀자!", ""), ("lineFlow", "호호호, 반가워", ""), ("lineFlow", "우와아 신나", ""), ("lineFlow", "어흠, 반가워", ""),
+    ("relicAsOther", "왔구나, 이렇게 마패를 찾아줘서 반가워.", MAPAE), ("relicAsOther", "왔구나 반갑다, 기다렸어, 마패가 불렀니?", MAPAE),
+    ("relicAsOther", "나는 진짜 암행어사가 지니던 마패다.", MAPAE), ("relicAsOther", "나는 마패에 깃든 정령이야", MAPAE), ("relicAsOther", "내 마패가 반짝여!", MAPAE),
+    ("relicAsOther", "깨끗하게 관리해줘서 고마워, 향로가 한결 더 예뻐졌어!", INCENSE), ("relicAsOther", "금동대향로를 보러 왔구나", INCENSE),
+    ("relicAsOther", "나의 향로는 맑아졌어", INCENSE), ("relicAsOther", "멋진 향로가 될래", INCENSE), ("relicAsOther", "향로처럼 은은해", INCENSE),
+    ("relicAsOther", "석류를 같이 볼래?", POMEGRANATE), ("relicAsOther", "연적이 깨끗해졌어", POMEGRANATE), ("relicAsOther", "연적이었어", POMEGRANATE),
+]
+# 2026-12-04 세 번째 점검: 첫 낱말 앞 글자 떼기 (arg = 첫 낱말), 첫 방문의 '다시·또', 손님 태도 마디 고르기 (arg = first/regular)
+FN_SAMPLES += [
+    ("starterPrefix", "후훨씬 더 신나!", "훨씬"), ("starterPrefix", "우와, 신나!", "와"), ("starterPrefix", "훨씬 더 신나!", "훨씬"), ("starterPrefix", "훨씬나은 하루", "훨씬"),
+    ("starterPrefix", "그덕분에 고마워", "덕분에"), ("starterPrefix", "어서 와!", "어서"), ("starterPrefix", "내몸이 가벼워", "몸이"), ("starterPrefix", "음, 반가워", "음"),
+    ("firstVisit", "옳지, 오늘 다시 찾아와 줘서 반갑다!", ""), ("firstVisit", "천천히 둘러봐, 오늘 다시 찾아줘서 정말 반가워!", ""),
+    ("firstVisit", "반가워, 오늘 다시 찾아와줘서 정말 고마워.", ""), ("firstVisit", "또 왔구나!", ""), ("firstVisit", "다시 와 줘!", ""), ("firstVisit", "또 놀러 와.", ""),
+    ("greetingWord", "왔구나!", ""), ("greetingWord", "어서 와.", ""), ("greetingWord", "환영해", ""), ("greetingWord", "안녕", ""), ("greetingWord", "이렇게", ""),
+    ("greetingWord", "드디어!", ""), ("greetingWord", "어흠.", ""), ("greetingWord", "와!", ""), ("greetingWord", "반갑구나", ""),
+    ("firstVisit", "다시 만나서 반가워", ""), ("firstVisit", "또 오랜만에 왔네", ""), ("firstVisit", "또 들렀구나", ""), ("firstVisit", "다시 보니 좋다", ""),
+]
+for persona in content["personas"].values():
+    for which in ("first", "regular"):
+        FN_SAMPLES.append(("visitorAttitude", persona["toVisitor"], which))
+# 모델이 읽는 상황·기억 글 (2026-12-04 근본 원인): 상대 명사를 주어·목적어 자리에서 뗀다. '주인공'·'집주인'·조사 없는 '주인'은 떼지 않는다 (뒤의 것은 호칭으로)
+for text in ("주인이 아침에 찾아왔다.", "주인이 안부를 물었다. 너는 오래 관리를 받지 못해 흐려졌다. 주인에게 닦아 달라고 부탁한다.",
+             "주인에게 내 자개가 공들인 거라고 자랑했다", "주인과 지난 일을 다시 이야기했다", "주인님께서 관리해 주셨다", "주인의 손이 따뜻했다",
+             "처음 온 친구가 와 있다.", "최근 30일 동안 12번 온 친구가 와 있다.", "주인공과 집주인은 그대로", "오늘의 상대: 주인", "주인이다"):
+    for call in ("발굴자", "도윤", ""):
+        FN_SAMPLES.append(("modelView", text, call))
+for text in ("안부를 물었다. 너는 3일 전 내 자개가 공들인 거라고 자랑했던 일이 떠올랐다.", "안부를 물었다. 너는 2일 전 있었던 일이 떠올랐다: 자개 이야기.",
+             "너는 사흘 전 옻칠 자개 이야기를 들려줬던 일이 떠올랐다.", "안부를 물었다. 너는 오래 관리를 받지 못해 흐려졌다.", "안부를 물었다."):
+    FN_SAMPLES.append(("dropRecall", text, ""))
+for text in ("오랜만에 관리해 주었다.", "오랜만에 관리해 주었다. 너는 아직 흐리다.", "관리해 주었다.", "오랜만에 찾아왔다.", "아주오랜만에 관리해 주었다."):
+    FN_SAMPLES.append(("dropLongGap", text, ""))
 # 새 4종(개굴이·석류동이)의 것 가운데 한 글자 것이 든 목록. C# Program 의 ownShort 와 같다
 OWN_SHORT = ["몸", "모자", "볼", "배", "다리", "석류", "귀", "모습"]
 # 다른 이름이 있는 것(향산이 '향', 봉이 '깃')이 든 목록. C# Program 의 ownAlias 와 같다
@@ -328,6 +386,29 @@ def run_fn(kind, line, arg):
         return run.call_plain(line, arg, 15 + run.LENGTH_TOLERANCE) or ""
     if kind == "selfName":
         return "true" if run.self_name_hit(line, arg) else "false"
+    if kind == "selfAsOther":
+        return run.self_as_other(line) or ""
+    if kind == "lateInterjection":
+        return run.late_interjection(line) or ""
+    if kind == "lineFlow":
+        return run.fix_line_flow(line, "반말")
+    if kind == "greetingWord":
+        return "true" if run.is_greeting_word(line) else "false"
+    if kind == "starterPrefix":
+        return run.fix_starter_prefix(line, arg)
+    if kind == "firstVisit":
+        return run.fix_long_absence(line, "오늘")
+    if kind == "visitorAttitude":
+        return run.visitor_attitude(line, arg == "regular")
+    if kind == "dropLongGap":
+        return run.drop_long_gap(line)
+    if kind == "dropRecall":
+        return run.drop_recall_sentence(line)
+    if kind == "modelView":
+        return run.model_view(line, arg or None)
+    if kind == "relicAsOther":
+        origin, own = arg.split("|")
+        return run.relic_as_other(line, {"origin": origin, "ownThings": own.split(",")}, "greet") or ""
     raise ValueError(kind)
 
 

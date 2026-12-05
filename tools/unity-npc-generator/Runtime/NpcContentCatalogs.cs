@@ -162,6 +162,9 @@ namespace Jamkkaebi.Npc
         /// <summary>행동의 뜻. 프롬프트의 후보 목록에 그대로 싣는다.</summary>
         public string meaning;
 
+        /// <summary>'할 일' 한 줄에 돌려 쓰는 뜻들 (인사 셋). 비면 meaning 을 쓴다. PromptAssembler.TaskMeaning 이 (번호 + 유물 번호)로 고른다.</summary>
+        public List<string> meanings = new List<string>();
+
         /// <summary>Idle / Walking / Positive / Struggle</summary>
         public string animation;
 
