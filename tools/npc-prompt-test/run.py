@@ -580,7 +580,14 @@ def line_rule(args, scene, persona, with_memory=True, variation=0):
     ask = needs_ask(scene)
     if ask:
         chars = min(chars, ASK_LINE_CHARS)  # 모델은 이어지는 부탁 한 문장만 쓴다
-    rule = f"대사: 한국어 반말, {chars}자 이내" + (f", {sentences}문장 이내" if sentences else "") + ("" if chars <= SHORT_LINE_CHARS else "(짧아도 된다)")
+        # 할 일 줄이 보여 주는 부탁 꼴(첫 낱말 + 예시)이 적은 글자 수보다 길면 그 길이까지 적는다 — "시간 되면 닦아 줄 수 있어?"(16자)를 보이며
+        # "12자 이내"라고 해 예시와 제한이 어긋났다 (CodeRabbit 리뷰). 길이 검사는 maxChars 로 하므로 바뀌지 않는다. C# PromptAssembler.LineRule 과 같다
+        example = ask_example(scene, variation) if ask_variant(scene, variation) is not None else None
+        if example:
+            starter = starter_word(scene, variation)
+            chars = max(chars, len((starter + " " if starter else "") + example))
+    # 부탁 문장에는 "(짧아도 된다)"를 적지 않는다 (예전처럼 — 위에서 15자를 넘어도)
+    rule = f"대사: 한국어 반말, {chars}자 이내" + (f", {sentences}문장 이내" if sentences else "") + ("" if ask or chars <= SHORT_LINE_CHARS else "(짧아도 된다)")
     # 첫 낱말을 줄 바로 옆에서 다시 말해 준다: 시스템 규칙과 '첫 낱말' 줄만으로는 모델이 따르지 않아 감사가 "관리해 줘서 고마워"로 거듭 같았다(S07·S09·S13·S25 반복).
     # 15자 이하(탭 인사·손님 관람)는 첫 낱말에서 멈추지 않게 "이어 말한다"고 적는다 ("기다렸어"·"안녕"만 낸 대사가 인사말뿐으로 걸렸다). "마음을 전하는 한 문장"은
     # "반가워서 불렀어"·"반가워서 뛰어나왔어"처럼 '반가워서 ~'로 잇게 해서 뺐다 (2026-11-17 19:43 시험 S22)
@@ -757,16 +764,20 @@ def ask_task(scene, variation):
     """흐려진 안부의 '할 일' 줄. 재봉인은 깨워 달라고, 흐려짐은 닦아 달라고 이어 부탁한다."""
     if ask_variant(scene, variation) is None:
         return None
-    verb = "깨워" if clarity_of(fact_of(scene, "clarity")) == "재봉인" else "마저 닦아" if partly_restored_ask(scene) else "닦아"
     # 2026-12-04 시험: "이어서 깨워 달라고 부탁하는 말을 한다"(남의 말을 옮기는 꼴)를 읽은 모델이 그 줄을 그대로 옮겼다("깨워 달라고 부탁해.", "시간 되면 깨워 달라고 부탁하는 말을 한다").
     # 부탁을 받는 쪽으로 읽고 "닦아줄게"·"닦아드릴게요"처럼 거꾸로 말하기도 했다. 흐려진 안부 20건 중 19건이 출력 검사(is_clean_ask)를 못 넘어 코드가 부탁을 채웠다.
     # 상대에게 직접 하는 말의 꼴을 보여 준다. 한 꼴만 보이면('나를 깨워 줄래?') 20건 모두 그 끝말이었다 — 요청 번호로 끝말을 돌린다(첫 낱말과 같은 번호).
     # 꼴은 모두 is_clean_ask 가 받는 것이다. C# PromptAssembler.AskTask 와 같다
-    ending = ASK_TASK_ENDINGS[(variation + scene["relicId"]) % len(ASK_TASK_ENDINGS)]
-    return f"첫 낱말에 이어, '{verb} {ending}'처럼 직접 부탁한다"  # 2026-12-04: '상대에게'를 뺐다 — 모델은 상대를 가리키는 3인칭 구절을 옮긴다("최근 이 상대와 있었던 일" 14건). model_view 와 같은 까닭
+    return f"첫 낱말에 이어, '{ask_example(scene, variation)}'처럼 직접 부탁한다"  # 2026-12-04: '상대에게'를 뺐다 — 모델은 상대를 가리키는 3인칭 구절을 옮긴다("최근 이 상대와 있었던 일" 14건). model_view 와 같은 까닭
 
 
 ASK_TASK_ENDINGS = ("줄래?", "줘.", "주면 좋겠어.", "줄 수 있어?")
+
+
+def ask_example(scene, variation):
+    """할 일 줄이 보여 주는 부탁 꼴 ('닦아 줄래?'). 끝말은 요청 번호로 돌린다. C# PromptAssembler.AskExample 과 같다."""
+    verb = "깨워" if clarity_of(fact_of(scene, "clarity")) == "재봉인" else "마저 닦아" if partly_restored_ask(scene) else "닦아"
+    return verb + " " + ASK_TASK_ENDINGS[(variation + scene["relicId"]) % len(ASK_TASK_ENDINGS)]
 
 
 # (이전 기록) 흐려진 안부는 사실을 하나만 말하게 한다 (2026-11-17 20:39 시험 뒤). "마지막 관리가 9일 전이었어. 닦아 줄래?"에 "흐려져서"까지 넣으면("흐려진 몸이지만, 마지막 관리가 9일 전이라
@@ -1155,7 +1166,7 @@ def sentence_ends(line):
         ellipsis = j - i >= 2 and set(line[i:j]) == {"."}
         while j < len(line) and line[j] in SENTENCE_CLOSE:
             j += 1
-        if not ellipsis and (j == len(line) or line[j].isspace()) and sum(1 for c in line[:j] if c in QUOTE_CHARS) % 2 == 0:
+        if not ellipsis and (j == len(line) or line[j].isspace()) and not quote_open(line[:j]):
             ends.append(j)
         i = j
     return ends
@@ -1186,6 +1197,22 @@ LENGTH_TOLERANCE = 5
 CLAUSE_MIN_CHARS = 5  # 쉼표로 자른 앞 마디의 최소 글자 수 (부호·띄어쓰기를 뺀 글자). C# NpcOutputValidator.ClauseMinChars
 FINAL_ENDINGS = "어아야워여요죠네군지까다래자"
 QUOTE_CHARS = "'" + chr(34) + "“”‘’"
+QUOTE_PAIRS = {"”": "“", "’": "‘"}  # 닫는 따옴표 → 여는 따옴표
+
+
+def quote_open(text):
+    """따옴표가 열린 채인지. 짝이 있는 따옴표(“” ‘’)는 여는 것과 닫는 것을 따로 세고, 곧은 따옴표(" ')는 나올 때마다 열고 닫는다.
+    예전에는 따옴표 수가 짝수면 닫힌 것으로 보아 "“친구가 ‘와!"(둘 다 열림)를 문장 끝으로 잘랐다 (CodeRabbit 리뷰). C# NpcLineChecks.QuoteOpen 과 같다"""
+    depth = {"“": 0, "‘": 0}
+    straight = {chr(34): False, "'": False}
+    for c in text:
+        if c in depth:
+            depth[c] += 1
+        elif c in QUOTE_PAIRS:
+            depth[QUOTE_PAIRS[c]] = max(0, depth[QUOTE_PAIRS[c]] - 1)
+        elif c in straight:
+            straight[c] = not straight[c]
+    return any(depth.values()) or any(straight.values())
 
 
 def fit_clause(line, limit):
@@ -1198,9 +1225,9 @@ def fit_clause(line, limit):
         if line[i] not in ",，":
             continue
         piece = line[:i].rstrip()
-        if not piece or len(piece) > limit:
+        if not piece or len(piece) + 1 > limit:  # 끝 부호 한 글자를 붙이므로 그 자리를 남긴다 — 예전에는 한 글자 넘쳐 게임의 FitShown 이 멈추지 않았다 (CodeRabbit 리뷰)
             continue
-        if sum(1 for c in piece if c in QUOTE_CHARS) % 2:
+        if quote_open(piece):
             continue  # 따옴표가 열린 채 끊긴 마디는 지문("인사하며 '오늘은 …")이다
         if sum(1 for c in piece if c.isalnum()) >= CLAUSE_MIN_CHARS and piece[-1] in FINAL_ENDINGS:
             # 끝 부호를 붙인다: 버린 뒤 마디의 첫 끝 부호, 없으면 '.' (2026-12-04 23:59 시험: "자주 와줘서 고마워"·"자주 찾아와줘서 정말 고마워"가 부호 없이 띄워졌다)
@@ -1685,7 +1712,8 @@ def refit_particle(noun, tail):
                 return b + tail[len(a):]
         if tail == "이":
             return "가"
-        if tail.startswith("이"):
+        # '이자'(손님이자 → 친구이자)는 받침이 없어도 '이'를 빼지 않는다 — 빼면 "친구자"가 된다 (CodeRabbit 리뷰)
+        if tail.startswith("이") and not tail.startswith("이자"):
             return tail[1:]
         for a, b in VOWEL_SINGLE_FIXES:
             if tail.startswith(a):
@@ -2313,6 +2341,10 @@ def normalize_speech(line, label, name=None, own_things=None, nickname=None, vis
     # "덕분에, 관리해 줘서 고마워."처럼 첫 낱말 뒤에 쉼표를 찍으면 어색하다 (첫 낱말을 정해 준 뒤 생겼다)
     line = collapse_double_verb(fix_starter_adverb(STARTER_COMMA_RE.sub(r"\1 ", strip_trailing_interjection(drop_repeated_word(drop_repeated_lead(guest_to_friend(strip_address(fix_care_giver(fix_story_teller(fix_line_flow(fix_thanks_overlap(fix_typos(_apply_speech(line, label))), label))), name)))))), call_name))
     line = drop_player_reference(player_pronouns_to_name(unify_player_call(fix_statement_question(line), call_name, nickname), call_name), call_name)
+    # 말 이음 고침(fix_line_flow)이 "또 오네"를 "또 왔네"로 바꾼 뒤에도 기록 고침을 한 번 더 한다 — 첫 방문·기록 없는 인사에 "또 왔네"가 남아
+    # 기록 검사가 거르고 다시 만들었다 (CodeRabbit 리뷰). 아까도 온 손님("오늘(아까도 왔다)")의 '또'와 "또 놀러 와!"(앞날)는 예전처럼 둔다
+    line = fix_no_record(line, no_record_variant) if no_record else line
+    line = fix_long_absence(line, visit_days)
     # 말줄임을 합치면 '?'가 어미 바로 뒤로 온다 ("기분이 좋구나...?"→"기분이 좋구나?"). 이때 평서 어미의 '?'를 한 번 더 고친다 (CodeRabbit 리뷰)
     # 말끝의 "…, 도윤이!"는 부르는 말 "도윤아!"로 고친 뒤에 본다 ("반갑다, 도윤이?" → "반갑다, 도윤아.")
     return fix_statement_question(fix_name_vocative(collapse_punctuation(line), call_name))
@@ -3145,14 +3177,13 @@ def role_swap(line, persona):
     similes = set(SIMILE_RE.findall(traits))
     for clause in re.split("[,.!?…~]", line or ""):
         core = SPACE_RE.sub("", clause)
-        m = BENEFACTIVE_RE.search(core)
-        if not m:
-            continue
-        before = core[:m.start()]
-        copied_verb = any(before[i:e] in traits for e in (len(before), len(before) - 1) for i in range(0, e - ROLE_SWAP_MIN + 1))
-        acted = ROLE_SWAP_VERB_RE.search(clause)
-        copied_act = acted is not None and len(acted.group(1)) >= 2 and acted.group(1) in traits and not acted.group(1).startswith(CARE_ACTS)
-        if copied_verb or copied_act or any(simile in before for simile in similes):
+        # 한 마디의 '~해 줘서'를 모두 본다 — "닦아 준 뒤 쿠키도 구워 줘서"는 앞의 '닦아 준'(관리)에서 멈춰 뒤의 '구워 줘서'를 놓쳤다 (CodeRabbit 리뷰)
+        for m in BENEFACTIVE_RE.finditer(core):
+            before = core[:m.start()]
+            copied_verb = any(before[i:e] in traits for e in (len(before), len(before) - 1) for i in range(0, e - ROLE_SWAP_MIN + 1))
+            if copied_verb or any(simile in before for simile in similes):
+                return clause.strip()
+        if any(len(a.group(1)) >= 2 and a.group(1) in traits and not a.group(1).startswith(CARE_ACTS) for a in ROLE_SWAP_VERB_RE.finditer(clause)):
             return clause.strip()
     return None
 
@@ -3163,6 +3194,8 @@ def role_swap(line, persona):
 # C# NpcLineChecks.DirtyAfterCare 와 같다
 DIRTY_STATE_RE = re.compile("(?:흙|먼지|진흙|때|얼룩)투성이(?:가|도|지만|라도|여도|이어도|야|이야|인|이지)")
 CLEANING_RE = re.compile("닦|털어|털었|씻|치워|관리")
+# 더러운 꼴을 부정한 말("이젠 흙투성이가 아니야!")은 깨끗해졌다는 말이라 둔다 (CodeRabbit 리뷰). "아직 흙투성이야!"는 거른다
+DIRTY_DENIED_RE = re.compile("^[ \t]?(?:아니|아냐|안[ \t]?(?:돼|되|됐|묻)|않)")
 
 
 def dirty_after_care(line, action):
@@ -3170,7 +3203,7 @@ def dirty_after_care(line, action):
         return None
     for found in DIRTY_STATE_RE.finditer(line or ""):
         rest = re.split("[,.!?…~]", line[found.end():], maxsplit=1)[0]
-        if not CLEANING_RE.search(rest):
+        if not CLEANING_RE.search(rest) and not DIRTY_DENIED_RE.search(rest):
             return found.group(0)
     return None
 

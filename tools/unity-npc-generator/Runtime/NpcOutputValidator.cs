@@ -1034,7 +1034,8 @@ namespace Jamkkaebi.Npc
                     continue;
                 }
                 string piece = line.Substring(0, i).TrimEnd();
-                if (piece.Length == 0 || piece.Length > limit)
+                // 끝 부호 한 글자를 붙이므로 그 자리를 남긴다 — 예전에는 제한과 길이가 같은 마디에 부호를 붙여 한 글자 넘쳤고, FitShown 이 같은 마디를 되풀이해 멈추지 않았다 (CodeRabbit 리뷰)
+                if (piece.Length == 0 || piece.Length + 1 > limit)
                 {
                     continue;
                 }
@@ -1043,12 +1044,7 @@ namespace Jamkkaebi.Npc
                 {
                     core += char.IsLetterOrDigit(c) ? 1 : 0;
                 }
-                int quotes = 0;
-                foreach (char c in piece)
-                {
-                    quotes += QuoteChars.IndexOf(c) >= 0 ? 1 : 0;
-                }
-                if (quotes % 2 == 1)
+                if (NpcLineChecks.QuoteOpen(piece, piece.Length))
                 {
                     continue; // 따옴표가 열린 채 끊긴 마디는 지문("인사하며 '오늘은 …")이다
                 }

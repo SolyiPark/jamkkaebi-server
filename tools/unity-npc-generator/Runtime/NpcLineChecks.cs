@@ -426,7 +426,8 @@ namespace Jamkkaebi.Npc
                 {
                     return "가";
                 }
-                if (tail[0] == '이')
+                // '이자'(손님이자 → 친구이자)는 받침이 없어도 '이'를 빼지 않는다 — 빼면 "친구자"가 된다 (CodeRabbit 리뷰). run.py 와 같다
+                if (tail[0] == '이' && !tail.StartsWith("이자", StringComparison.Ordinal))
                 {
                     return tail.Substring(1);
                 }
@@ -2465,6 +2466,13 @@ namespace Jamkkaebi.Npc
             // 말투 어미를 고치다 새로 생긴 이름("향산이예요"→"향산이야")을 한 번 더 지운다
             // "덕분에, 관리해 줘서 고마워."처럼 첫 낱말 뒤에 쉼표를 찍으면 어색하다 (첫 낱말을 정해 준 뒤 생겼다)
             line = DropPlayerReference(PlayerPronounsToName(UnifyPlayerCall(FixStatementQuestion(CollapseDoubleVerb(FixStarterAdverb(StarterComma.Replace(StripTrailingInterjection(DropRepeatedWord(DropRepeatedLead(GuestToFriend(StripAddress(FixCareGiver(FixStoryTeller(FixLineFlow(FixThanksOverlap(FixTypos(ApplySpeech(line, label))), label))), name))))), "$1 "), addressName))), addressName, nickname), addressName), addressName);
+            // 말 이음 고침(FixLineFlow)이 "또 오네"를 "또 왔네"로 바꾼 뒤에도 기록 고침을 한 번 더 한다 — 첫 방문·기록 없는 인사에 "또 왔네"가 남아
+            // 기록 검사가 거르고 다시 만들었다 (CodeRabbit 리뷰). 아까도 온 손님의 '또'와 "또 놀러 와!"(앞날)는 예전처럼 둔다. run.py 와 같다
+            if (noRecord)
+            {
+                line = FixNoRecord(line, noRecordVariant);
+            }
+            line = FixLongAbsence(line, visitDays);
             // 말줄임을 합치면 '?'가 어미 바로 뒤로 온다 ("기분이 좋구나...?"→"기분이 좋구나?"). 이때 평서 어미의 '?'를 한 번 더 고친다 (CodeRabbit 리뷰)
             // 말끝의 "…, 도윤이!"는 부르는 말 "도윤아!"로 고친 뒤에 본다
             return FixStatementQuestion(FixNameVocative(CollapsePunctuation(line), addressName));
@@ -2958,6 +2966,8 @@ namespace Jamkkaebi.Npc
         /// </summary>
         private static readonly Regex DirtyState = new Regex("(?:흙|먼지|진흙|때|얼룩)투성이(?:가|도|지만|라도|여도|이어도|야|이야|인|이지)", RegexOptions.CultureInvariant);
         private static readonly Regex Cleaning = new Regex("닦|털어|털었|씻|치워|관리", RegexOptions.CultureInvariant);
+        // 더러운 꼴을 부정한 말("이젠 흙투성이가 아니야!")은 깨끗해졌다는 말이라 둔다 (CodeRabbit 리뷰). "아직 흙투성이야!"는 거른다. run.py 의 DIRTY_DENIED_RE 와 같다
+        private static readonly Regex DirtyDenied = new Regex("^[ \\t]?(?:아니|아냐|안[ \\t]?(?:돼|되|됐|묻)|않)", RegexOptions.CultureInvariant);
 
         /// <summary>
         /// 관리받은 직후에 내 몸이 더럽다고 한 말('흙투성이가'), 없으면 null. "덕분에 흙투성이가 돼도 신나"·"흙투성이지만 기분이 너무 좋아"(2026-12-05 13:20 시험 S33 #1·#2) —
@@ -2978,7 +2988,7 @@ namespace Jamkkaebi.Npc
                 {
                     rest = rest.Substring(0, end.Index);
                 }
-                if (!Cleaning.IsMatch(rest))
+                if (!Cleaning.IsMatch(rest) && !DirtyDenied.IsMatch(rest))
                 {
                     return found.Value;
                 }
@@ -3004,30 +3014,31 @@ namespace Jamkkaebi.Npc
             foreach (string clause in Regex.Split(line, "[,.!?…~]"))
             {
                 string core = Regex.Replace(clause, "\\s", "");
-                Match m = Benefactive.Match(core);
-                if (!m.Success)
-                {
-                    continue;
-                }
-                string before = core.Substring(0, m.Index);
                 bool copied = false;
-                foreach (int end in new[] { before.Length, before.Length - 1 })
+                // 한 마디의 '~해 줘서'를 모두 본다 — "닦아 준 뒤 쿠키도 구워 줘서"는 앞의 '닦아 준'(관리)에서 멈춰 뒤의 '구워 줘서'를 놓쳤다 (CodeRabbit 리뷰). run.py 와 같다
+                foreach (Match m in Benefactive.Matches(core))
                 {
-                    for (int i = 0; i + RoleSwapMin <= end && !copied; i++)
+                    string before = core.Substring(0, m.Index);
+                    foreach (int end in new[] { before.Length, before.Length - 1 })
                     {
-                        copied = traits.Contains(before.Substring(i, end - i));
+                        for (int i = 0; i + RoleSwapMin <= end && !copied; i++)
+                        {
+                            copied = traits.Contains(before.Substring(i, end - i));
+                        }
                     }
-                }
-                foreach (string simile in similes)
-                {
-                    copied = copied || before.Contains(simile);
+                    foreach (string simile in similes)
+                    {
+                        copied = copied || before.Contains(simile);
+                    }
                 }
                 // ③ '~해 줘서' 바로 앞의 움직임말이 성격 글에 그대로 있는 말 ("내 쿠키 맛있게 구워줘서" — 거북이 "쿠키 구워 나눠 주기", 2026-12-05 11:12 시험 S28 #2).
                 // 관리하는 움직임은 뺀다. run.py 의 ROLE_SWAP_VERB_RE 와 같다
-                Match acted = RoleSwapVerb.Match(clause);
-                if (acted.Success && acted.Groups[1].Value.Length >= 2 && traits.Contains(acted.Groups[1].Value) && !StartsWithAny(acted.Groups[1].Value, CareActs))
+                foreach (Match acted in RoleSwapVerb.Matches(clause))
                 {
-                    copied = true;
+                    if (acted.Groups[1].Value.Length >= 2 && traits.Contains(acted.Groups[1].Value) && !StartsWithAny(acted.Groups[1].Value, CareActs))
+                    {
+                        copied = true;
+                    }
                 }
                 if (copied)
                 {
@@ -3465,14 +3476,27 @@ namespace Jamkkaebi.Npc
         }
 
         // 문장이 끝나는 자리(끝 글자 다음 위치)들. NpcOutputValidator 도 이것을 쓴다 (둘이 따로 있던 것을 하나로 — 따옴표 규칙을 한쪽에만 고치는 일이 없게)
-        private static int QuotesBefore(string line, int end)
+        /// <summary>
+        /// line[0..end) 에서 따옴표가 열린 채인지. 짝이 있는 따옴표(“” ‘’)는 여는 것과 닫는 것을 따로 세고, 곧은 따옴표(" ')는 나올 때마다 열고 닫는다.
+        /// 예전에는 따옴표 수가 짝수면 닫힌 것으로 보아 "“친구가 ‘와!"(둘 다 열림)를 문장 끝으로 잘랐다 (CodeRabbit 리뷰). run.py 의 quote_open 과 같다.
+        /// </summary>
+        internal static bool QuoteOpen(string line, int end)
         {
-            int quotes = 0;
+            int doubleCurly = 0, singleCurly = 0;
+            bool doubleStraight = false, singleStraight = false;
             for (int k = 0; k < end; k++)
             {
-                quotes += "\"“”'‘’".IndexOf(line[k]) >= 0 ? 1 : 0;
+                switch (line[k])
+                {
+                    case '“': doubleCurly++; break;
+                    case '”': doubleCurly = Math.Max(0, doubleCurly - 1); break;
+                    case '‘': singleCurly++; break;
+                    case '’': singleCurly = Math.Max(0, singleCurly - 1); break;
+                    case '"': doubleStraight = !doubleStraight; break;
+                    case '\'': singleStraight = !singleStraight; break;
+                }
             }
-            return quotes;
+            return doubleCurly > 0 || singleCurly > 0 || doubleStraight || singleStraight;
         }
 
         internal static List<int> SentenceEnds(string line)
@@ -3499,7 +3523,7 @@ namespace Jamkkaebi.Npc
                     j++;
                 }
                 // 따옴표가 열린 채인 자리는 문장 끝이 아니다 ("보여주며, '와! 진짜…"를 "'와!"에서 잘랐다, 2026-12-04 19:58 시험 S33 #2). run.py sentence_ends 와 같다
-                if (!ellipsis && (j == line.Length || char.IsWhiteSpace(line[j])) && QuotesBefore(line, j) % 2 == 0)
+                if (!ellipsis && (j == line.Length || char.IsWhiteSpace(line[j])) && !QuoteOpen(line, j))
                 {
                     ends.Add(j);
                 }

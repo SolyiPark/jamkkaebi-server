@@ -118,6 +118,7 @@ public static class Program
         CheckReview1205b(personas, forbidden);
         CheckReview1205c(personas, forbidden);
         CheckReview1205d(personas, forbidden);
+        CheckReview1205e(personas, forbidden, actions);
         if (args.Length > 3 && args[3] == "--live-store")
         {
             int liveRepeat;
@@ -8882,15 +8883,19 @@ public static class Program
         Check(NpcLineChecks.FixStarterPrefix("우와, 신나!", "와") == "우와, 신나!" && NpcLineChecks.FixStarterPrefix("훨씬 더 신나!", "훨씬") == "훨씬 더 신나!"
                 && NpcLineChecks.FixStarterPrefix("훨씬나은 하루", "훨씬") == "훨씬나은 하루", "첫 낱말이 한 글자이거나 이미 맨 앞이면 둠");
         ReactionRequest care3 = Request(3, InteractionMode.Owner, NpcInputs.Care, NpcActions.ThankJoyful, NpcActions.ThankCalm);
-        for (int v = 0; v < 6; v++)
+        // 개굴이 정화 첫 낱말에서 '훨씬'이 빠져 예전 조건(Starter == "훨씬")은 돌지 않았다 — 지금 있는 '고마워'로 보고, 그 첫 낱말이 실제로 골리는지도 본다 (CodeRabbit 리뷰)
+        bool prefixPicked = false;
+        for (int v = 0; v < 6 && !prefixPicked; v++)
         {
             care3.Variation = v;
-            if (PromptAssembler.Starter(care3) == "훨씬")
+            if (PromptAssembler.Starter(care3) == "고마워")
             {
-                OutputCheck prefixed = validator.Check(Out("thank_joyful", "player", "후훨씬 더 신나!"), care3);
-                Check(prefixed.Problem == OutputProblem.None && prefixed.Line == "훨씬 더 신나!", "검사에서도 첫 낱말 앞 글자를 떼고 통과 ← " + prefixed.Problem + " " + prefixed.Line);
+                prefixPicked = true;
+                OutputCheck prefixed = validator.Check(Out("thank_joyful", "player", "후고마워, 정말 개운해!"), care3);
+                Check(prefixed.Problem == OutputProblem.None && prefixed.Line == "고마워, 정말 개운해!", "검사에서도 첫 낱말 앞 글자를 떼고 통과 ← " + prefixed.Problem + " " + prefixed.Line);
             }
         }
+        Check(prefixPicked, "개굴이 정화 요청 번호 여섯 가운데 첫 낱말 '고마워'를 고르는 번호가 있음");
 
         // 12) (네 번째 점검 — 근본 원인) 같은 오류가 다듬기를 늘려도 되풀이된 까닭은 프롬프트에 있었다:
         //   ① 모델이 읽는 글이 상대를 3인칭 명사로 적었다 — "발굴자가 아침에 찾아왔다", "3일 전 도윤에게 …", "처음 온 친구가 와 있다", "상대에게 …".
@@ -9086,7 +9091,8 @@ public static class Program
             }
         }
         // 단골 첫 낱말에 이미 '또·다시·자주·이번에도'가 있다 — 뜻에 또 넣으면 "이번에도 또 와 줘서"가 된다
-        foreach (string meaning in actions.Find(NpcActions.WanderRecall).meanings)
+        var recallAction = actions.Find(NpcActions.WanderRecall); // 없으면 위의 진단(problems)이 남는다 — 여기서 멈추지 않는다 (CodeRabbit 리뷰)
+        foreach (string meaning in recallAction != null && recallAction.meanings != null ? recallAction.meanings : new List<string>())
         {
             if (System.Text.RegularExpressions.Regex.IsMatch(meaning, "(?<![가-힣])(또|다시|자주|이번에도)(?![가-힣])"))
             {
@@ -9496,7 +9502,7 @@ public static class Program
                 "가운데 감탄사를 앞으로 옮김 ← " + NpcLineChecks.MoveMidInterjection("또 찾아줘서 어흠, 정말 반가워!") + " / " + NpcLineChecks.MoveMidInterjection("어흠, 또 와 줘서 어흠, 반가워!"));
         ReactionRequest tap8 = Request(8, InteractionMode.Owner, NpcInputs.Tap, NpcActions.Greet);
         OutputCheck mid = validator.Check(Out("greet", "player", "또 찾아줘서 어흠, 정말 반가워!"), tap8);
-        Check(!mid.Line.Contains("줘서 어흠"), "검사기가 가운데 감탄사를 옮김 ← " + mid.Line + " (" + mid.Problem + ")");
+        Check(mid.Problem == OutputProblem.None && mid.Line == "어흠, 또 찾아줘서 정말 반가워!", "검사기가 가운데 감탄사를 옮겨 띄움 ← " + mid.Line + " (" + mid.Problem + " " + mid.Detail + ")");
 
         // 35) 인사의 '무사히'는 지우고, 와 있는 일의 '오늘도'는 '오늘은'이 아니라 '오늘'로
         Check(NpcLineChecks.FixGreetingTail("안녕, 오늘도 무사히 왔구나.") == "안녕, 오늘도 왔구나." && NpcLineChecks.GreetingProbe("무사히!", NpcActions.Greet) == "무사히"
@@ -9556,8 +9562,74 @@ public static class Program
         Check(guest.Problem == OutputProblem.Forbidden && guest.Detail.Contains("손님"),
                 "검사기가 주인 장면의 '손님'을 거름 ← " + guest.Line + " (" + guest.Problem + " " + guest.Detail + ")");
         OutputCheck visitGuest = validator.Check(Out("wander_greet", "player", "어서 와, 손님이 와서 반가워!"), visit1);
-        Check(!visitGuest.Line.Contains("손님") && !(visitGuest.Detail ?? "").Contains("손님"),
+        Check(visitGuest.Problem == OutputProblem.None && visitGuest.Line == "어서 와, 친구가 와서 반가워!",
                 "손님 장면의 '손님'은 예전처럼 '친구'로 ← " + visitGuest.Line + " (" + visitGuest.Problem + " " + visitGuest.Detail + ")");
+    }
+
+    // CodeRabbit 리뷰 (2026-12-05): 조사 '이자'·흙투성이 부정·첫 방문의 '또 왔네'·한 마디의 여러 '~해 줘서'·짝이 있는 따옴표·마디 끝 부호 자리·부탁 예시와 글자 수
+    private static void CheckReview1205e(PersonaCatalog personas, ForbiddenCatalog forbidden, ActionCatalog actions)
+    {
+        Console.WriteLine("=== CodeRabbit 리뷰 (이자·흙투성이 부정·첫 방문 또·여러 줘서·따옴표·마디 부호·부탁 예시) ===");
+
+        // 42) '손님이자'는 '친구이자'로 ('이'를 빼면 "친구자"). '손님이라니'는 예전처럼 '친구라니'
+        Check(NpcLineChecks.GuestToFriend("손님이자 소중한 벗이야.") == "친구이자 소중한 벗이야." && NpcLineChecks.GuestToFriend("손님이라니 반가워") == "친구라니 반가워",
+                "'이자'는 '이'를 남김 ← " + NpcLineChecks.GuestToFriend("손님이자 소중한 벗이야.") + " / " + NpcLineChecks.GuestToFriend("손님이라니 반가워"));
+
+        // 43) 흙투성이를 부정한 말은 거르지 않는다
+        Check(NpcLineChecks.DirtyAfterCare("고마워, 이젠 흙투성이가 아니야!", NpcActions.ThankJoyful) == null
+                && NpcLineChecks.DirtyAfterCare("아직 흙투성이야!", NpcActions.ThankJoyful) == "흙투성이야",
+                "흙투성이 부정은 둠, '아직 흙투성이야'는 거름");
+
+        // 44) 말 이음 고침이 "또 오네"를 "또 왔네"로 바꾼 뒤에도 첫 방문·기록 없음의 '또'를 지운다 (아까도 온 손님과 "또 놀러 와!"는 둔다)
+        string firstVisit = NpcLineChecks.NormalizeSpeech("또 오네, 반가워!", "반말", null, null, null, "오늘");
+        string noRecordAgain = NpcLineChecks.NormalizeSpeech("또 오네, 반가워!", "반말", null, null, null, null, null, true);
+        Check(firstVisit == "왔네, 반가워!" && noRecordAgain == "왔네, 반가워!"
+                && NpcLineChecks.NormalizeSpeech("또 오네, 반가워!", "반말", null, null, null, "오늘(아까도 왔다)") == "또 왔네, 반가워!"
+                && NpcLineChecks.NormalizeSpeech("또 놀러 와!", "반말", null, null, null, "오늘") == "또 놀러 와!",
+                "첫 방문·기록 없음의 '또 왔네'를 고침 ← " + firstVisit + " / " + noRecordAgain);
+
+        // 45) 한 마디의 '~해 줘서'를 모두 본다 ("닦아 준 뒤 쿠키도 구워 줘서" — 관리 '닦아 준'에서 멈추지 않는다)
+        Persona turtle = personas.Find(1);
+        Check(NpcLineChecks.RoleSwap("닦아 준 뒤 쿠키도 구워 줘서 고마워.", turtle) != null && NpcLineChecks.RoleSwap("깨끗하게 닦아 줘서 고마워.", turtle) == null,
+                "뒤의 '구워 줘서'도 거름 ← " + NpcLineChecks.RoleSwap("닦아 준 뒤 쿠키도 구워 줘서 고마워.", turtle));
+
+        // 46) 짝이 있는 따옴표는 여는 것과 닫는 것을 따로 센다 ("“친구가 ‘와!"는 둘 다 열려 문장 끝이 아니다)
+        Check(NpcOutputValidator.FitSentences("기뻐서 “친구가 ‘와! 정말 멋져’라고 했어”라는 말을 들었어.", 15, false) == null
+                && NpcOutputValidator.FitSentences("“와!” 하고 웃었어. 정말이야", 12, false) == "“와!” 하고 웃었어.",
+                "열린 따옴표 안의 부호에서 자르지 않음 ← " + NpcOutputValidator.FitSentences("기뻐서 “친구가 ‘와! 정말 멋져’라고 했어”라는 말을 들었어.", 15, false));
+
+        // 47) 쉼표 앞 마디에 끝 부호를 붙이므로 그 자리를 남긴다 (제한과 길이가 같은 마디는 쓰지 않는다)
+        string clause = NpcOutputValidator.FitSentences("자주 찾아와줘서 정말 고마워, 오늘도 기분 좋게 구경해 줘서 너무 신나!", 15, false);
+        Check(clause == null && NpcOutputValidator.FitSentences("자주 찾아와줘서 정말 고마워, 오늘도 기분 좋게 구경해 줘서 너무 신나!", 16, false) == "자주 찾아와줘서 정말 고마워!",
+                "마디 끝 부호까지 제한 안 ← " + clause);
+
+        // 48) 부탁 예시(첫 낱말 + '닦아 줄 수 있어?')가 대사 줄의 글자 수보다 길지 않다 — 모든 도깨비·번호·흐려짐·재봉인
+        var assembler = new PromptAssembler(personas, actions);
+        var builder = new NpcContextBuilder(personas);
+        var longer = new List<string>();
+        foreach (Persona persona in personas.personas)
+        {
+            foreach (string clarity in new[] { "FADED", "RESEALED" })
+            {
+                ReactionRequest ask = builder.Build(Owner(persona.relicId, NpcInputs.AskStatus, clarity, clarity == "FADED" ? 9 : 16)).Request;
+                for (int v = 0; v < 6; v++)
+                {
+                    ask.Variation = v;
+                    if (PromptAssembler.AskVariant(ask) == null)
+                    {
+                        continue;
+                    }
+                    string starter = PromptAssembler.Starter(ask);
+                    string example = (string.IsNullOrEmpty(starter) ? "" : starter + " ") + PromptAssembler.AskExample(ask);
+                    var said = System.Text.RegularExpressions.Regex.Match(assembler.Build(ask).User, "대사: 한국어 반말, ([0-9]+)자 이내");
+                    if (!said.Success || int.Parse(said.Groups[1].Value) < example.Length || assembler.Build(ask).User.Contains("(짧아도 된다)"))
+                    {
+                        longer.Add(persona.relicId + "/" + clarity + "/" + v + ": '" + example + "' " + (said.Success ? said.Groups[1].Value : "?") + "자");
+                    }
+                }
+            }
+        }
+        Check(longer.Count == 0, "부탁 예시가 대사 줄 글자 수 안 ← " + string.Join(" / ", longer.Take(3).ToArray()));
     }
 
     private static NpcContextInput morning0()

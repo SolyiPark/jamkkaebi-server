@@ -855,9 +855,14 @@ namespace Jamkkaebi.Npc
             // 2026-12-04 시험: "이어서 깨워 달라고 부탁하는 말을 한다"(남의 말을 옮기는 꼴)를 읽은 모델이 그 줄을 그대로 옮겼다("깨워 달라고 부탁해.", "시간 되면 깨워 달라고 부탁하는 말을 한다").
             // 부탁을 받는 쪽으로 읽고 "닦아줄게"·"닦아드릴게요"처럼 거꾸로 말하기도 했다. 흐려진 안부 20건 중 19건이 출력 검사(IsCleanAsk)를 못 넘어 코드가 부탁을 채웠다.
             // 상대에게 직접 하는 말의 꼴을 보여 준다. 한 꼴만 보이면 모든 부탁이 그 끝말이어서, 요청 번호로 끝말을 돌린다(첫 낱말과 같은 번호). 꼴은 모두 IsCleanAsk 가 받는다. run.py 의 ask_task 와 같다
+            return "첫 낱말에 이어, '" + AskExample(request) + "'처럼 직접 부탁한다"; // 2026-12-04: '상대에게'를 뺐다 — 모델은 상대를 가리키는 3인칭 구절을 옮긴다 (NpcLineChecks.ModelView 와 같은 까닭)
+        }
+
+        /// <summary>할 일 줄이 보여 주는 부탁 꼴 ('닦아 줄래?'). 끝말은 요청 번호로 돌린다. run.py 의 ask_example 과 같다.</summary>
+        public static string AskExample(ReactionRequest request)
+        {
             string verb = NpcClarity.IsResealed(request.FindFact(NpcFactKeys.Clarity)) ? "깨워" : PartlyRestoredAsk(request) ? "마저 닦아" : "닦아";
-            string ending = AskTaskEndings[(((request.Variation + request.RelicId) % AskTaskEndings.Length) + AskTaskEndings.Length) % AskTaskEndings.Length];
-            return "첫 낱말에 이어, '" + verb + " " + ending + "'처럼 직접 부탁한다"; // 2026-12-04: '상대에게'를 뺐다 — 모델은 상대를 가리키는 3인칭 구절을 옮긴다 (NpcLineChecks.ModelView 와 같은 까닭)
+            return verb + " " + AskTaskEndings[(((request.Variation + request.RelicId) % AskTaskEndings.Length) + AskTaskEndings.Length) % AskTaskEndings.Length];
         }
 
         /// <summary>흐려진 안부의 '할 일' 줄에 보여 주는 부탁 끝말. run.py 의 ASK_TASK_ENDINGS 와 같다.</summary>
@@ -1078,11 +1083,20 @@ namespace Jamkkaebi.Npc
             }
             // 글자 수만 적으면 그 길이를 채우려고 말을 덧붙여서, 짧아도 된다고 함께 적는다. 다만 15자 이하(탭 인사·손님 관람)에는 적지 않는다 —
             // "짧게 말한다"·"(짧아도 된다)"를 읽은 모델이 첫 낱말만 대사로 냈다("기다렸어", "왔구나", "와, 도윤!" — 2026-11-17 시험 S01·S22~S24 에서 인사말뿐·반복으로 거르고 다시 만들었다)
-            if (NpcLineChecks.NeedsAsk(request))
+            bool ask = NpcLineChecks.NeedsAsk(request);
+            if (ask)
             {
                 chars = Math.Min(chars, AskLineChars); // 모델은 이어지는 부탁 한 문장만 쓴다
+                // 할 일 줄이 보여 주는 부탁 꼴(첫 낱말 + 예시)이 적은 글자 수보다 길면 그 길이까지 적는다 — "시간 되면 닦아 줄 수 있어?"(16자)를 보이며
+                // "12자 이내"라고 해 예시와 제한이 어긋났다 (CodeRabbit 리뷰). 길이 검사는 출력 검사의 제한으로 하므로 바뀌지 않는다. run.py 의 line_rule 과 같다
+                if (AskVariant(request) != null)
+                {
+                    string starter = Starter(request);
+                    chars = Math.Max(chars, (string.IsNullOrEmpty(starter) ? "" : starter + " ").Length + AskExample(request).Length);
+                }
             }
-            string rule = "대사: 한국어 반말, " + chars + "자 이내" + (sentences > 0 ? ", " + sentences + "문장 이내" : "") + (chars <= ShortLineChars ? "" : "(짧아도 된다)");
+            // 부탁 문장에는 "(짧아도 된다)"를 적지 않는다 (예전처럼 — 위에서 15자를 넘어도)
+            string rule = "대사: 한국어 반말, " + chars + "자 이내" + (sentences > 0 ? ", " + sentences + "문장 이내" : "") + (ask || chars <= ShortLineChars ? "" : "(짧아도 된다)");
             // 첫 낱말을 줄 바로 옆에서 다시 말해 준다: 시스템 규칙과 '첫 낱말' 줄만으로는 모델이 따르지 않아 감사가 "관리해 줘서 고마워"로 거듭 같았다(S07·S09·S13·S25 반복)
             // 15자 이하(탭 인사·손님 관람)는 첫 낱말에서 멈추지 않게 "이어 말한다"고 적는다 ("기다렸어"·"안녕"만 낸 대사가 인사말뿐으로 걸렸다). "마음을 전하는 한 문장"은
             // "반가워서 불렀어"·"반가워서 뛰어나왔어"처럼 '반가워서 ~'로 잇게 해서 뺐다 (2026-11-17 19:43 시험 S22)
