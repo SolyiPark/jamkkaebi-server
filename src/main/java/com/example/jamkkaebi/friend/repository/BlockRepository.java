@@ -34,4 +34,9 @@ public interface BlockRepository extends JpaRepository<Block, Long> {
     @Modifying(flushAutomatically = true)
     @Query("DELETE FROM Block b WHERE b.blockerId = :blockerId AND b.blockedId = :blockedId")
     int deleteByPair(@Param("blockerId") Long blockerId, @Param("blockedId") Long blockedId);
+
+    /** 이 사용자가 차단했거나 차단당한 관계를 모두 지운다. 탈퇴할 때 부른다({@code AccountDeletionService}). */
+    @Modifying(flushAutomatically = true)
+    @Query("DELETE FROM Block b WHERE b.blockerId = :userId OR b.blockedId = :userId")
+    int deleteAllInvolving(@Param("userId") Long userId);
 }

@@ -30,4 +30,9 @@ public interface FriendRecommendationRepository extends JpaRepository<FriendReco
     @Modifying(flushAutomatically = true)
     @Query("DELETE FROM FriendRecommendation r WHERE r.recommendedDate < :before")
     int deleteOlderThan(@Param("before") LocalDate before);
+
+    /** 이 사용자가 받은 추천과, 다른 사용자에게 이 사용자를 보여 준 추천을 모두 지운다. 탈퇴할 때 부른다({@code AccountDeletionService}). */
+    @Modifying(flushAutomatically = true)
+    @Query("DELETE FROM FriendRecommendation r WHERE r.userId = :userId OR r.recommendedUserId = :userId")
+    int deleteAllInvolving(@Param("userId") Long userId);
 }

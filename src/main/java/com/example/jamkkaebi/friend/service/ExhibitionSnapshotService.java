@@ -65,8 +65,11 @@ public class ExhibitionSnapshotService {
     }
 
     // 사용자 행을 잠근 뒤 그 시점의 공개용 전시관으로 덮어쓴다.
+    // 탈퇴로 사용자 행이 없어졌으면 찍지 않는다 — 탈퇴 직전에 끝난 요청의 접속 기록이 지운 스냅샷을 되살리지 않게 한다.
     private void capture(Long userId, LocalDateTime capturedAt) {
-        userRepository.lockAllByIds(List.of(userId));
+        if (userRepository.lockAllByIds(List.of(userId)).isEmpty()) {
+            return;
+        }
         String payload = objectMapper.writeValueAsString(viewReader.readPublicView(userId));
         snapshotRepository.findById(userId).ifPresentOrElse(
                 snapshot -> snapshot.overwrite(payload, capturedAt),

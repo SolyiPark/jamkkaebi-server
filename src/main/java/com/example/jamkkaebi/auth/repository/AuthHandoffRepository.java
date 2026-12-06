@@ -30,4 +30,9 @@ public interface AuthHandoffRepository extends JpaRepository<AuthHandoff, String
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("DELETE FROM AuthHandoff h WHERE h.expiresAt <= :now")
     int deleteExpired(@Param("now") LocalDateTime now);
+
+    /** 이 사용자에게 발급한 인계 코드를 지운다. 탈퇴할 때 부른다({@code AccountDeletionService}). */
+    @Modifying(flushAutomatically = true)
+    @Query("DELETE FROM AuthHandoff h WHERE h.userId = :userId")
+    int deleteAllOwnedBy(@Param("userId") Long userId);
 }

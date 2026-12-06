@@ -3,6 +3,7 @@ package com.example.jamkkaebi.relic.repository;
 import com.example.jamkkaebi.relic.domain.Era;
 import com.example.jamkkaebi.relic.domain.UserBuilding;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -23,4 +24,9 @@ public interface UserBuildingRepository extends JpaRepository<UserBuilding, Long
              WHERE b.id = ub.buildingId AND ub.userId = :userId AND b.era = :era
             """)
     Optional<Integer> findLevelByUserIdAndEra(@Param("userId") Long userId, @Param("era") Era era);
+
+    /** 이 사용자의 건물(배치 포함)을 지운다. 탈퇴할 때 부른다({@code AccountDeletionService}). */
+    @Modifying(flushAutomatically = true)
+    @Query("DELETE FROM UserBuilding ub WHERE ub.userId = :userId")
+    int deleteAllOwnedBy(@Param("userId") Long userId);
 }

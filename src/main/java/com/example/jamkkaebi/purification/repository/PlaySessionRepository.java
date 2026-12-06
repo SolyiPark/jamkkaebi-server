@@ -41,4 +41,9 @@ public interface PlaySessionRepository extends JpaRepository<PlaySession, Long> 
                AND s.expiresAt < :now
             """)
     int expireIssuedBefore(@Param("now") LocalDateTime now);
+
+    /** 이 사용자의 정화 세션을 진행 중인 것까지 지운다. 탈퇴할 때 부른다({@code AccountDeletionService}). */
+    @Modifying(flushAutomatically = true)
+    @Query("DELETE FROM PlaySession s WHERE s.userId = :userId")
+    int deleteAllOwnedBy(@Param("userId") Long userId);
 }

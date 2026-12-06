@@ -81,4 +81,9 @@ public interface FriendRequestRepository extends JpaRepository<FriendRequest, Lo
     @Modifying(flushAutomatically = true)
     @Query("DELETE FROM FriendRequest r WHERE r.expiresAt <= :now")
     int deleteExpired(@Param("now") LocalDateTime now);
+
+    /** 이 사용자가 보냈거나 받은 친구 요청을 모두 지운다. 탈퇴할 때 부른다({@code AccountDeletionService}). */
+    @Modifying(flushAutomatically = true)
+    @Query("DELETE FROM FriendRequest r WHERE r.fromUserId = :userId OR r.toUserId = :userId")
+    int deleteAllInvolving(@Param("userId") Long userId);
 }

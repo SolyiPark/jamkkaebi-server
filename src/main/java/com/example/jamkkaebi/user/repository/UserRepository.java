@@ -69,4 +69,14 @@ public interface UserRepository extends JpaRepository<User, Long> {
              ORDER BY u.lastActiveAt DESC NULLS LAST, u.id DESC
             """)
     List<User> findRecentlyActiveFirst(@Param("excludedId") Long excludedId, Pageable pageable);
+
+    /**
+     * 사용자 행을 지운다. 탈퇴할 때 딸린 기록을 모두 지운 뒤 마지막에 부른다({@code AccountDeletionService}).
+     *
+     * <p>엔티티 삭제({@code delete})가 아니라 한 문장으로 지운다. 앞서 부른 일괄 삭제가 영속성 컨텍스트를 비웠을 수
+     * 있어, 잠가 둔 엔티티의 상태에 기대지 않는다.
+     */
+    @Modifying(flushAutomatically = true)
+    @Query("DELETE FROM User u WHERE u.id = :userId")
+    int deleteRowById(@Param("userId") Long userId);
 }

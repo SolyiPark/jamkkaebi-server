@@ -30,4 +30,13 @@ public interface VisitLogRepository extends JpaRepository<VisitLog, Long> {
     @Modifying(flushAutomatically = true)
     @Query("DELETE FROM VisitLog v WHERE v.visitDate < :before")
     int deleteOlderThan(@Param("before") LocalDate before);
+
+    /**
+     * 이 사용자가 방문한 기록만 지운다. 탈퇴할 때 부른다({@code AccountDeletionService}).
+     *
+     * <p>다른 사용자가 이 사용자를 방문한 기록은 남긴다 — 방문한 쪽의 하루 1회 보상 여부가 이 행으로 정해진다.
+     */
+    @Modifying(flushAutomatically = true)
+    @Query("DELETE FROM VisitLog v WHERE v.visitorId = :userId")
+    int deleteAllVisitedBy(@Param("userId") Long userId);
 }

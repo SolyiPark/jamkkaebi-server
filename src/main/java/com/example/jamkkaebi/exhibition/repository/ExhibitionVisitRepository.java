@@ -21,4 +21,9 @@ public interface ExhibitionVisitRepository extends JpaRepository<ExhibitionVisit
     @Modifying(flushAutomatically = true)
     @Query("DELETE FROM ExhibitionVisit v WHERE v.visitDate < :before")
     int deleteOlderThan(@Param("before") LocalDate before);
+
+    /** 이 사용자의 전시관 방문 기록을 지운다. 탈퇴할 때 부른다({@code AccountDeletionService}). */
+    @Modifying(flushAutomatically = true)
+    @Query("DELETE FROM ExhibitionVisit v WHERE v.userId = :userId")
+    int deleteAllOwnedBy(@Param("userId") Long userId);
 }

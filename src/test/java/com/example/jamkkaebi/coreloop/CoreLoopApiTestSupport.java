@@ -180,6 +180,11 @@ abstract class CoreLoopApiTestSupport {
                 .content(body));
     }
 
+    protected ResultActions delete(Player player, String url, Object... uriVariables) throws Exception {
+        return mockMvc.perform(MockMvcRequestBuilders.delete(url, uriVariables)
+                .header("Authorization", "Bearer " + player.token()));
+    }
+
     protected <T> T read(ResultActions result, String jsonPath) throws Exception {
         return JsonPath.read(
                 result.andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8), jsonPath);
