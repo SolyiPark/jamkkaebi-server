@@ -81,6 +81,7 @@ public class FriendVisitService {
                 snapshot.view().grid(),
                 snapshot.view().spirits(),
                 snapshot.view().buildings(),
+                snapshot.view().relics(),
                 snapshot.capturedAt(),
                 giftService.giftStates(me.getId(), List.of(friend.getId()), today).get(friend.getId()),
                 !visitLogRepository.existsByVisitorIdAndVisitDateAndRewardedTrue(me.getId(), today),

@@ -15,6 +15,7 @@ import java.util.List;
  * @param grid                 배치 좌표 범위
  * @param spirits              배치되고 숨기지 않은 도깨비
  * @param buildings            배치된 건물
+ * @param relics               배치된 유물 받침대
  * @param capturedAt           마지막 접속 시각
  * @param giftState            선물 버튼 상태
  * @param visitRewardAvailable 오늘 방문 보상을 아직 받지 않았는지
@@ -32,6 +33,7 @@ public record FriendExhibitionResponse(
         ExhibitionView.Grid grid,
         List<ExhibitionView.SpiritView> spirits,
         List<ExhibitionView.BuildingView> buildings,
+        List<ExhibitionView.RelicView> relics,
         LocalDateTime capturedAt,
         GiftState giftState,
         boolean visitRewardAvailable,

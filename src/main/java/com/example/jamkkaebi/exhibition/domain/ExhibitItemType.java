@@ -8,8 +8,9 @@ package com.example.jamkkaebi.exhibition.domain;
  */
 public enum ExhibitItemType {
 
-    SPIRIT(1, 1),    // 도깨비(유물): 1×1
-    BUILDING(2, 2);  // 건물: 2×2
+    SPIRIT(1, 1),    // 도깨비: 1×1
+    BUILDING(2, 2),  // 건물: 2×2
+    RELIC(1, 1);     // 복원을 마친 유물을 올린 받침대: 1×1. 같은 유물의 도깨비와 따로 놓인다
 
     private final int width;
     private final int height;

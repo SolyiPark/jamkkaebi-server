@@ -31,6 +31,6 @@ public class FakeExhibitionViewReader implements ExhibitionViewReader {
 
     @Override
     public ExhibitionView emptyView() {
-        return new ExhibitionView(GRID, List.of(), List.of());
+        return new ExhibitionView(GRID, List.of(), List.of(), List.of());
     }
 }

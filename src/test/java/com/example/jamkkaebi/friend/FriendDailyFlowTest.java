@@ -488,6 +488,7 @@ class FriendDailyFlowTest extends FriendApiTestSupport {
                 List.of(new ExhibitionView.SpiritView(
                         2, Era.THREE_KINGDOMS, "백제, 향이 스민 산맥", "금동대향로", spiritName,
                         new ExhibitionView.Position(3, 5))),
+                List.of(),
                 List.of());
     }
 
