@@ -35,6 +35,12 @@ namespace Jamkkaebi.Npc
 
         /// <summary>공백을 지운 대사에 쓰는 정규식. 낱말로는 오탐이 나는 꼴(예: '놓아' 명령형)에 쓴다.</summary>
         public List<string> patterns = new List<string>();
+
+        /// <summary>
+        /// 따옴표가 열린 채로 끝난 대사도 이 묶음으로 거른다 (NpcLineChecks.QuoteOpen). 예전에는 따옴표 수가 홀수인 것만 정규식으로 걸러
+        /// "안녕, “보러 와 줘서 ‘고마워!"(둘 다 열림)가 통과했다 (CodeRabbit 리뷰). run.py 의 forbidden_hits 와 같다.
+        /// </summary>
+        public bool unclosedQuote;
     }
 
     /// <summary>금칙어에 걸린 내용.</summary>
@@ -174,6 +180,9 @@ namespace Jamkkaebi.Npc
             return FindAll(line, false);
         }
 
+        /// <summary>따옴표가 열린 채로 끝난 대사의 걸린 내용 (ForbiddenGroup.unclosedQuote).</summary>
+        public const string UnclosedQuoteText = "닫히지 않은 따옴표";
+
         /// <summary>공백(줄바꿈 포함)을 모두 지운다.</summary>
         public static string Normalize(string text)
         {
@@ -223,6 +232,14 @@ namespace Jamkkaebi.Npc
                         {
                             return found;
                         }
+                    }
+                }
+                if (entry.Group.unclosedQuote && NpcLineChecks.QuoteOpen(core, core.Length))
+                {
+                    found.Add(new ForbiddenMatch(entry.Group.id, entry.Group.label, UnclosedQuoteText, entry.Group.blocksNames));
+                    if (firstOnly)
+                    {
+                        return found;
                     }
                 }
             }

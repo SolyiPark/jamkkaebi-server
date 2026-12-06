@@ -131,6 +131,10 @@ namespace Jamkkaebi.Npc
         // 2026-11-17 18:21 시험: 모델이 자기가 전시관을 구경하러 온 것처럼 말했다("전시관을 둘러보니 참 멋진데!", "반가워서 아침부터 달려왔어", "반가워서 왔어"). 도깨비는 주인의 전시관에 살고
         // 찾아온 상대(주인·친구)를 맞이하는 쪽이다. 한 줄로 못 박는다 (시스템 메시지는 도깨비마다 한 번만 읽는다)
         // 2026-11-17 22:07 시험: 규칙의 "전시관"을 읽은 모델이 "전시관이 참 포근하네"처럼 우리 전시관의 인상을 말했다. 명사 "전시관"을 규칙·손님 상황 문장에서 뺐다
+        // 시스템 메시지 첫 줄. 2026-12-04 시험 전에는 "너는 모바일 게임 '잠깨비'의 도깨비다."였는데, 그 이름씨를 읽은 모델이 자기를 남처럼 불렀다
+        // ("도깨비는 발굴자가 찾아온 마음을 살살 닦아드릴게요", "괜찮으면 도깨비랑 대화 좀 더 하고 싶어", "잠깨비가 깨워줄게" — 흐려진 안부 20건 중 3건).
+        // 게임 이름·'도깨비'를 빼고, 자기는 '나'라고 말하게 한다 (출력 검사의 그물: NpcLineChecks.SelfAsOther). run.py 의 SYSTEM_INTRO 와 같다
+        public const string SystemIntro = "너는 유물에 깃든 정령이고, 너 자신을 '나'라고 부르며 말한다.";
         public const string RuleBond = "- 너는 이곳에 살며, 찾아온 상대가 정이 들도록 다정하게 말한다.";
         public const string RuleFacts = "- 자료에 있는 일만 말하고, 시간대와 며칠 전은 적힌 대로 말한다.";
         public const string RuleRole = "- 관리는 상대가 너를 닦아 주는 일이다. 바라는 것은 상대에게 부탁하고, 몸과 기분은 느끼는 대로 '내 ~'라고 말한다."; // 2026-11-17: "주인"을 읽은 모델이 하인처럼 높였다 — 모델이 읽는 글에서는 호칭으로 쓴다(NpcLineChecks.OwnerToCall)
@@ -172,16 +176,20 @@ namespace Jamkkaebi.Npc
         // 2026-11-27 ver9 기기 시험: 첫 낱말 다섯이 최근 대사 기준(NpcRequestManager.RecentLineCount 5)과 같아, 인사를 다섯 번 띄우면 모든 첫 낱말이 최근 대사에 있어
         // 피할 것이 없었다 — 가장 오래된 '어서'를 다시 골라 "어서 와, 하늘아!"가 반복으로 걸렸다(S24 #3). '이렇게'를 더해 최근 대사 기준보다 많게 한다
         // ("이렇게 찾아와 줘서 고마워!" — '오랜만에'를 바꿔 넣는 말과 같다). Verify 가 첫 낱말 수 > RecentLineCount 를 지킨다. 아래는 예전 기록
-        private static readonly string[] StartersTap = { "안녕", "왔구나", "와", "어서", "드디어", "이렇게" }; // 2026-11-17 20:39 시험: "반가워"는 "반가워서 인사…·왔…"로 이어져 금칙어에 걸린 것이 4건이라 "어서"로 바꿨다("어서 왔어"는 말투 다듬기가 "어서 와"로 고친다) // 2026-11-17 19:43 시험: "기다렸어"는 그것만 대사로 내(S01 #2·S22 #1·S24 #1) 인사말뿐·반복으로 거르고 다시 만들었다. 이어 쓰게 되는 "드디어"(기다린 마음)로 바꿨다
+        // 2026-12-05 (23:59 시험 점검): 첫 낱말은 그 자체로 끝난 말 — 감탄사, 인사말('어서 와'·'왔구나'·'고마워'), 뒤의 움직임말을 꾸미는 말('깨끗하게'·'정말') — 만 둔다.
+        // 문법(GBNF)이 이 낱말로 시작하게 하므로 뒤에 올 말을 정해 버리는 낱말은 어떻게 이어도 어색했다: '훨씬'(견줄 것이 없음, 지난 결과 22건 거의 모두),
+        // '어서'('와' 없이 "어서 저녁에 찾아와줘서"), '드디어'(지어낸 기다림 "드디어 만나게 되어"), '이번에도'(겹침 "이번에도 다시 보니").
+        // '훨씬'→'고마워', '드디어'→'왔어', '이번에도'→'왔구나', '어서'→'어서 와' (같은 자리를 같은 말로 — 아홉 도깨비가 서로 다른 낱말을 받는 짜임은 그대로). run.py STARTERS 와 같다
+        private static readonly string[] StartersTap = { "안녕", "왔구나", "와", "어서 와", "왔어", "이렇게" }; // 2026-11-17 20:39 시험: "반가워"는 "반가워서 인사…·왔…"로 이어져 금칙어에 걸린 것이 4건이라 "어서"로 바꿨다("어서 왔어"는 말투 다듬기가 "어서 와"로 고친다) // 2026-11-17 19:43 시험: "기다렸어"는 그것만 대사로 내(S01 #2·S22 #1·S24 #1) 인사말뿐·반복으로 거르고 다시 만들었다. 이어 쓰게 되는 "드디어"(기다린 마음)로 바꿨다
         // 흐려진 안부 중 "마지막 관리가 며칠 전이었는지"를 말하는 요청(AskVariant == "days")의 첫 낱말
         private static readonly string[] StartersFadedDays = { "마지막 관리가", "마지막", "벌써", "어느새" }; // "마지막으로"는 "마지막으로 닦아주면 감사할 것 같아"(뜻이 뒤섞임)로 이어져 뺐다 (2026-11-17 21:09 시험 S03 #2)
         private static readonly string[] StartersFaded = { "살살", "괜찮으면", "시간 되면", "조심조심", "이왕이면" }; // 2026-11-17 21:45 시험 뒤: 흐려진 안부는 '이미 한 말'(상태·며칠 전) 뒤에 이어질 부탁의 말머리 // // 2026-11-17 18:21 시험: "점점"은 "점점 새로워지고 싶어", "혹시"는 "혹시, 오랜만에 깨워줘"처럼 뜬금없는 말로 이어져 "어느새"·"자꾸"로 바꿨다 // "조금"은 "조금 전 관리를 못 받아서"(금칙어)로 이어져 뺐다 (2026-11-17 시험 S03 #3)
         // 2026-11-26 기기 시험(ver8) 뒤: 요청 관리자가 차례로 돌리지 않고 무작위로 고른다(PicksStarterAtRandom). 같은 날 셋(깨끗하게·훨씬·몸이)으로 줄였다가 여섯으로 되돌렸다. 문법(GBNF)이 대사를 그 낱말로 시작하게 한다 —
         // 프롬프트에 적기만 하면 모델이 따르지 않거나("나는 훨씬 더 조심스럽게 다가가야 할 것 같아…") 억지로 끼워 넣었다. 아래는 예전 기록
-        private static readonly string[] StartersClear = { "깨끗하게", "훨씬", "몸이", "덕분에", "정말", "개운하게" }; // 2026-11-17 21:27 시험: "이제"는 "이제 관리해 줘서 고마워"(때가 뒤섞임)로 이어져 "정말"로 바꿨다 // 2026-11-17 18:21 시험: "깨끗해졌어"·"개운해"는 그것만 대사로 내 "~하게"로 이어 쓰게 했다 // "깨끗해져서"는 "깨끗해져서 닦아줘서 고마워"처럼 '~서'를 거듭 이었다 (2026-11-17 시험 S04 #1)
-        private static readonly string[] StartersVisit = { "안녕", "반가워", "와", "환영해", "마음껏 둘러봐", "천천히 둘러봐" }; // "편하게"는 "편하게 찾아와 줘서 고마워"처럼 이어졌다 (2026-11-17 19:43 시험 S05 #2) // "구경하러"는 "구경하러 온 친구를 반가이 맞아."처럼 상대를 남 얘기하듯 옮겼다 (2026-11-17 18:21 시험 S05 #4)
+        private static readonly string[] StartersClear = { "깨끗하게", "고마워", "몸이", "덕분에", "정말", "개운하게" }; // 2026-11-17 21:27 시험: "이제"는 "이제 관리해 줘서 고마워"(때가 뒤섞임)로 이어져 "정말"로 바꿨다 // 2026-11-17 18:21 시험: "깨끗해졌어"·"개운해"는 그것만 대사로 내 "~하게"로 이어 쓰게 했다 // "깨끗해져서"는 "깨끗해져서 닦아줘서 고마워"처럼 '~서'를 거듭 이었다 (2026-11-17 시험 S04 #1)
+        private static readonly string[] StartersVisit = { "안녕", "반가워", "와", "환영해", "어서 와", "이렇게" }; // 2026-12-04: "마음껏 둘러봐"·"천천히 둘러봐"는 그 자체로 문장이라 그것만 쓰고, 다시 만든 대사가 설명문이 되어 기본 대사로 넘어갔다(S29·S39) // "편하게"는 "편하게 찾아와 줘서 고마워"처럼 이어졌다 (2026-11-17 19:43 시험 S05 #2) // "구경하러"는 "구경하러 온 친구를 반가이 맞아."처럼 상대를 남 얘기하듯 옮겼다 (2026-11-17 18:21 시험 S05 #4)
         // 단골에게는 "오랜만"을 부르는 말을 피한다 (3일 전에도 온 친구에게 "오랜만에 와 줘서"라고 해서 모두 거르고 기본 대사로 넘어갔다)
-        private static readonly string[] StartersRecall = { "자주", "이번에도", "또", "다시", "반가워", "어서" };
+        private static readonly string[] StartersRecall = { "자주", "왔구나", "또", "다시", "반가워", "어서 와" };
         // 이름 짓기: 앞 문장("와, '몽실이'!") 뒤에 이어질 말의 첫머리. '앞으로'·'자꾸'는 "앞으로 자주 불러 줘!"처럼 다시 찾아와 불러 달라는 말로 이어진다.
         // 최근 대사 기준(RecentLineCount 5)보다 많게 여섯 (탭 첫 낱말과 같은 까닭)
         // '덕분에'는 뺐다: "덕분에 이름 지어 줘서"가 어색한 말 묶음('덕분에 … 줘서')에 걸린다 (2026-11-30 Kanana 시험 N08) — '고마워'로 바꿨다
@@ -203,15 +211,15 @@ namespace Jamkkaebi.Npc
         // run.py 의 PERSONA_STARTERS 와 같다 (Verify 가 dump_expected_prompts 의 _starters 로 견준다)
         private static readonly Dictionary<int, Dictionary<string, string[]>> PersonaStarters = new Dictionary<int, Dictionary<string, string[]>>
         {
-            { 8, Lists(new[] { "와", "이렇게", "어흠", "안녕", "왔구나", "에헴" }, new[] { "와", "환영해", "어흠", "안녕", "반가워", "에헴" }, new[] { "또", "다시", "어흠", "자주", "이번에도", "에헴" }, new[] { "몸이", "덕분에", "어흠", "깨끗하게", "훨씬", "에헴" }) }, // 말발굽
-            { 2, Lists(new[] { "어머", "어서", "안녕", "호호", "와", "왔구나" }, new[] { "어머", "마음껏 둘러봐", "안녕", "호호", "와", "반가워" }, new[] { "어머", "반가워", "자주", "호호", "또", "이번에도" }, new[] { "어머", "정말", "깨끗하게", "호호", "몸이", "훨씬" }) }, // 향산이
-            { 5, Lists(new[] { "와", "저기", "안녕", "어서", "음", "왔구나" }, new[] { "와", "저기", "안녕", "환영해", "음", "반가워" }, new[] { "또", "저기", "자주", "다시", "음", "이번에도" }, new[] { "몸이", "저기", "깨끗하게", "덕분에", "음", "훨씬" }) }, // 구름결
-            { 6, Lists(new[] { "아", "왔구나", "안녕", "흠", "이렇게", "드디어" }, new[] { "아", "반가워", "안녕", "흠", "천천히 둘러봐", "와" }, new[] { "아", "이번에도", "자주", "흠", "어서", "또" }, new[] { "아", "훨씬", "깨끗하게", "흠", "개운하게", "몸이" }) }, // 밤바다
-            { 9, Lists(new[] { "드디어", "히힛", "안녕", "와", "킁킁", "어서" }, new[] { "마음껏 둘러봐", "히힛", "천천히 둘러봐", "와", "킁킁", "환영해" }, new[] { "반가워", "히힛", "어서", "또", "킁킁", "다시" }, new[] { "정말", "히힛", "개운하게", "몸이", "킁킁", "덕분에" }) }, // 묘작이
-            { 1, Lists(new[] { "아이고", "어서", "드디어", "옳지", "이렇게", "안녕" }, new[] { "아이고", "환영해", "마음껏 둘러봐", "옳지", "천천히 둘러봐", "안녕" }, new[] { "아이고", "다시", "반가워", "옳지", "어서", "자주" }, new[] { "아이고", "덕분에", "정말", "옳지", "개운하게", "깨끗하게" }) }, // 거북이
-            { 3, Lists(new[] { "우와", "왔구나", "와", "야호", "이렇게", "드디어" }, new[] { "우와", "반가워", "안녕", "야호", "천천히 둘러봐", "마음껏 둘러봐" }, new[] { "우와", "이번에도", "자주", "야호", "어서", "반가워" }, new[] { "우와", "훨씬", "깨끗하게", "야호", "개운하게", "정말" }) }, // 개굴이
-            { 4, Lists(new[] { "이렇게", "어서", "짠", "왔구나", "드디어", "끼끼" }, new[] { "천천히 둘러봐", "환영해", "짠", "반가워", "마음껏 둘러봐", "끼끼" }, new[] { "어서", "다시", "짠", "이번에도", "반가워", "끼끼" }, new[] { "개운하게", "덕분에", "짠", "훨씬", "정말", "끼끼" }) }, // 석류동이
-            { 7, Lists(new[] { "어머나", "이렇게", "어서", "후훗", "와", "드디어" }, new[] { "어머나", "천천히 둘러봐", "환영해", "후훗", "와", "마음껏 둘러봐" }, new[] { "어머나", "어서", "다시", "후훗", "또", "반가워" }, new[] { "어머나", "개운하게", "덕분에", "후훗", "몸이", "정말" }) }, // 봉이
+            { 8, Lists(new[] { "와", "이렇게", "어흠", "안녕", "왔구나", "에헴" }, new[] { "와", "환영해", "어흠", "안녕", "반가워", "에헴" }, new[] { "또", "다시", "어흠", "자주", "왔구나", "에헴" }, new[] { "몸이", "덕분에", "어흠", "깨끗하게", "고마워", "에헴" }) }, // 말발굽
+            { 2, Lists(new[] { "어머", "어서 와", "안녕", "호호", "와", "왔구나" }, new[] { "어머", "어서 와", "안녕", "호호", "와", "반가워" }, new[] { "어머", "반가워", "자주", "호호", "또", "왔구나" }, new[] { "어머", "정말", "깨끗하게", "호호", "몸이", "고마워" }) }, // 향산이
+            { 5, Lists(new[] { "와", "저기", "안녕", "어서 와", "음", "왔구나" }, new[] { "와", "저기", "안녕", "환영해", "음", "반가워" }, new[] { "또", "저기", "자주", "다시", "음", "왔구나" }, new[] { "몸이", "저기", "깨끗하게", "덕분에", "음", "고마워" }) }, // 구름결
+            { 6, Lists(new[] { "아", "왔구나", "안녕", "흠", "이렇게", "왔어" }, new[] { "아", "반가워", "안녕", "흠", "이렇게", "와" }, new[] { "아", "왔구나", "자주", "흠", "어서 와", "또" }, new[] { "아", "고마워", "깨끗하게", "흠", "개운하게", "몸이" }) }, // 밤바다
+            { 9, Lists(new[] { "왔어", "히힛", "안녕", "와", "킁킁", "어서 와" }, new[] { "어서 와", "히힛", "이렇게", "와", "킁킁", "환영해" }, new[] { "반가워", "히힛", "어서 와", "또", "킁킁", "다시" }, new[] { "정말", "히힛", "개운하게", "몸이", "킁킁", "덕분에" }) }, // 묘작이
+            { 1, Lists(new[] { "아이고", "어서 와", "왔어", "옳지", "이렇게", "안녕" }, new[] { "아이고", "환영해", "어서 와", "옳지", "이렇게", "안녕" }, new[] { "아이고", "다시", "반가워", "옳지", "어서 와", "자주" }, new[] { "아이고", "덕분에", "정말", "옳지", "개운하게", "깨끗하게" }) }, // 거북이
+            { 3, Lists(new[] { "우와", "왔구나", "와", "야호", "이렇게", "왔어" }, new[] { "우와", "반가워", "안녕", "야호", "이렇게", "어서 와" }, new[] { "우와", "왔구나", "자주", "야호", "어서 와", "반가워" }, new[] { "우와", "고마워", "깨끗하게", "야호", "개운하게", "정말" }) }, // 개굴이
+            { 4, Lists(new[] { "이렇게", "어서 와", "짠", "왔구나", "왔어", "끼끼" }, new[] { "이렇게", "환영해", "짠", "반가워", "어서 와", "끼끼" }, new[] { "어서 와", "다시", "짠", "왔구나", "반가워", "끼끼" }, new[] { "개운하게", "덕분에", "짠", "고마워", "정말", "끼끼" }) }, // 석류동이
+            { 7, Lists(new[] { "어머나", "이렇게", "어서 와", "후훗", "와", "왔어" }, new[] { "어머나", "이렇게", "환영해", "후훗", "와", "어서 와" }, new[] { "어머나", "어서 와", "다시", "후훗", "또", "반가워" }, new[] { "어머나", "개운하게", "덕분에", "후훗", "몸이", "정말" }) }, // 봉이
         };
 
         private static Dictionary<string, string[]> Lists(string[] tap, string[] visit, string[] recall, string[] clear)
@@ -275,7 +283,7 @@ namespace Jamkkaebi.Npc
         }
 
         /// <summary>
-        /// 첫 낱말을 무작위로 고르는 요청인지 (관리 감사·선명한 안부 — 깨끗하게·훨씬·몸이·덕분에·정말·개운하게). 요청 관리자는 이 요청의 첫 낱말을 차례로 돌리지 않고, 최근 대사의 첫머리·바로 앞에 준 첫 낱말과
+        /// 첫 낱말을 무작위로 고르는 요청인지 (관리 감사·선명한 안부 — 깨끗하게·고마워·몸이·덕분에·정말·개운하게). 요청 관리자는 이 요청의 첫 낱말을 차례로 돌리지 않고, 최근 대사의 첫머리·바로 앞에 준 첫 낱말과
         /// 겹치지 않는 것 가운데 무작위로 고른다. 문법(GBNF)은 대사가 그 낱말로 시작하게 한다 (2026-11-26).
         /// </summary>
         public static bool PicksStarterAtRandom(ReactionRequest request)
@@ -397,6 +405,15 @@ namespace Jamkkaebi.Npc
         /// </summary>
         public NpcPrompt Build(ReactionRequest request)
         {
+            return Build(request, DefaultDelivered);
+        }
+
+        /// <summary>검사기의 기본 길이 제한(여유 포함). 띄울 수 있는 길이를 모를 때 쓴다 (run.py 의 DEFAULT_MAX_CHARS + LENGTH_TOLERANCE).</summary>
+        public const int DefaultDelivered = NpcOutputValidator.DefaultMaxChars + NpcOutputValidator.LengthTolerance;
+
+        /// <param name="delivered">이 요청에서 띄울 수 있는 대사 길이 (검사기의 길이 제한 + 여유, SlmReactionGenerator.MaxLineLength). 흐려진 안부의 부탁 글자 수·예시를 앞 문장 뒤 남은 자리에 맞춘다.</param>
+        public NpcPrompt Build(ReactionRequest request, int delivered)
+        {
             if (request == null)
             {
                 throw new ArgumentNullException("request");
@@ -427,7 +444,7 @@ namespace Jamkkaebi.Npc
             // 형식 제약(GBNF·스키마)이 있어도 같은 모양으로 줄인다 — 기기에서 응답 시간은 쓰는 토큰 수에 비례하고, JSON 틀 `{"action": "greet", "target": "player", "line": "`
             // 이 약 17토큰, `{"line": "` 이 약 5토큰이다. 빠진 칸은 NpcOutputValidator 가 후보로 채운다
             int shape = targetIds.Count != 1 ? 2 : (actionIds.Count == 1 ? 0 : 1);
-            string user = string.Join("\n", head.ToArray()) + "\n\n" + CandidatesBlock(request, targetIds, shape) + "\n" + LineRule(request, persona);
+            string user = string.Join("\n", head.ToArray()) + "\n\n" + CandidatesBlock(request, targetIds, shape, delivered) + "\n" + LineRule(request, persona, delivered);
             if (options.DescribeFormat)
             {
                 user += "\n\n" + (shape == 0 ? "" : (shape == 1 ? RuleChooseAction : RuleChoose) + "\n") + RuleJson + "\n"
@@ -468,7 +485,7 @@ namespace Jamkkaebi.Npc
             {
                 var lines = new List<string>
                 {
-                    "너는 모바일 게임 '잠깨비'의 도깨비다.",
+                    SystemIntro,
                     "",
                     "규칙:",
                     RuleBond,
@@ -517,6 +534,47 @@ namespace Jamkkaebi.Npc
             return last >= '가' && last <= '힣' && (last - 0xAC00) % 28 != 0;
         }
 
+        // 손님 태도는 지금 손님에게 맞는 마디만 싣는다 (2026-12-04). "처음 온 친구에게 장난으로 말을 거는 태도"를 읽은 모델이 그 말을 무대 지시처럼 옮겨
+        // "끼끼, 처음 온 친구에게 반가워서 장난스럽게 인사한다"를 냈다 — 12-01~12-04 결과 다섯 개에서 S39·S29 첫 방문에만 나와 기본 대사로 넘어갔다.
+        // 첫 방문은 '처음 온 친구에게' 같은 대상 말을 떼고 태도만, 단골은 '처음' 마디를 뺀 마디만 싣는다. run.py 의 visitor_attitude 와 같다
+        private static readonly Regex VisitorGroup = new Regex("^(?:처음|여러 번|두세 번|자주) (?:온|보는) (?:친구|사람)(?:에게는|에게도|에게|도|는) ?", RegexOptions.CultureInvariant); // 2026-12-04: 단골 마디의 대상 말도 뗀다 (NpcLineChecks.ModelView 와 같은 까닭)
+
+        /// <summary>지금 손님에게 맞는 태도 마디. regular 는 단골(다시 온 손님).</summary>
+        public static string VisitorAttitude(string text, bool regular)
+        {
+            var clauses = new List<string>();
+            foreach (string part in (text ?? "").Split(','))
+            {
+                if (part.Trim().Length > 0)
+                {
+                    clauses.Add(part.Trim());
+                }
+            }
+            if (clauses.Count == 0)
+            {
+                return text;
+            }
+            if (regular)
+            {
+                List<string> others = clauses.FindAll(c => !c.Contains("처음"));
+                return clauses.Count > 1 && others.Count > 0 ? VisitorGroup.Replace(others[others.Count - 1], "") : VisitorGroup.Replace(text, "");
+            }
+            string first = clauses.Find(c => c.Contains("처음")) ?? clauses[0];
+            return VisitorGroup.Replace(first, "");
+        }
+
+        private static bool HasAction(ReactionRequest request, string actionId)
+        {
+            foreach (ActionCandidate candidate in request.Candidates)
+            {
+                if (candidate.ActionId == actionId)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         private static IEnumerable<string> PartnerLines(Persona p, ReactionRequest request)
         {
             // 호칭은 친밀도 3단계(주인은 관리 12번, 손님은 30일에 12번 이상 방문)부터 닉네임, 아니면 '발굴자'. 꼭 부르지 않아도 된다 (모든 대사에 넣으면 부담스럽다)
@@ -526,7 +584,7 @@ namespace Jamkkaebi.Npc
             List<string> lines = request.Mode == InteractionMode.Owner
                     // 호칭이 프롬프트에 네 번(지금 상대·호칭·대할 때·상황) 나와 "발굴자가 오래 걸리지 않네"처럼 호칭을 주어로 엉뚱한 말을 이었다 → 두 번(지금 상대·상황)으로 줄인다 (읽는 토큰도 준다)
                     ? new List<string> { "지금 상대: " + request.AddressName + (request.Variation % 3 == 0 ? "(한 번 불러 준다)" : ""), "대하는 태도: " + p.toOwner }
-                    : new List<string> { "지금 상대: 친구(구경만 한다)", address, "친구를 대할 때: " + p.toVisitor };
+                    : new List<string> { "지금 상대: 친구(구경만 한다)", address, "친구를 대할 때: " + VisitorAttitude(p.toVisitor, HasAction(request, NpcActions.WanderRecall)) };
 
             var wanted = new HashSet<string>();
             foreach (ActionCandidate candidate in request.Candidates)
@@ -799,12 +857,67 @@ namespace Jamkkaebi.Npc
         /// <summary>흐려진 안부의 '할 일' 줄. 재봉인은 깨워 달라고, 흐려짐은 닦아 달라고 이어 부탁한다. 흐려진 안부가 아니면 null.</summary>
         public static string AskTask(ReactionRequest request)
         {
+            return AskTask(request, DefaultDelivered);
+        }
+
+        /// <param name="delivered">띄울 수 있는 대사 길이 (AskExample).</param>
+        public static string AskTask(ReactionRequest request, int delivered)
+        {
             if (AskVariant(request) == null)
             {
                 return null;
             }
-            return "이어서 " + (NpcClarity.IsResealed(request.FindFact(NpcFactKeys.Clarity)) ? "깨워" : PartlyRestoredAsk(request) ? "마저 닦아" : "닦아") + " 달라고 부탁하는 말을 한다";
+            // 2026-12-04 시험: "이어서 깨워 달라고 부탁하는 말을 한다"(남의 말을 옮기는 꼴)를 읽은 모델이 그 줄을 그대로 옮겼다("깨워 달라고 부탁해.", "시간 되면 깨워 달라고 부탁하는 말을 한다").
+            // 부탁을 받는 쪽으로 읽고 "닦아줄게"·"닦아드릴게요"처럼 거꾸로 말하기도 했다. 흐려진 안부 20건 중 19건이 출력 검사(IsCleanAsk)를 못 넘어 코드가 부탁을 채웠다.
+            // 상대에게 직접 하는 말의 꼴을 보여 준다. 한 꼴만 보이면 모든 부탁이 그 끝말이어서, 요청 번호로 끝말을 돌린다(첫 낱말과 같은 번호). 꼴은 모두 IsCleanAsk 가 받는다. run.py 의 ask_task 와 같다
+            return "첫 낱말에 이어, '" + AskExample(request, delivered) + "'처럼 직접 부탁한다"; // 2026-12-04: '상대에게'를 뺐다 — 모델은 상대를 가리키는 3인칭 구절을 옮긴다 (NpcLineChecks.ModelView 와 같은 까닭)
         }
+
+        /// <summary>할 일 줄이 보여 주는 부탁 꼴 ('닦아 줄래?'). 끝말은 요청 번호로 돌린다. run.py 의 ask_example 과 같다.</summary>
+        public static string AskExample(ReactionRequest request)
+        {
+            return AskExample(request, DefaultDelivered);
+        }
+
+        /// <summary>
+        /// 첫 낱말을 붙인 꼴이 앞 문장 뒤 남은 자리(AskRoom)를 넘으면 다음 끝말로 넘어가 드는 첫 것을 쓴다 — 예시를 따라 쓴 부탁이 앞 문장 뒤에서 잘려
+        /// 사실 문장만 남으면 부탁 없음으로 거르고 다시 만들었다 (CodeRabbit 리뷰). 어느 것도 안 들면 가장 짧은 끝말을 쓴다. run.py 의 ask_example 과 같다.
+        /// </summary>
+        public static string AskExample(ReactionRequest request, int delivered)
+        {
+            string verb = NpcClarity.IsResealed(request.FindFact(NpcFactKeys.Clarity)) ? "깨워" : PartlyRestoredAsk(request) ? "마저 닦아" : "닦아";
+            int start = (((request.Variation + request.RelicId) % AskTaskEndings.Length) + AskTaskEndings.Length) % AskTaskEndings.Length;
+            int? room = AskRoom(request, delivered);
+            string starter = Starter(request);
+            int lead = string.IsNullOrEmpty(starter) ? 0 : starter.Length + 1;
+            string shortest = AskTaskEndings[0];
+            for (int k = 0; k < AskTaskEndings.Length; k++)
+            {
+                string ending = AskTaskEndings[(start + k) % AskTaskEndings.Length];
+                if (room == null || lead + verb.Length + 1 + ending.Length <= room.Value)
+                {
+                    return verb + " " + ending;
+                }
+            }
+            foreach (string ending in AskTaskEndings)
+            {
+                shortest = ending.Length < shortest.Length ? ending : shortest;
+            }
+            return verb + " " + shortest;
+        }
+
+        /// <summary>
+        /// 흐려진 안부에서 모델의 부탁 문장이 쓸 수 있는 글자 수: 띄울 수 있는 길이(delivered)에서 코드가 붙이는 앞 문장과 이음 띄어쓰기를 뺀 것.
+        /// 흐려진 안부가 아니면 null. run.py 의 ask_room 과 같다.
+        /// </summary>
+        public static int? AskRoom(ReactionRequest request, int delivered)
+        {
+            string prefix = LinePrefix(request);
+            return prefix == null ? (int?)null : delivered - prefix.Length - 1;
+        }
+
+        /// <summary>흐려진 안부의 '할 일' 줄에 보여 주는 부탁 끝말. run.py 의 ASK_TASK_ENDINGS 와 같다.</summary>
+        public static readonly string[] AskTaskEndings = { "줄래?", "줘.", "주면 좋겠어.", "줄 수 있어?" };
 
         /// <summary>
         /// 최근 관리를 떠올리는 안부(선명하고 마지막 관리가 RecentCareDays 일 안, S04)의 '할 일' 줄. 그 밖의 요청은 null (행동의 뜻을 쓴다). run.py 의 recent_care_task 와 같다.
@@ -831,6 +944,8 @@ namespace Jamkkaebi.Npc
             }
             // 2026-11-27: 예전 문장("…선명하다고 말하며 고마워하는…")의 '~다고'를 모델이 그대로 옮겼다("정말 덕분에 지금 내 몸이 선명하다고 해, 고마워.",
             // "덕분에 지금 내 몸이 선명하다고 전해줘서 정말 고마워." — ver9 기기·PC 시험 S04 #3). 작은 모델은 할 일 문장을 옮겨 쓰므로, 옮겨 써도 그대로 말이 되는 꼴로 적는다
+            // 2026-12-04: 말할 꼴 둘('닦아 줘서 고마워'·'몸이 선명해졌어')을 보였더니 그 말을 그대로 옮겨 같은 대사가 되풀이됐다(S04 4건 중 3건 반복으로 다시 만듦, S32 기본 대사).
+            // 이 문장으로 되돌리고, 옮겨 쓴 '선명해져 고마워'는 말투 다듬기(NpcLineChecks.FixLineFlow)가 '선명해졌어, 고마워'로 나눈다
             return "닦아 줘서 내 몸이 선명해져 고마운 마음을 한 문장으로 말한다";
         }
 
@@ -906,22 +1021,52 @@ namespace Jamkkaebi.Npc
             return ((request.Variation % 2) + 2) % 2 == 1 && request.FindFact(NpcFactKeys.LastCareDaysAgo) != null && !PartlyRestoredAsk(request) ? "days" : "state";
         }
 
+        // 지난 대화 안부의 상황 문장 "너는 3일 전 … 자랑했던 일이 떠올랐다."는 '기억' 줄과 같은 일을 도깨비 속을 풀어 쓴 설명문으로 한 번 더 적는다. 2026-12-04 15:29 시험 S14:
+        // 모델이 그 설명문을 말로 옮겨("너는 3일 전 … 떠올랐어") '너는'이 호칭으로 바뀐 "도윤은 3일 전 … 떠올랐어"가 됐고, 4건 8번 시도가 모두 상황 옮기기로 걸렸다.
+        // 기억 줄을 싣는 프롬프트에서는 이 문장을 뺀다. 요청의 상황 문장(캐시 열쇠·상황 옮기기 검사)은 그대로다. run.py 의 drop_recall_sentence 와 같다
+        private static readonly Regex RecallSentence = new Regex(" ?너는 [^.:]*일이 떠올랐다(?:: [^.]*)?\\.", RegexOptions.CultureInvariant);
+
+        // 오랜만의 관리 상황 "오랜만에 관리해 주었다."는 '마지막 관리(며칠 전)' 사실 줄과 같은 것을 그대로 말이 되는 마디로 한 번 더 적는다. 2026-12-04 15:29 시험 S09:
+        // 모델이 그 마디로 대사를 시작해("오랜만에 관리해 줘서 정말 고마워.") 첫 낱말을 버렸고, 네 번 모두 같아 세 번이 기본 대사가 됐다. 사실 줄을 싣는 프롬프트에서는 뺀다.
+        // run.py 의 drop_long_gap 과 같다
+        private static readonly Regex LongGap = new Regex("(?<![가-힣])오랜만에 (?=관리해 주었다)", RegexOptions.CultureInvariant);
+
+        public static string DropLongGap(string text)
+        {
+            return LongGap.Replace(text ?? "", "");
+        }
+
+        public static string DropRecallSentence(string text)
+        {
+            string dropped = RecallSentence.Replace(text ?? "", "").Trim();
+            return dropped.Length > 0 ? dropped : text;
+        }
+
         private IEnumerable<string> SituationLines(ReactionRequest request)
         {
             // '고른 선택지' 줄은 상황 문장과 겹치고, Mi:dm 이 '탭'을 'tap' 으로 옮겨 행동 칸에 적어서 싣지 않는다
             string call = request.Mode == InteractionMode.Owner ? request.AddressName : null;
-            var lines = new List<string> { "상황: " + NpcLineChecks.OwnerToCall(EventText(request), call) };
+            string situation = NpcLineChecks.ModelView(EventText(request), call);
+            if (request.Memory != null && request.Memory.Count > 0)
+            {
+                situation = DropRecallSentence(situation);
+            }
+            string variant = AskVariant(request);
+            List<Fact> facts = (request.Facts ?? new List<Fact>())
+                    .Where(f => f != null && !HiddenFactKeys.Contains(f.Key ?? "")
+                            && !(variant != null && (f.Key == NpcFactKeys.LastCareDaysAgo || f.Key == NpcFactKeys.Clarity))) // 상황 문장에 이미 있어 둘 다 뺀다 (읽는 토큰 감소)
+                    .ToList();
+            if (facts.Any(f => f.Key == NpcFactKeys.LastCareDaysAgo))
+            {
+                situation = DropLongGap(situation);
+            }
+            var lines = new List<string> { "상황: " + situation };
             string prefix = LinePrefix(request);
             if (prefix != null)
             {
                 lines.Add("이미 한 말: " + prefix);
             }
 
-            string variant = AskVariant(request);
-            List<Fact> facts = (request.Facts ?? new List<Fact>())
-                    .Where(f => f != null && !HiddenFactKeys.Contains(f.Key ?? "")
-                            && !(variant != null && (f.Key == NpcFactKeys.LastCareDaysAgo || f.Key == NpcFactKeys.Clarity))) // 상황 문장에 이미 있어 둘 다 뺀다 (읽는 토큰 감소)
-                    .ToList();
             if (facts.Count > 0)
             {
                 lines.Add("알고 있는 것:");
@@ -941,7 +1086,7 @@ namespace Jamkkaebi.Npc
                     string when = memory.DaysAgo == 0 ? "오늘" : memory.DaysAgo + "일 전";
                     // 대사 원문이 아니라 요약을 싣는다. 원문을 주면 작은 모델이 그대로 다시 읊는다
                     string what = !string.IsNullOrEmpty(memory.Summary) ? memory.Summary : Meaning(memory.ActionId);
-                    lines.Add("- " + when + ": " + NpcLineChecks.OwnerToCall(what, call));
+                    lines.Add("- " + when + ": " + NpcLineChecks.ModelView(what, call));
                 }
             }
             return lines;
@@ -950,12 +1095,12 @@ namespace Jamkkaebi.Npc
         // 'player(주인)'처럼 붙여 쓰면 형식 제약이 없을 때 그 모양 그대로 대상 칸에 적는다. ID와 뜻을 따로 보여 준다.
         // 어느 칸에 무엇을 적을지는 형식 제약이 없을 때만 말한다
         // shape: 0 = line 만, 1 = action+line, 2 = 전부(대상 칸·'대상 ID 뜻' 줄 포함)
-        private string CandidatesBlock(ReactionRequest request, List<string> targetIds, int shape)
+        private string CandidatesBlock(ReactionRequest request, List<string> targetIds, int shape, int delivered)
         {
             if (shape == 0)
             {
                 // 행동이 하나뿐이면 고를 것이 없다 — 후보 목록 대신 할 일 한 줄 (행동 ID 도 대상 줄도 싣지 않는다)
-                return "할 일: " + (AskTask(request) ?? RecentCareTask(request) ?? NpcNaming.Task(request) ?? Meaning(request.Candidates[0].ActionId));
+                return "할 일: " + (AskTask(request, delivered) ?? RecentCareTask(request) ?? NpcNaming.Task(request) ?? TaskMeaning(request));
             }
             string head = shape == 2 ? (options.DescribeFormat ? CandidatesHeadFree : CandidatesHead) : (options.DescribeFormat ? CandidatesHeadAction : CandidatesHead);
             var lines = new List<string> { head };
@@ -975,7 +1120,7 @@ namespace Jamkkaebi.Npc
         public const int ShortLineChars = 15;
 
         // 대사 줄. 작은 모델은 글자 수를 잘 못 세서, 문장 수를 같이 주면 길이를 더 잘 지킨다 (MaxSentences)
-        private string LineRule(ReactionRequest request, Persona persona)
+        private string LineRule(ReactionRequest request, Persona persona, int delivered)
         {
             int chars;
             if (request.Input == null || !options.LineChars.TryGetValue(request.Input, out chars))
@@ -989,17 +1134,30 @@ namespace Jamkkaebi.Npc
             }
             // 글자 수만 적으면 그 길이를 채우려고 말을 덧붙여서, 짧아도 된다고 함께 적는다. 다만 15자 이하(탭 인사·손님 관람)에는 적지 않는다 —
             // "짧게 말한다"·"(짧아도 된다)"를 읽은 모델이 첫 낱말만 대사로 냈다("기다렸어", "왔구나", "와, 도윤!" — 2026-11-17 시험 S01·S22~S24 에서 인사말뿐·반복으로 거르고 다시 만들었다)
-            if (NpcLineChecks.NeedsAsk(request))
+            bool ask = NpcLineChecks.NeedsAsk(request);
+            if (ask)
             {
                 chars = Math.Min(chars, AskLineChars); // 모델은 이어지는 부탁 한 문장만 쓴다
+                // 할 일 줄이 보여 주는 부탁 꼴(첫 낱말 + 예시)이 적은 글자 수보다 길면 그 길이까지 적는다 — "시간 되면 닦아 줄 수 있어?"(16자)를 보이며
+                // "12자 이내"라고 해 예시와 제한이 어긋났다 (CodeRabbit 리뷰). 길이 검사는 출력 검사의 제한으로 하므로 바뀌지 않는다. run.py 의 line_rule 과 같다
+                // 다만 코드가 붙이는 앞 문장 뒤에 남은 자리(AskRoom)를 넘게 적지 않는다 — 넘친 부탁은 잘려 사실 문장만 남는다 (CodeRabbit 리뷰). 예시는 그 자리에 드는 것을 고른다
+                int? room = AskRoom(request, delivered);
+                if (AskVariant(request) != null && room != null)
+                {
+                    string starter = Starter(request);
+                    chars = Math.Min(Math.Max(chars, (string.IsNullOrEmpty(starter) ? "" : starter + " ").Length + AskExample(request, delivered).Length), room.Value);
+                }
             }
-            string rule = "대사: 한국어 반말, " + chars + "자 이내" + (sentences > 0 ? ", " + sentences + "문장 이내" : "") + (chars <= ShortLineChars ? "" : "(짧아도 된다)");
+            // 부탁 문장에는 "(짧아도 된다)"를 적지 않는다 (예전처럼 — 위에서 15자를 넘어도)
+            string rule = "대사: 한국어 반말, " + chars + "자 이내" + (sentences > 0 ? ", " + sentences + "문장 이내" : "") + (ask || chars <= ShortLineChars ? "" : "(짧아도 된다)");
             // 첫 낱말을 줄 바로 옆에서 다시 말해 준다: 시스템 규칙과 '첫 낱말' 줄만으로는 모델이 따르지 않아 감사가 "관리해 줘서 고마워"로 거듭 같았다(S07·S09·S13·S25 반복)
             // 15자 이하(탭 인사·손님 관람)는 첫 낱말에서 멈추지 않게 "이어 말한다"고 적는다 ("기다렸어"·"안녕"만 낸 대사가 인사말뿐으로 걸렸다). "마음을 전하는 한 문장"은
             // "반가워서 불렀어"·"반가워서 뛰어나왔어"처럼 '반가워서 ~'로 잇게 해서 뺐다 (2026-11-17 19:43 시험 S22)
             if (Starter(request) != null)
             {
-                rule += chars <= ShortLineChars && !NpcLineChecks.NeedsAsk(request) ? ", 첫 낱말로 시작해 반가운 마음을 말한다" : NpcLineChecks.NeedsAsk(request) ? ", 첫 낱말로 시작" : ", 첫 낱말로 시작하는 한 문장";
+                // 2026-12-04: 짧은 인사에 붙이던 ", 첫 낱말로 시작해 반가운 마음을 말한다"는 까닭 없는 감정이라 '오랜만'을 지어내게 했다 (11-17 저녁 이 줄이 들어간 뒤 탭 인사 원본의
+                // '오랜만' 20건 중 0~1 → 12~17건). 이을 방향은 할 일이 까닭과 함께 준다("보러 와 줘서 반가운 마음을"). run.py 의 line_rule 과 같다
+                rule += NpcLineChecks.NeedsAsk(request) ? ", 첫 낱말로 시작" : ", 첫 낱말로 시작하는 한 문장";
             }
             // 흐려진 안부 9건 중 4건이 닦아 달라는 부탁을 빼먹었다(MissingAsk). 끝을 "닦아 줘"로 맺게 했더니 토막 난 말("깨워줘 닦아 줘")이, "'닦아 줄래?'로 부탁한다"로 했더니 모든 대사가
             // "…닦아 줄래?"로 끝나 같아 보였다(2026-11-17 18:21·19:43 시험). 끝말을 정해 주지 않고 바라는 마음만 말하게 한다 — 닦아 달라는 말이 들어가기만 하면 출력 검사(HasAsk)가 통과시킨다
@@ -1014,6 +1172,20 @@ namespace Jamkkaebi.Npc
                 rule += ". " + RuleNoRepeat;
             }
             return rule;
+        }
+
+        // '할 일' 한 줄에 싣는 뜻. 뜻이 여럿(meanings)인 행동(인사 셋)은 첫 낱말처럼 (번호 + 유물 번호)로 돌려 쓴다 — 뜻이 하나면 모델이 그 말을 그대로 옮겨
+        // 장면마다 같은 대사가 됐다 (2026-12-04 15:29 시험: 단골 20건 중 19건 '또 와 줘서…', S25 반복으로 기본 대사 2건). run.py 의 task_meaning 과 같다
+        public string TaskMeaning(ReactionRequest request)
+        {
+            string actionId = request.Candidates[0].ActionId;
+            ActionDefinition action = actions.Find(actionId);
+            if (action == null || action.meanings == null || action.meanings.Count == 0)
+            {
+                return Meaning(actionId);
+            }
+            int count = action.meanings.Count;
+            return action.meanings[(((request.Variation + request.RelicId) % count) + count) % count];
         }
 
         private string Meaning(string actionId)

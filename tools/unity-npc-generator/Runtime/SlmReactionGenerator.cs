@@ -251,7 +251,7 @@ namespace Jamkkaebi.Npc
                 NpcPrompt prompt;
                 try
                 {
-                    prompt = assembler.Build(request);
+                    prompt = assembler.Build(request, MaxLineLength(request.Input)); // 흐려진 안부의 부탁 글자 수를 앞 문장 뒤 남은 자리에 맞춘다 (CodeRabbit 리뷰)
                 }
                 catch (Exception e)
                 {

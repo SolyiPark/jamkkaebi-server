@@ -159,8 +159,9 @@ namespace Jamkkaebi.Npc
             if (request.Input == NpcInputs.Visit)
             {
                 int visits;
-                bool regular = int.TryParse(request.FindFact(NpcFactKeys.VisitCount30d), out visits)
-                        && visits >= RegularVisitorDays;
+                // 같은 날 다시 온 손님은 날 수가 1이어도 단골 알아보기다 — 방문한 날의 "아까도"로 가른다 (NpcLineChecks.ReturningVisitor)
+                bool regular = NpcLineChecks.ReturningVisitor(int.TryParse(request.FindFact(NpcFactKeys.VisitCount30d), out visits) ? visits : (int?)null,
+                        request.FindFact(NpcFactKeys.VisitDays));
                 ActionCandidate visitPick = FindCandidate(request.Candidates,
                         regular ? NpcActions.WanderRecall : NpcActions.WanderGreet);
                 if (visitPick != null)
