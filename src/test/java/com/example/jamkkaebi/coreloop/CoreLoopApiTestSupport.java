@@ -12,7 +12,6 @@ import com.example.jamkkaebi.relic.domain.Era;
 import com.example.jamkkaebi.relic.domain.RelicMaster;
 import com.example.jamkkaebi.relic.domain.UserRelic;
 import com.example.jamkkaebi.relic.repository.UserBuildingRepository;
-import com.example.jamkkaebi.relic.repository.UserEraCrystalRepository;
 import com.example.jamkkaebi.relic.repository.UserRelicRepository;
 import com.example.jamkkaebi.relic.service.MasterDataSeeder;
 import com.example.jamkkaebi.relic.service.RelicCatalog;
@@ -62,8 +61,6 @@ abstract class CoreLoopApiTestSupport {
     @Autowired
     protected UserBuildingRepository userBuildingRepository;
     @Autowired
-    protected UserEraCrystalRepository crystalRepository;
-    @Autowired
     protected BoxOpenLogRepository boxOpenLogRepository;
     @Autowired
     protected GachaPityRepository gachaPityRepository;
@@ -104,7 +101,6 @@ abstract class CoreLoopApiTestSupport {
         snapshotRepository.deleteAll();
         userRelicRepository.deleteAll();
         userBuildingRepository.deleteAll();
-        crystalRepository.deleteAll();
         userRepository.deleteAll();
     }
 
@@ -156,12 +152,6 @@ abstract class CoreLoopApiTestSupport {
 
     protected int jeongseongOf(Player player) {
         return userRepository.findById(player.id()).orElseThrow().getJeongseong();
-    }
-
-    protected int crystalOf(Player player, Era era) {
-        return crystalRepository.findByUserIdAndEra(player.id(), era)
-                .map(com.example.jamkkaebi.relic.domain.UserEraCrystal::getCrystal)
-                .orElse(0);
     }
 
     protected ResultActions get(Player player, String url, Object... uriVariables) throws Exception {

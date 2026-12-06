@@ -58,7 +58,6 @@ public enum ErrorCode {
     // Building — 건물 강화 (작업대)
     // 미지급과 없는 번호를 한 코드로 묶는다. 유물(W001)과 같은 규칙이다.
     BUILDING_NOT_OWNED(HttpStatus.NOT_FOUND, "BD001", "보유하지 않은 건물입니다."),
-    NOT_ENOUGH_ERA_CRYSTAL(HttpStatus.CONFLICT, "BD002", "시대의 결정이 부족합니다."),
     BUILDING_LEVEL_MISMATCH(HttpStatus.CONFLICT, "BD003",
             "건물 레벨이 바뀌었습니다. 새로고침 후 다시 시도해주세요."),
 

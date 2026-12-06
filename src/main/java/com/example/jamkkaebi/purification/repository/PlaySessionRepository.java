@@ -21,7 +21,7 @@ public interface PlaySessionRepository extends JpaRepository<PlaySession, Long> 
      * 정산하려는 세션을 <b>잠그고</b> 읽는다.
      *
      * <p>클라이언트가 응답을 기다리다 끊고 같은 결과를 다시 보내면 두 요청이 겹친다. 평범하게 읽으면
-     * 둘 다 {@code ISSUED} 를 보고 멱등 분기를 건너뛰어, 정성과 시대의 결정이 두 번 지급되고
+     * 둘 다 {@code ISSUED} 를 보고 멱등 분기를 건너뛰어, 정성이 두 번 지급되고
      * 페이즈 진행도 두 번 오른다. 잠그고 읽으면 뒤엣것이 앞엣것의 커밋을 기다렸다가 {@code SETTLED}
      * 를 보게 되어 멱등 분기로 들어간다.
      */

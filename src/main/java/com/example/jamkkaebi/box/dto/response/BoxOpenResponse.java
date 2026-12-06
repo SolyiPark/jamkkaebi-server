@@ -23,8 +23,8 @@ public record BoxOpenResponse(
         BoxStatusResponse box
 ) {
 
-    // 중복 카드는 쌓이지 않고 즉시 재화가 된다.
-    public record DuplicateReward(Era era, int eraCrystal, int jeongseong) {
+    // 중복 카드는 쌓이지 않고 즉시 정성이 된다. era 는 나온 유물의 시대다.
+    public record DuplicateReward(Era era, int jeongseong) {
     }
 
     public record Spent(int jeongseong) {

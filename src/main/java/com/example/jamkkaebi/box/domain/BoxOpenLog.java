@@ -61,10 +61,6 @@ public class BoxOpenLog extends BaseTimeEntity {
     @Column(name = "jeongseong_gained", nullable = false)
     private int jeongseongGained;
 
-    // 중복 환전으로 받은 시대의 결정
-    @Column(name = "crystal_gained", nullable = false)
-    private int crystalGained;
-
     // 소비한 정성
     @Column(name = "jeongseong_spent", nullable = false)
     private int jeongseongSpent;
@@ -78,14 +74,13 @@ public class BoxOpenLog extends BaseTimeEntity {
 
     @Builder
     private BoxOpenLog(Long userId, String requestId, Integer relicId, BoxSource source, boolean duplicate,
-                       int jeongseongGained, int crystalGained, int jeongseongSpent, LocalDateTime openedAt) {
+                       int jeongseongGained, int jeongseongSpent, LocalDateTime openedAt) {
         this.userId = userId;
         this.requestId = requestId;
         this.relicId = relicId;
         this.source = source;
         this.duplicate = duplicate;
         this.jeongseongGained = jeongseongGained;
-        this.crystalGained = crystalGained;
         this.jeongseongSpent = jeongseongSpent;
         this.openedAt = openedAt;
         this.openedDate = openedAt.toLocalDate();

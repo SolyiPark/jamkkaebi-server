@@ -44,7 +44,7 @@ class BoxPropertiesTest {
     @Test
     @DisplayName("구매가 음수(구매 닫힘)·구매 상한 0(상한 없음)은 스위치라 받는다")
     void 구매_스위치() {
-        BoxProperties properties = new BoxProperties(null, null, null, null, null, null, -1, 0, null);
+        BoxProperties properties = new BoxProperties(null, null, null, null, null, -1, 0, null);
 
         assertThat(properties.purchasable()).isFalse();
         assertThat(properties.hasPurchaseDailyLimit()).isFalse();
@@ -53,9 +53,9 @@ class BoxPropertiesTest {
     @Test
     @DisplayName("중복 환전량이 음수거나 기록 보관 기간이 0 이하면 거절한다")
     void 환전량과_보관_기간() {
-        assertThatThrownBy(() -> new BoxProperties(null, null, null, null, -1, null, null, null, null))
+        assertThatThrownBy(() -> new BoxProperties(null, null, null, null, -1, null, null, null))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new BoxProperties(null, null, null, null, null, null, null, null, Duration.ZERO))
+        assertThatThrownBy(() -> new BoxProperties(null, null, null, null, null, null, null, Duration.ZERO))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
@@ -69,14 +69,14 @@ class BoxPropertiesTest {
     }
 
     private static BoxProperties retention(Duration logRetention) {
-        return new BoxProperties(null, null, null, null, null, null, null, null, logRetention);
+        return new BoxProperties(null, null, null, null, null, null, null, logRetention);
     }
 
     private static BoxProperties defaults() {
-        return new BoxProperties(null, null, null, null, null, null, null, null, null);
+        return new BoxProperties(null, null, null, null, null, null, null, null);
     }
 
     private static BoxProperties with(Integer capacity, Integer newWeight, Integer duplicateWeight, Integer pity) {
-        return new BoxProperties(capacity, newWeight, duplicateWeight, pity, null, null, null, null, null);
+        return new BoxProperties(capacity, newWeight, duplicateWeight, pity, null, null, null, null);
     }
 }

@@ -16,7 +16,6 @@ import com.example.jamkkaebi.relic.domain.RelicStatus;
 import com.example.jamkkaebi.relic.domain.UserRelic;
 import com.example.jamkkaebi.relic.dto.response.RelicCard;
 import com.example.jamkkaebi.relic.repository.UserRelicRepository;
-import com.example.jamkkaebi.relic.service.EraCrystalWallet;
 import com.example.jamkkaebi.relic.service.RelicCatalog;
 import com.example.jamkkaebi.user.domain.User;
 import com.example.jamkkaebi.user.repository.UserRepository;
@@ -47,7 +46,6 @@ public class BoxService {
     private final BoxOpenLogRepository openLogRepository;
     private final RelicCatalog catalog;
     private final GachaMachine gachaMachine;
-    private final EraCrystalWallet crystalWallet;
     private final GiftService giftService;
     private final BoxProperties properties;
     private final GameClock gameClock;
@@ -58,7 +56,6 @@ public class BoxService {
                       BoxOpenLogRepository openLogRepository,
                       RelicCatalog catalog,
                       GachaMachine gachaMachine,
-                      EraCrystalWallet crystalWallet,
                       GiftService giftService,
                       BoxProperties properties,
                       GameClock gameClock) {
@@ -68,7 +65,6 @@ public class BoxService {
         this.openLogRepository = openLogRepository;
         this.catalog = catalog;
         this.gachaMachine = gachaMachine;
-        this.crystalWallet = crystalWallet;
         this.giftService = giftService;
         this.properties = properties;
         this.gameClock = gameClock;
@@ -113,13 +109,10 @@ public class BoxService {
 
         boolean duplicate = ownedIds.contains(drawnId);
         int jeongseongGained = 0;
-        int crystalGained = 0;
         if (duplicate) {
-            // 중복은 행을 만들지 않고 즉시 환전된다.
+            // 중복은 행을 만들지 않고 즉시 정성으로 환전된다.
             jeongseongGained = properties.duplicateJeongseong();
-            crystalGained = properties.duplicateCrystal();
             userRepository.addJeongseong(user.getId(), jeongseongGained);
-            crystalWallet.add(user.getId(), drawn.getEra(), crystalGained);
         } else {
             userRelicRepository.save(UserRelic.acquired(user.getId(), drawnId, now));
         }
@@ -131,7 +124,6 @@ public class BoxService {
                 .source(request.source())
                 .duplicate(duplicate)
                 .jeongseongGained(jeongseongGained)
-                .crystalGained(crystalGained)
                 .jeongseongSpent(spent)
                 .openedAt(now)
                 .build());
@@ -188,8 +180,7 @@ public class BoxService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.RELIC_NOT_OWNED));
 
         BoxOpenResponse.DuplicateReward duplicateReward = log.isDuplicate()
-                ? new BoxOpenResponse.DuplicateReward(
-                        master.getEra(), log.getCrystalGained(), log.getJeongseongGained())
+                ? new BoxOpenResponse.DuplicateReward(master.getEra(), log.getJeongseongGained())
                 : null;
         BoxOpenResponse.Spent spent = log.getJeongseongSpent() > 0
                 ? new BoxOpenResponse.Spent(log.getJeongseongSpent())

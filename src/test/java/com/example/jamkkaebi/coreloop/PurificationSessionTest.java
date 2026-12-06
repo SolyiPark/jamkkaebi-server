@@ -506,7 +506,7 @@ class PurificationSessionTest extends CoreLoopApiTestSupport {
     }
 
     @Test
-    @DisplayName("보너스 타일은 배율 없이 캐낸 만큼 정성만 준다 — 시대의 결정은 쌓이지 않는다")
+    @DisplayName("보너스 타일은 배율 없이 캐낸 만큼 정성만 준다")
     void 보너스_타일은_정성만_준다() throws Exception {
         Player player = player("곡괭이");
         give(player, 1);
@@ -523,7 +523,6 @@ class PurificationSessionTest extends CoreLoopApiTestSupport {
                 .andExpect(jsonPath("$.data.rewards.eraCrystal").doesNotExist());
 
         assertThat(jeongseongOf(player)).isEqualTo(46);
-        assertThat(crystalRepository.findAllByUserId(player.id())).isEmpty();
     }
 
     @Test
@@ -545,11 +544,10 @@ class PurificationSessionTest extends CoreLoopApiTestSupport {
                 .andExpect(jsonPath("$.data.rewards.eraCrystal").doesNotExist());
 
         assertThat(jeongseongOf(player)).isEqualTo(64);
-        assertThat(crystalRepository.findAllByUserId(player.id())).isEmpty();
     }
 
     @Test
-    @DisplayName("결과 보고에 eraCrystal 을 보내도 무시한다 — 거절하지 않고 결정도 주지 않는다")
+    @DisplayName("결과 보고에 eraCrystal 을 보내도 무시한다 — 거절하지 않고 정성만 준다")
     void 결정_타일_보고는_무시한다() throws Exception {
         Player player = player("곡괭이");
         give(player, 1);
@@ -565,7 +563,6 @@ class PurificationSessionTest extends CoreLoopApiTestSupport {
                 .andExpect(jsonPath("$.data.rewards.eraCrystal").doesNotExist());
 
         assertThat(jeongseongOf(player)).isEqualTo(36);
-        assertThat(crystalRepository.findAllByUserId(player.id())).isEmpty();
     }
 
     @Test

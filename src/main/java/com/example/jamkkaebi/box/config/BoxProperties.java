@@ -13,7 +13,6 @@ import java.time.Duration;
  * @param duplicateWeight    중복 카드 가중치
  * @param pityThreshold      한 유물이 이 횟수만큼 연속으로 안 나오면 다음 상자에서 확정 등장
  * @param duplicateJeongseong 중복 카드 1장이 주는 정성
- * @param duplicateCrystal   중복 카드 1장이 주는 해당 시대의 결정
  * @param purchasePrice      정성으로 상자를 더 여는 값. <b>음수면 구매 경로가 닫힌다</b>
  * @param purchaseDailyLimit 1일 구매 상한. <b>0 이하면 상한이 없다</b>
  * @param logRetention       상자 기록 보관 기간. <b>하루 이상</b>이어야 한다 — 상자 기록은 24시간 동안 멱등 키로 쓰인다
@@ -25,7 +24,6 @@ public record BoxProperties(
         Integer duplicateWeight,
         Integer pityThreshold,
         Integer duplicateJeongseong,
-        Integer duplicateCrystal,
         Integer purchasePrice,
         Integer purchaseDailyLimit,
         Duration logRetention
@@ -37,7 +35,6 @@ public record BoxProperties(
         duplicateWeight = orDefault(duplicateWeight, 30);
         pityThreshold = orDefault(pityThreshold, 7);
         duplicateJeongseong = orDefault(duplicateJeongseong, 10);
-        duplicateCrystal = orDefault(duplicateCrystal, 3);
         purchasePrice = orDefault(purchasePrice, 50);
         purchaseDailyLimit = orDefault(purchaseDailyLimit, 3);
         logRetention = logRetention == null ? Duration.ofDays(30) : logRetention;
@@ -48,9 +45,8 @@ public record BoxProperties(
                 "카드 가중치(new-card-weight · duplicate-weight)는 0 이상이고 합이 1 이상이어야 합니다: %d · %d"
                         .formatted(newCardWeight, duplicateWeight));
         require(pityThreshold >= 1, "천장(pity-threshold)은 1 이상이어야 합니다 — 0 이면 모든 상자가 확정 등장이 됩니다: " + pityThreshold);
-        require(duplicateJeongseong >= 0 && duplicateCrystal >= 0,
-                "중복 환전량(duplicate-jeongseong · duplicate-crystal)은 0 이상이어야 합니다: %d · %d"
-                        .formatted(duplicateJeongseong, duplicateCrystal));
+        require(duplicateJeongseong >= 0,
+                "중복 환전량(duplicate-jeongseong)은 0 이상이어야 합니다: " + duplicateJeongseong);
         // 기록은 24시간 동안 같은 요청의 재시도를 알아보는 멱등 키다. 정리는 날 단위(logRetention.toDays())라 하루보다 짧으면 0일이 되어
         // 어제 기록까지 지운다 — 자정 직전에 연 상자를 자정 뒤에 다시 요청하면 기록이 없어 새 상자를 열고 비용을 또 받는다
         require(logRetention.compareTo(MIN_LOG_RETENTION) >= 0,

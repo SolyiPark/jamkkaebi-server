@@ -10,7 +10,6 @@ import com.example.jamkkaebi.relic.domain.Difficulty;
 import com.example.jamkkaebi.relic.domain.Era;
 import com.example.jamkkaebi.relic.domain.UserBuilding;
 import com.example.jamkkaebi.relic.domain.UserRelic;
-import com.example.jamkkaebi.relic.service.EraCrystalWallet;
 import com.example.jamkkaebi.user.domain.UserActivityRecordedEvent;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
@@ -62,8 +61,6 @@ class ExhibitionTest extends CoreLoopApiTestSupport {
     private ExhibitionViewProvider viewProvider;
     @Autowired
     private PlatformTransactionManager transactionManager;
-    @Autowired
-    private EraCrystalWallet wallet;
 
     @AfterEach
     void clearFriendships() {
@@ -755,7 +752,7 @@ class ExhibitionTest extends CoreLoopApiTestSupport {
         Player visitor = player("방문객");
         friendshipRepository.save(Friendship.between(owner.id(), visitor.id()));
         int buildingId = giveBuilding(owner, Era.GORYEO);
-        transactionTemplate.executeWithoutResult(status -> wallet.add(owner.id(), Era.GORYEO, 100));
+        grantJeongseong(owner, 100);
         post(owner, "/api/buildings/{id}/level-up", "{\"targetLevel\":2}", buildingId)
                 .andExpect(status().isOk());
 
