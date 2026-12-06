@@ -3039,7 +3039,8 @@ namespace Jamkkaebi.Npc
         // 나를 가리키는 주어가 있고, 그 뒤에 '때·면·니까·는데·도록'으로 마디가 바뀌지 않았을 때다 ("내가 아플 때 챙겨 줘서"는 상대가 한 일). run.py 의 SELF_ACTOR_RE·self_acted 와 같다
         private static readonly Regex SelfActor = new Regex("(?<![가-힣])(?:내가|제가|나는|저는|나도|저도|난)(?![가-힣])", RegexOptions.CultureInvariant);
         // '-서'로 마디가 바뀐 말("내가 아파서 손주처럼 챙겨 줘서")도 끊는다 — '내가'는 '아파서'의 주어다 (CodeRabbit 리뷰). '에서·여기서'의 '서'는 자리 조사라 뺀다
-        private static readonly Regex SelfActorBreak = new Regex("(?:때|면|니까|는데|도록|(?<![에게테기])서)(?![가-힣])", RegexOptions.CultureInvariant);
+        // '-면서·-고서'는 앞 주어가 그대로 이어지고('내가 웃으면서 쿠키도 구워 줬지'), '혼자서'는 어찌씨라 끊지 않는다 (CodeRabbit 리뷰 다섯째)
+        private static readonly Regex SelfActorBreak = new Regex("(?:때|면|니까|는데|도록|(?<![에게테기면고])(?<!혼자)서)(?![가-힣])", RegexOptions.CultureInvariant);
 
         private static bool SelfActed(string segment)
         {

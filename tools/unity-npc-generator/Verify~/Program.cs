@@ -123,6 +123,7 @@ public static class Program
         CheckReview1205g(personas, forbidden, actions, lines);
         CheckReview1205h(personas, forbidden);
         CheckReview1205i(personas, forbidden);
+        CheckReview1205j(personas);
         if (args.Length > 3 && args[3] == "--live-store")
         {
             int liveRepeat;
@@ -9573,6 +9574,26 @@ public static class Program
 
     // CodeRabbit 리뷰 (2026-12-05): 조사 '이자'·흙투성이 부정·첫 방문의 '또 왔네'·한 마디의 여러 '~해 줘서'·짝이 있는 따옴표·마디 끝 부호 자리·부탁 예시와 글자 수
     // CodeRabbit 리뷰 넷째·Copilot 리뷰 (2026-12-05): 앞 움직임의 비유·'아파서'의 주어·'그래'·첫 낱말 따옴표·유물 이름 닉네임
+    // CodeRabbit 리뷰 다섯째 (2026-12-06): '-면서·-고서·혼자서'의 '서'는 나를 가리킨 주어를 끊지 않는다
+    private static void CheckReview1205j(PersonaCatalog personas)
+    {
+        Console.WriteLine("=== CodeRabbit 리뷰 다섯째 ('-면서·-고서·혼자서') ===");
+        Persona turtle = personas.Find(1);
+
+        // 68) '내가 웃으면서·혼자서·닦고서' 뒤의 움직임은 내가 한 일이라 둔다. '내가 아파서' 뒤의 상대 움직임은 그대로 거른다
+        string[] mine = { "내가 웃으면서 쿠키도 구워 줬지!", "내가 혼자서 쿠키도 구워 줬지!", "내가 닦고서 쿠키도 구워 줬지!" };
+        string wrong = null;
+        foreach (string line in mine)
+        {
+            if (NpcLineChecks.RoleSwap(line, turtle) != null)
+            {
+                wrong = line;
+            }
+        }
+        Check(wrong == null && NpcLineChecks.RoleSwap("내가 아파서 손주처럼 챙겨 줘서 고마워.", turtle) != null,
+                "'-면서·혼자서·-고서' 뒤 내 움직임은 둠 ← " + wrong);
+    }
+
     private static void CheckReview1205i(PersonaCatalog personas, ForbiddenCatalog forbidden)
     {
         Console.WriteLine("=== CodeRabbit 리뷰 넷째 (앞 움직임의 비유·'아파서'·'그래'·첫 낱말 따옴표·유물 이름 닉네임) ===");
