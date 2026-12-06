@@ -22,8 +22,8 @@ import java.time.LocalDateTime;
 /**
  * 상자 한 번.
  *
- * <p>무료 상자 쿨타임도 {@code users} 컬럼이 아니라 여기서 센다. 하루 경계가 자정이라
- * {@code (userId, source, openedDate)} 조회 한 번이면 되고, 같은 표에서 구매 횟수도 나온다.
+ * <p>무료 상자 쿨타임도 {@code users} 컬럼이 아니라 여기서 센다. 무료 상자는 마지막 무료 기록의 {@code openedAt}
+ * 에서 간격(24시간)이 지나야 열리고, 구매 횟수는 게임 날짜({@code openedDate})로 센다.
  */
 @Entity
 @Table(

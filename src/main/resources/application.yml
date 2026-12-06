@@ -94,6 +94,8 @@ app:
     # 값을 음수로 두면 구매 경로 자체가 닫힌다.
     purchase-price: 20
     purchase-daily-limit: 1
+    # 무료 상자는 마지막으로 연 때부터 이 간격이 지나야 다시 열린다. 게임 날짜(자정)와 관계없다.
+    free-interval: 24h
 
   purification:
     # 클리어 정성은 난이도별 값(쉬움 2 · 보통 5 · 어려움 8)이라 코드 기본값(PurificationProperties)에 있다.

@@ -14,7 +14,8 @@ public interface BoxOpenLogRepository extends JpaRepository<BoxOpenLog, Long> {
 
     Optional<BoxOpenLog> findByUserIdAndRequestId(Long userId, String requestId);
 
-    boolean existsByUserIdAndSourceAndOpenedDate(Long userId, BoxSource source, LocalDate openedDate);
+    // 그 경로로 마지막에 연 기록. 무료 상자의 다음 열림 시각을 여기서 잰다
+    Optional<BoxOpenLog> findFirstByUserIdAndSourceOrderByOpenedAtDesc(Long userId, BoxSource source);
 
     long countByUserIdAndSourceAndOpenedDate(Long userId, BoxSource source, LocalDate openedDate);
 

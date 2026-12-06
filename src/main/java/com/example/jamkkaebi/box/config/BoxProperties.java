@@ -16,6 +16,7 @@ import java.time.Duration;
  * @param purchasePrice      정성으로 상자를 더 여는 값. <b>음수면 구매 경로가 닫힌다</b>
  * @param purchaseDailyLimit 1일 구매 상한. <b>0 이하면 상한이 없다</b>
  * @param logRetention       상자 기록 보관 기간. <b>하루 이상</b>이어야 한다 — 상자 기록은 24시간 동안 멱등 키로 쓰인다
+ * @param freeInterval       무료 상자를 연 뒤 다음 무료 상자가 열리기까지의 간격. 게임 날짜(자정)와 관계없다
  */
 @ConfigurationProperties(prefix = "app.box")
 public record BoxProperties(
@@ -26,7 +27,8 @@ public record BoxProperties(
         Integer duplicateJeongseong,
         Integer purchasePrice,
         Integer purchaseDailyLimit,
-        Duration logRetention
+        Duration logRetention,
+        Duration freeInterval
 ) {
 
     public BoxProperties {
@@ -38,6 +40,7 @@ public record BoxProperties(
         purchasePrice = orDefault(purchasePrice, 20);
         purchaseDailyLimit = orDefault(purchaseDailyLimit, 1);
         logRetention = logRetention == null ? Duration.ofDays(30) : logRetention;
+        freeInterval = freeInterval == null ? Duration.ofHours(24) : freeInterval;
         // 잘못된 값은 상자를 여는 순간에야 드러난다(가중치 합 0 이면 뽑기에서 예외, 작업대 0칸이면 아무도 못 연다). 기동에서 막는다.
         // 구매가·구매 상한은 범위 밖 값을 스위치로 쓰므로(음수 = 구매 닫힘, 0 이하 = 상한 없음) 검사하지 않는다
         require(workbenchCapacity >= 1, "작업대 칸 수(workbench-capacity)는 1 이상이어야 합니다: " + workbenchCapacity);
@@ -51,6 +54,10 @@ public record BoxProperties(
         // 어제 기록까지 지운다 — 자정 직전에 연 상자를 자정 뒤에 다시 요청하면 기록이 없어 새 상자를 열고 비용을 또 받는다
         require(logRetention.compareTo(MIN_LOG_RETENTION) >= 0,
                 "상자 기록 보관 기간(log-retention)은 하루 이상이어야 합니다 — 기록이 24시간 동안 재시도를 알아보는 멱등 키라서입니다: " + logRetention);
+        // 무료 상자는 마지막 무료 기록으로 판정한다. 기록이 간격보다 먼저 지워지면 간격이 끝나기 전에 다시 열린다
+        require(freeInterval.isPositive() && freeInterval.compareTo(logRetention) <= 0,
+                "무료 상자 간격(free-interval)은 0보다 길고 기록 보관 기간(%s) 이하여야 합니다: %s"
+                        .formatted(logRetention, freeInterval));
     }
 
     // 상자 기록의 멱등 키 수명(24시간)
