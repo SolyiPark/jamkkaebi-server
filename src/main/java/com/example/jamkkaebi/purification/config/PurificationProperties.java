@@ -20,6 +20,7 @@ import java.util.stream.Stream;
  * @param firstRouteDifficulty 최초 정화에 고정으로 쓰는 난이도 (보통)
  * @param bonusTileJeongseong 정성 보너스 타일 1개당 정성. 배율 없이 더한다
  * @param perfectBonusRate   완벽 정화 시 클리어 정성에 얹는 비율. 최초 정화·관리 플레이 모두 적용한다
+ * @param allowedThreatHits  손상도가 가득 차는 위협 타일 수(위협 하나의 손상도 = 1 / 이 값). 그 시대 건물이 있으면 1을 더한다
  * @param shapeSizeMin       목표 형상 하나의 최소 칸 수
  * @param shapeSizeMax       목표 형상 하나의 최대 칸 수
  * @param difficulties       난이도별 파라미터
@@ -31,6 +32,7 @@ public record PurificationProperties(
         Difficulty firstRouteDifficulty,
         Integer bonusTileJeongseong,
         BigDecimal perfectBonusRate,
+        Integer allowedThreatHits,
         Integer shapeSizeMin,
         Integer shapeSizeMax,
         Map<Difficulty, DifficultyParams> difficulties
@@ -57,6 +59,10 @@ public record PurificationProperties(
         firstRouteDifficulty = firstRouteDifficulty == null ? Difficulty.NORMAL : firstRouteDifficulty;
         bonusTileJeongseong = orDefault(bonusTileJeongseong, 1);
         perfectBonusRate = perfectBonusRate == null ? new BigDecimal("0.5") : perfectBonusRate;
+        allowedThreatHits = orDefault(allowedThreatHits, 3);
+        if (allowedThreatHits < 1) {
+            throw new IllegalArgumentException("허용 위협 수(allowed-threat-hits)는 1 이상이어야 합니다: " + allowedThreatHits);
+        }
         shapeSizeMin = orDefault(shapeSizeMin, 2);
         shapeSizeMax = orDefault(shapeSizeMax, 5);
         if (shapeSizeMin < 1 || shapeSizeMin > shapeSizeMax) {

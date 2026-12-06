@@ -3,6 +3,7 @@ package com.example.jamkkaebi.workbench.service;
 import com.example.jamkkaebi.global.exception.BusinessException;
 import com.example.jamkkaebi.global.exception.ErrorCode;
 import com.example.jamkkaebi.relic.config.BuildingProperties;
+import com.example.jamkkaebi.relic.domain.BuildingEffects;
 import com.example.jamkkaebi.relic.domain.BuildingMaster;
 import com.example.jamkkaebi.relic.domain.UserBuilding;
 import com.example.jamkkaebi.relic.repository.UserBuildingRepository;
@@ -11,6 +12,7 @@ import com.example.jamkkaebi.user.domain.User;
 import com.example.jamkkaebi.user.repository.UserRepository;
 import com.example.jamkkaebi.user.service.UserProfileService;
 import com.example.jamkkaebi.workbench.dto.response.BuildingDetailResponse;
+import com.example.jamkkaebi.workbench.dto.response.BuildingEffectView;
 import com.example.jamkkaebi.workbench.dto.response.BuildingLevelUpResponse;
 import com.example.jamkkaebi.workbench.dto.response.NextLevelView;
 import org.springframework.stereotype.Service;
@@ -60,6 +62,7 @@ public class BuildingService {
                 master.getRealStory(),
                 owned.getAcquiredAt(),
                 owned.isDisplayed(),
+                BuildingEffectView.of(BuildingEffects.ofLevel(owned.getLevel())),
                 balance,
                 nextLevelOf(owned, balance));
     }

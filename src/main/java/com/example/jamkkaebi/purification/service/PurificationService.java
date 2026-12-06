@@ -18,6 +18,7 @@ import com.example.jamkkaebi.purification.dto.response.DifficultyView;
 import com.example.jamkkaebi.purification.dto.response.PurificationResultResponse;
 import com.example.jamkkaebi.purification.dto.response.PurificationStartResponse;
 import com.example.jamkkaebi.purification.repository.PlaySessionRepository;
+import com.example.jamkkaebi.relic.domain.BuildingEffects;
 import com.example.jamkkaebi.relic.domain.Clarity;
 import com.example.jamkkaebi.relic.domain.Difficulty;
 import com.example.jamkkaebi.relic.domain.EntryRoute;
@@ -31,6 +32,7 @@ import com.example.jamkkaebi.relic.dto.response.RelicCard;
 import com.example.jamkkaebi.relic.repository.UserBuildingRepository;
 import com.example.jamkkaebi.relic.repository.UserRelicRepository;
 import com.example.jamkkaebi.relic.service.BuildingAwardService;
+import com.example.jamkkaebi.relic.service.BuildingEffectReader;
 import com.example.jamkkaebi.relic.service.ClarityPolicy;
 import com.example.jamkkaebi.relic.service.RelicCatalog;
 import com.example.jamkkaebi.relic.service.RelicOwnership;
@@ -65,6 +67,7 @@ public class PurificationService {
     private final GameClock gameClock;
     private final UserBuildingRepository userBuildingRepository;
     private final RelicCatalog catalog;
+    private final BuildingEffectReader buildingEffects;
 
     public PurificationService(UserRepository userRepository,
                                UserRelicRepository userRelicRepository,
@@ -80,7 +83,8 @@ public class PurificationService {
                                PurificationProperties properties,
                                GameClock gameClock,
                                UserBuildingRepository userBuildingRepository,
-                               RelicCatalog catalog) {
+                               RelicCatalog catalog,
+                               BuildingEffectReader buildingEffects) {
         this.userRepository = userRepository;
         this.userRelicRepository = userRelicRepository;
         this.sessionRepository = sessionRepository;
@@ -96,6 +100,7 @@ public class PurificationService {
         this.gameClock = gameClock;
         this.userBuildingRepository = userBuildingRepository;
         this.catalog = catalog;
+        this.buildingEffects = buildingEffects;
     }
 
     // 난이도 파라미터 목록
@@ -116,6 +121,12 @@ public class PurificationService {
         PlayPlan plan = planner.planFor(owned.userRelic(), now);
         Difficulty difficulty = resolveDifficulty(plan, request.difficulty());
         DifficultyParams params = difficulties.params(difficulty);
+        // 그 시대 건물 효과. 정찰 +1 은 관리 플레이에만, 허용 위협 +1 은 모든 경로에 붙는다.
+        // 보고 검증이 같은 상한을 쓰도록 늘린 정찰 횟수를 세션에 남긴다.
+        BuildingEffects effects = buildingEffects.effectsFor(owned.userRelic());
+        int scoutLimit = params.scoutLimit()
+                + (plan.entryRoute() == EntryRoute.CARE ? effects.extraCareScouts() : 0);
+        int allowedThreatHits = properties.allowedThreatHits() + effects.extraThreatHits();
 
         sessionRepository.findAllByUserIdAndStatus(user.getId(), SessionStatus.ISSUED)
                 .forEach(PlaySession::supersede);
@@ -130,7 +141,7 @@ public class PurificationService {
                 .entryRoute(plan.entryRoute())
                 .boardSeed(sessionTokens.newBoardSeed())
                 .tapBudget(params.tapBudget())
-                .scoutLimit(params.scoutLimit())
+                .scoutLimit(scoutLimit)
                 .startedAt(now)
                 .expiresAt(now.plus(properties.sessionTtl()))
                 .build());
@@ -142,17 +153,17 @@ public class PurificationService {
                 plan.phase(),
                 difficulty,
                 owned.master().getSealMedium(),
-                boardOf(session.getBoardSeed(), params),
+                boardOf(session, params, allowedThreatHits),
                 params.clearJeongseong());
     }
 
-    // 같은 시드·같은 난이도면 같은 보드
-    private BoardView boardOf(long seed, DifficultyParams params) {
-        return new BoardView(seed, params.boardWidth(), params.boardHeight(),
+    // 같은 시드·같은 난이도면 같은 보드. 탭·정찰은 세션에 남긴 상한을 그대로 싣는다
+    private static BoardView boardOf(PlaySession session, DifficultyParams params, int allowedThreatHits) {
+        return new BoardView(session.getBoardSeed(), params.boardWidth(), params.boardHeight(),
                 params.threatCount(), params.reinforcedOnShape(), params.reinforcedOnField(),
                 params.helperCount(), params.bonusJeongseongCount(),
                 params.shapeCount(), params.shapeCellTotal(),
-                params.tapBudget(), params.scoutLimit());
+                session.getTapBudget(), session.getScoutLimit(), allowedThreatHits);
     }
 
     // 결과를 보고하고 정산
@@ -301,7 +312,7 @@ public class PurificationService {
      */
     private void settleCare(PlaySession session, UserRelic userRelic, LocalDateTime now) {
         Clarity reached = reachedClarity(session, userRelic, now);
-        userRelic.clearCarePlay(clarityPolicy.anchorFor(reached, now), now);
+        userRelic.clearCarePlay(clarityPolicy.anchorFor(userRelic, reached, now), now);
     }
 
     /**

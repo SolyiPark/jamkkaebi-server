@@ -65,6 +65,16 @@ class PurificationPropertiesTest {
     }
 
     @Test
+    @DisplayName("허용 위협 수 기본값은 3 이고 0 이하면 기동에서 거절한다")
+    void 허용_위협_수() {
+        assertThat(defaults().allowedThreatHits()).isEqualTo(3);
+        assertThatThrownBy(() -> new PurificationProperties(
+                null, null, null, null, null, 0, null, null, null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("allowed-threat-hits");
+    }
+
+    @Test
     @DisplayName("클리어 정성이 음수면 기동에서 거절한다")
     void 음수_클리어_정성() {
         assertThatThrownBy(() -> withNormal(new DifficultyParams(
@@ -167,7 +177,7 @@ class PurificationPropertiesTest {
     @DisplayName("형상 크기 범위가 뒤집히면 기동에서 거절한다")
     void 형상_크기_범위() {
         assertThatThrownBy(() -> new PurificationProperties(
-                null, null, null, null, null, 5, 2, null))
+                null, null, null, null, null, null, 5, 2, null))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
@@ -264,10 +274,10 @@ class PurificationPropertiesTest {
 
     private static PurificationProperties withNormal(DifficultyParams normal) {
         return new PurificationProperties(
-                null, null, null, null, null, null, null, Map.of(Difficulty.NORMAL, normal));
+                null, null, null, null, null, null, null, null, Map.of(Difficulty.NORMAL, normal));
     }
 
     private static PurificationProperties defaults() {
-        return new PurificationProperties(null, null, null, null, null, null, null, null);
+        return new PurificationProperties(null, null, null, null, null, null, null, null, null);
     }
 }
