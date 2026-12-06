@@ -107,11 +107,6 @@ public class UserRelic extends BaseTimeEntity {
     @Column(name = "pos_y", nullable = false)
     private int posY;
 
-    // 연속 완벽 정화. (배지 지급 기준용)
-    @ColumnDefault("0")
-    @Column(name = "perfect_streak", nullable = false)
-    private int perfectStreak;
-
     // 상자에서 뽑힌 시각
     @Column(name = "acquired_at", nullable = false)
     private LocalDateTime acquiredAt;
@@ -195,10 +190,6 @@ public class UserRelic extends BaseTimeEntity {
         careCount++;
         lastPurifiedAt = now;
         this.clarityAnchorAt = clarityAnchorAt;
-    }
-
-    public void recordPerfect(boolean perfect) {
-        perfectStreak = perfect ? perfectStreak + 1 : 0;
     }
 
     public void renameSpirit(String customName) {

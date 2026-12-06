@@ -11,15 +11,15 @@ import java.util.Map;
 import java.util.stream.Stream;
 
 /**
- * 유물 정화의 세션·검증·보상 수치(임시)
+ * 유물 정화의 세션·검증·보상 수치
  *
+ * <p>클리어 정성은 난이도마다 따로 정한다({@link DifficultyParams#clearJeongseong()}).
  *
  * @param sessionTtl         세션 토큰 수명
  * @param minPlayDuration    성공한 판에 최소한 걸려야 하는 시간. 실패(포기 포함) 보고에는 적용하지 않는다
  * @param firstRouteDifficulty 최초 정화에 고정으로 쓰는 난이도 (보통)
- * @param clearJeongseong    클리어 기본 정성. 난이도 배율을 곱한다
- * @param bonusTileJeongseong 정성 보너스 타일 1개당 정성
- * @param perfectBonusRate   완벽 정화 시 추가 정성 비율
+ * @param bonusTileJeongseong 정성 보너스 타일 1개당 정성. 배율 없이 더한다
+ * @param perfectBonusRate   완벽 정화 시 클리어 정성에 얹는 비율. 최초 정화·관리 플레이 모두 적용한다
  * @param shapeSizeMin       목표 형상 하나의 최소 칸 수
  * @param shapeSizeMax       목표 형상 하나의 최대 칸 수
  * @param difficulties       난이도별 파라미터
@@ -29,7 +29,6 @@ public record PurificationProperties(
         Duration sessionTtl,
         Duration minPlayDuration,
         Difficulty firstRouteDifficulty,
-        Integer clearJeongseong,
         Integer bonusTileJeongseong,
         BigDecimal perfectBonusRate,
         Integer shapeSizeMin,
@@ -37,25 +36,26 @@ public record PurificationProperties(
         Map<Difficulty, DifficultyParams> difficulties
 ) {
 
-    //  - 탭·위협: 위협 3개에 실패할 때 보통 플레이어 성공률이 약 84 · 71 · 49% 로 고르게 내려가도록 맞춘 값
+    //  - 탭·위협: 위협 3개에 실패할 때 보통 플레이어 성공률이 약 84 · 71 · 49% 로 고르게 내려가도록 맞춘 값에서
+    //    쉬움 위협을 4 → 3(2026-12-06), 어려움 탭 20 → 25 · 정찰 3 → 5(2026-12-04)로 더 쉽게 했다
     //  - 강화: 2 · 3 · 4칸 중 절반은 형상 안에.
     //  - 도움 1칸 (어려움만 2칸)
     //  - 보너스: 정성 타일만 1 · 2 · 3칸
+    //  - 클리어 정성: 2 · 5 · 8. 보통 한 판(약 45초)을 5로 세고 하루 4판이면 상자 하나(20)를 산다
     //  - 난이도는 선명도로만 제한한다(RestorePolicy). 해금 조건은 없다.
     private static final Map<Difficulty, DifficultyParams> DEFAULT_DIFFICULTIES = Map.of(
             Difficulty.EASY, new DifficultyParams(
-                    6, 7, 4, 1, 1, 1, 1, 3, 10, 16, 3, new BigDecimal("1.0")),
+                    6, 7, 3, 1, 1, 1, 1, 3, 10, 16, 3, 2),
             Difficulty.NORMAL, new DifficultyParams(
-                    7, 8, 6, 2, 1, 1, 2, 3, 12, 19, 3, new BigDecimal("1.2")),
+                    7, 8, 6, 2, 1, 1, 2, 3, 12, 19, 3, 5),
             Difficulty.HARD, new DifficultyParams(
-                    8, 9, 8, 2, 2, 2, 3, 4, 14, 20, 3, new BigDecimal("1.5")));
+                    8, 9, 8, 2, 2, 2, 3, 4, 14, 25, 5, 8));
 
     public PurificationProperties {
         sessionTtl = sessionTtl == null ? Duration.ofMinutes(30) : sessionTtl;
         minPlayDuration = minPlayDuration == null ? Duration.ofSeconds(5) : minPlayDuration;
         firstRouteDifficulty = firstRouteDifficulty == null ? Difficulty.NORMAL : firstRouteDifficulty;
-        clearJeongseong = orDefault(clearJeongseong, 30);
-        bonusTileJeongseong = orDefault(bonusTileJeongseong, 5);
+        bonusTileJeongseong = orDefault(bonusTileJeongseong, 1);
         perfectBonusRate = perfectBonusRate == null ? new BigDecimal("0.5") : perfectBonusRate;
         shapeSizeMin = orDefault(shapeSizeMin, 2);
         shapeSizeMax = orDefault(shapeSizeMax, 5);
@@ -104,6 +104,9 @@ public record PurificationProperties(
                         params.helperCount(), params.bonusJeongseongCount())
                 .anyMatch(count -> count < 0)) {
             throw invalid(difficulty, "타일 수는 0 이상이어야 합니다.");
+        }
+        if (params.clearJeongseong() < 0) {
+            throw invalid(difficulty, "클리어 정성은 0 이상이어야 합니다: " + params.clearJeongseong());
         }
         // 생성 순서: 형상 → 위협 → 도움 → 보너스 → 강화
         int bonus = params.bonusJeongseongCount();

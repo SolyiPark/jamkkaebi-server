@@ -4,8 +4,6 @@ import com.example.jamkkaebi.purification.config.DifficultyParams;
 import com.example.jamkkaebi.relic.domain.Difficulty;
 import com.fasterxml.jackson.annotation.JsonInclude;
 
-import java.math.BigDecimal;
-
 /**
  * 난이도 한 단계의 수치.
  *
@@ -16,6 +14,7 @@ import java.math.BigDecimal;
  * @param bonusJeongseongCount 숨겨진 정성 보너스 타일 수
  * @param shapeCount           목표 형상 수
  * @param shapeCellTotal       목표 형상들이 차지하는 칸 수의 합
+ * @param clearJeongseong      이 난이도로 성공했을 때의 정성(완벽·보너스 타일 제외)
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record DifficultyView(
@@ -31,7 +30,7 @@ public record DifficultyView(
         int shapeCellTotal,
         int tapBudget,
         int scoutLimit,
-        BigDecimal rewardMultiplier
+        int clearJeongseong
 ) {
 
     public static DifficultyView of(Difficulty difficulty, DifficultyParams params) {
@@ -39,6 +38,6 @@ public record DifficultyView(
                 params.threatCount(), params.reinforcedOnShape(), params.reinforcedOnField(),
                 params.helperCount(), params.bonusJeongseongCount(),
                 params.shapeCount(), params.shapeCellTotal(),
-                params.tapBudget(), params.scoutLimit(), params.rewardMultiplier());
+                params.tapBudget(), params.scoutLimit(), params.clearJeongseong());
     }
 }

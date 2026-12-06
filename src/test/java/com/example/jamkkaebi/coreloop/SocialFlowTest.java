@@ -190,7 +190,7 @@ class SocialFlowTest extends CoreLoopApiTestSupport {
                 .andExpect(jsonPath("$.data.recentVisitDays").value(1));
 
         post(visitor, "/api/friends/{code}/visit-reward", "", owner.code())
-                .andExpect(jsonPath("$.data.jeongseongGained").value(5));
+                .andExpect(jsonPath("$.data.jeongseongGained").value(3));
         // 보상은 열람 때 남은 방문에 붙는다 — 다시 열어도 방문한 날은 하루다.
         get(visitor, "/api/friends/{code}/exhibition", owner.code())
                 .andExpect(jsonPath("$.data.visitRewardAvailable").value(false))
@@ -236,7 +236,7 @@ class SocialFlowTest extends CoreLoopApiTestSupport {
         // 빈 전시관이어도 방문 보상은 그대로 받는다.
         post(visitor, "/api/friends/{code}/visit-reward", "", owner.code())
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.jeongseongGained").value(5));
+                .andExpect(jsonPath("$.data.jeongseongGained").value(3));
     }
 
     private Map<String, Object> card(ResultActions picks, Player player) throws Exception {

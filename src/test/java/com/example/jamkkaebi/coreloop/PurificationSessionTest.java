@@ -75,7 +75,7 @@ class PurificationSessionTest extends CoreLoopApiTestSupport {
         Player player = player("탐색가");
 
         get(player, "/api/difficulties")
-                .andExpect(jsonPath("$.data.difficulties[0].threatCount").value(4))
+                .andExpect(jsonPath("$.data.difficulties[0].threatCount").value(3))
                 .andExpect(jsonPath("$.data.difficulties[0].reinforcedOnShape").value(1))
                 .andExpect(jsonPath("$.data.difficulties[0].reinforcedOnField").value(1))
                 .andExpect(jsonPath("$.data.difficulties[0].helperCount").value(1))
@@ -176,8 +176,10 @@ class PurificationSessionTest extends CoreLoopApiTestSupport {
                 .andExpect(jsonPath("$.data.difficulty").value("NORMAL"))
                 .andExpect(jsonPath("$.data.board.seed").isNumber())
                 .andExpect(jsonPath("$.data.board.tapBudget").value(19))
-                // 완벽 정화 보너스는 관리 플레이에서만 붙는다.
-                .andExpect(jsonPath("$.data.perfectBonusEligible").value(false));
+                // 배율 대신 이 판의 클리어 정성이 실린다. 완벽 보너스는 모든 경로에 붙으므로 대상 여부를 싣지 않는다.
+                .andExpect(jsonPath("$.data.clearJeongseong").value(5))
+                .andExpect(jsonPath("$.data.rewardMultiplier").doesNotExist())
+                .andExpect(jsonPath("$.data.perfectBonusEligible").doesNotExist());
     }
 
     @Test
@@ -309,12 +311,12 @@ class PurificationSessionTest extends CoreLoopApiTestSupport {
 
         post(player, "/api/purifications/{token}/result", SUCCESS_BODY, token)
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.rewards.jeongseong").value(36));
+                .andExpect(jsonPath("$.data.rewards.jeongseong").value(8));
         int afterFirst = jeongseongOf(player);
 
         post(player, "/api/purifications/{token}/result", SUCCESS_BODY, token)
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.rewards.jeongseong").value(36));
+                .andExpect(jsonPath("$.data.rewards.jeongseong").value(8));
 
         assertThat(jeongseongOf(player)).isEqualTo(afterFirst);
         assertThat(userRelicRepository.findByUserIdAndRelicId(player.id(), 1)
@@ -482,18 +484,18 @@ class PurificationSessionTest extends CoreLoopApiTestSupport {
     }
 
     @Test
-    @DisplayName("완벽 정화 보너스는 관리 플레이에만 붙는다")
+    @DisplayName("관리 플레이의 완벽 정화는 클리어 정성의 1.5배다 — 연속 완벽 수는 싣지 않는다")
     void 완벽_정화_보너스() throws Exception {
         Player player = player("장인");
         giveCompleted(player, 1);
 
-        // 보통 배율 1.2 에 완벽 보너스 50% → 30 × 1.2 × 1.5 = 54
+        // 보통 5 에 완벽 보너스 50% → 7.5 를 반올림해 8
         clearPhase(player, 1, Difficulty.NORMAL)
                 .andExpect(jsonPath("$.data.perfect").value(true))
-                .andExpect(jsonPath("$.data.perfectStreak").value(1))
-                .andExpect(jsonPath("$.data.rewards.jeongseong").value(54));
+                .andExpect(jsonPath("$.data.perfectStreak").doesNotExist())
+                .andExpect(jsonPath("$.data.rewards.jeongseong").value(8));
 
-        // 손상이 있으면 보너스가 빠지고 연속도 끊긴다 — 30 × 1.2 = 36
+        // 손상이 있으면 보너스가 빠진다 — 5
         String token = startPurification(player, 1, Difficulty.NORMAL);
         clock.advance(Duration.ofMinutes(1));
         post(player, "/api/purifications/{token}/result", """
@@ -501,8 +503,62 @@ class PurificationSessionTest extends CoreLoopApiTestSupport {
                  "bonusTiles":{"jeongseong":0}}
                 """, token)
                 .andExpect(jsonPath("$.data.perfect").value(false))
-                .andExpect(jsonPath("$.data.perfectStreak").value(0))
-                .andExpect(jsonPath("$.data.rewards.jeongseong").value(36));
+                .andExpect(jsonPath("$.data.perfectStreak").doesNotExist())
+                .andExpect(jsonPath("$.data.rewards.jeongseong").value(5));
+    }
+
+    @Test
+    @DisplayName("최초 정화도 손상 0 으로 성공하면 완벽 정화다 — 보통 5 가 8 이 된다")
+    void 최초_정화의_완벽_정화() throws Exception {
+        Player player = player("새내기");
+        give(player, 1);
+
+        String perfectToken = startPurification(player, 1, null);
+        clock.advance(Duration.ofMinutes(1));
+        post(player, "/api/purifications/{token}/result", SUCCESS_BODY, perfectToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.perfect").value(true))
+                .andExpect(jsonPath("$.data.rewards.jeongseong").value(8));
+
+        // 다음 페이즈를 손상을 입고 마치면 보너스가 없다.
+        String damagedToken = startPurification(player, 1, null);
+        clock.advance(Duration.ofMinutes(1));
+        post(player, "/api/purifications/{token}/result", """
+                {"result":"SUCCESS","tapsUsed":10,"scoutsUsed":1,"damage":40,
+                 "bonusTiles":{"jeongseong":0}}
+                """, damagedToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.perfect").value(false))
+                .andExpect(jsonPath("$.data.rewards.jeongseong").value(5));
+
+        assertThat(jeongseongOf(player)).isEqualTo(13);
+    }
+
+    @Test
+    @DisplayName("쉬움 · 어려움의 클리어 정성은 2 · 8 이고 완벽이면 3 · 12 다")
+    void 난이도별_클리어_정성() throws Exception {
+        Player player = player("장인");
+        giveCompleted(player, 1);
+        giveCompleted(player, 2);
+
+        clearPhase(player, 1, Difficulty.HARD)
+                .andExpect(jsonPath("$.data.rewards.jeongseong").value(12));
+
+        String token = startPurification(player, 2, Difficulty.HARD);
+        clock.advance(Duration.ofMinutes(1));
+        post(player, "/api/purifications/{token}/result", """
+                {"result":"SUCCESS","tapsUsed":10,"scoutsUsed":1,"damage":40,
+                 "bonusTiles":{"jeongseong":0}}
+                """, token)
+                .andExpect(jsonPath("$.data.rewards.jeongseong").value(8));
+
+        get(player, "/api/difficulties")
+                .andExpect(jsonPath("$.data.difficulties[0].clearJeongseong").value(2))
+                .andExpect(jsonPath("$.data.difficulties[1].clearJeongseong").value(5))
+                .andExpect(jsonPath("$.data.difficulties[2].clearJeongseong").value(8))
+                .andExpect(jsonPath("$.data.difficulties[2].tapBudget").value(25))
+                .andExpect(jsonPath("$.data.difficulties[2].scoutLimit").value(5))
+                .andExpect(jsonPath("$.data.difficulties[0].rewardMultiplier").doesNotExist());
     }
 
     @Test
@@ -513,16 +569,16 @@ class PurificationSessionTest extends CoreLoopApiTestSupport {
         String token = startPurification(player, 1, null);
         clock.advance(Duration.ofMinutes(1));
 
-        // 30 × 1.2 = 36 에 정성 타일 2개(×5) → 46
+        // 손상이 있는 보통 성공 5 에 정성 타일 2개(×1) → 7
         post(player, "/api/purifications/{token}/result", """
-                {"result":"SUCCESS","tapsUsed":10,"scoutsUsed":1,"damage":0,
+                {"result":"SUCCESS","tapsUsed":10,"scoutsUsed":1,"damage":40,
                  "bonusTiles":{"jeongseong":2}}
                 """, token)
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.rewards.jeongseong").value(46))
+                .andExpect(jsonPath("$.data.rewards.jeongseong").value(7))
                 .andExpect(jsonPath("$.data.rewards.eraCrystal").doesNotExist());
 
-        assertThat(jeongseongOf(player)).isEqualTo(46);
+        assertThat(jeongseongOf(player)).isEqualTo(7);
     }
 
     @Test
@@ -533,17 +589,17 @@ class PurificationSessionTest extends CoreLoopApiTestSupport {
         String token = startPurification(player, 1, Difficulty.NORMAL);
         clock.advance(Duration.ofMinutes(1));
 
-        // 30 × 1.2 × 1.5 = 54 에 정성 타일 2개(×5) → 64
+        // 완벽 보통 8 에 정성 타일 2개(×1) → 10. 타일에는 완벽 비율을 곱하지 않는다
         post(player, "/api/purifications/{token}/result", """
                 {"result":"SUCCESS","tapsUsed":10,"scoutsUsed":1,"damage":0,
                  "bonusTiles":{"jeongseong":2}}
                 """, token)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.perfect").value(true))
-                .andExpect(jsonPath("$.data.rewards.jeongseong").value(64))
+                .andExpect(jsonPath("$.data.rewards.jeongseong").value(10))
                 .andExpect(jsonPath("$.data.rewards.eraCrystal").doesNotExist());
 
-        assertThat(jeongseongOf(player)).isEqualTo(64);
+        assertThat(jeongseongOf(player)).isEqualTo(10);
     }
 
     @Test
@@ -559,10 +615,10 @@ class PurificationSessionTest extends CoreLoopApiTestSupport {
                  "bonusTiles":{"jeongseong":0,"eraCrystal":1}}
                 """, token)
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.rewards.jeongseong").value(36))
+                .andExpect(jsonPath("$.data.rewards.jeongseong").value(8))
                 .andExpect(jsonPath("$.data.rewards.eraCrystal").doesNotExist());
 
-        assertThat(jeongseongOf(player)).isEqualTo(36);
+        assertThat(jeongseongOf(player)).isEqualTo(8);
     }
 
     @Test

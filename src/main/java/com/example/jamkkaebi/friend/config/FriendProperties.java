@@ -5,7 +5,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import java.time.Duration;
 
 /**
- * 친구 시스템 수치. 기본값은 기획서 13장의 숫자이며, 보상 정성만 재화 기획 확정 전의 임시값이다.
+ * 친구 시스템 수치. 기본값은 기획서 13장의 숫자이고, 보상 정성은 2026-12-05 재화 수치 조정(방문 3, 선물 1)을 따른다.
  *
  * @param friendLimit                 최대 친구 수
  * @param receivedRequestLimit        받은 요청 대기 상한
@@ -48,7 +48,7 @@ public record FriendProperties(
         recommendationPoolSize = orDefault(recommendationPoolSize, 20);
         lookupPerMinute = orDefault(lookupPerMinute, 10);
         lookupPerDay = orDefault(lookupPerDay, 100);
-        visitRewardJeongseong = orDefault(visitRewardJeongseong, 5);
+        visitRewardJeongseong = orDefault(visitRewardJeongseong, 3);
         giftExtraConversionLimit = orDefault(giftExtraConversionLimit, 3);
     }
 

@@ -143,8 +143,7 @@ public class PurificationService {
                 difficulty,
                 owned.master().getSealMedium(),
                 boardOf(session.getBoardSeed(), params),
-                params.rewardMultiplier(),
-                plan.entryRoute().allowsPerfectBonus());
+                params.clearJeongseong());
     }
 
     // 같은 시드·같은 난이도면 같은 보드
@@ -250,7 +249,8 @@ public class PurificationService {
         session.fillPlanClarity(clarityPolicy.clarityOf(userRelic, now));
 
         boolean success = request.result() == PlayResult.SUCCESS;
-        boolean perfect = success && request.damage() == 0 && session.getEntryRoute().allowsPerfectBonus();
+        // 완벽은 경로와 관계없이 손상 0 성공이다. 연속 완벽 수는 세지 않는다.
+        boolean perfect = success && request.damage() == 0;
         RewardCalculator.Reward reward = rewardCalculator.calculate(
                 difficulties.params(session.getDifficulty()), success, perfect, bonusJeongseong);
 
@@ -262,9 +262,6 @@ public class PurificationService {
             } else {
                 settleCare(session, userRelic, now);
             }
-        }
-        if (session.getEntryRoute() == EntryRoute.CARE) {
-            userRelic.recordPerfect(perfect);
         }
         if (success) {
             // 최초 정화든 관리 플레이든 성공으로 정산한 판은 그날의 연속 기록을 채운다. 사용자 행은 이미 잠겨 있다.
@@ -358,7 +355,6 @@ public class PurificationService {
         return new PurificationResultResponse(
                 session.getResult(),
                 Boolean.TRUE.equals(session.getPerfect()),
-                first ? null : userRelic.getPerfectStreak(),
                 new PurificationResultResponse.Rewards(session.getJeongseongEarned()),
                 RelicCard.of(master, userRelic),
                 userRelic.getStatus(),

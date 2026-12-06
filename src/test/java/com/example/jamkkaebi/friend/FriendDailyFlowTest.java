@@ -47,9 +47,9 @@ class FriendDailyFlowTest extends FriendApiTestSupport {
         post(alice, "/api/friends/{code}/gift", bob.code())
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value("GIFT_SENT"))
-                .andExpect(jsonPath("$.data.jeongseongGained").value(3))
+                .andExpect(jsonPath("$.data.jeongseongGained").value(1))
                 .andExpect(jsonPath("$.data.giftState").value("SENT"));
-        assertThat(jeongseongOf(alice)).isEqualTo(3);
+        assertThat(jeongseongOf(alice)).isEqualTo(1);
         assertThat(jeongseongOf(bob)).isZero();
         get(bob, "/api/friends").andExpect(jsonPath("$.data.today.giftTicketAvailable").value(true));
 
@@ -71,8 +71,8 @@ class FriendDailyFlowTest extends FriendApiTestSupport {
         get(bob, "/api/friends").andExpect(jsonPath("$.data.today.giftTicketAvailable").value(false));
         post(alice, "/api/friends/{code}/gift", carol.code())
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.jeongseongGained").value(3));
-        assertThat(jeongseongOf(alice)).isEqualTo(6);
+                .andExpect(jsonPath("$.data.jeongseongGained").value(1));
+        assertThat(jeongseongOf(alice)).isEqualTo(2);
     }
 
     @Test
@@ -91,7 +91,7 @@ class FriendDailyFlowTest extends FriendApiTestSupport {
         for (int i = 1; i <= 3; i++) {
             post(senders.get(i), "/api/friends/{code}/gift", bob.code()).andExpect(status().isOk());
         }
-        assertThat(jeongseongOf(bob)).isEqualTo(9);
+        assertThat(jeongseongOf(bob)).isEqualTo(3);
 
         get(senders.get(4), "/api/friends").andExpect(jsonPath("$.data.friends[0].giftState").value("RECEIVER_FULL"));
         post(senders.get(4), "/api/friends/{code}/gift", bob.code())
@@ -113,12 +113,12 @@ class FriendDailyFlowTest extends FriendApiTestSupport {
         post(alice, "/api/friends/{code}/visit-reward", bob.code())
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value("VISIT_RECORDED"))
-                .andExpect(jsonPath("$.data.jeongseongGained").value(5));
+                .andExpect(jsonPath("$.data.jeongseongGained").value(3));
         post(alice, "/api/friends/{code}/visit-reward", carol.code())
                 .andExpect(jsonPath("$.data.jeongseongGained").value(0));
         post(alice, "/api/friends/{code}/visit-reward", bob.code())
                 .andExpect(jsonPath("$.data.jeongseongGained").value(0));
-        assertThat(jeongseongOf(alice)).isEqualTo(5);
+        assertThat(jeongseongOf(alice)).isEqualTo(3);
         get(alice, "/api/friends")
                 .andExpect(jsonPath("$.data.today.visitRewardClaimed").value(true))
                 .andExpect(jsonPath("$.data.friends[?(@.friendCode == '%s')].visitedToday".formatted(bob.code()))
@@ -130,8 +130,8 @@ class FriendDailyFlowTest extends FriendApiTestSupport {
         clock.set(NEXT_DAY);
 
         post(alice, "/api/friends/{code}/visit-reward", carol.code())
-                .andExpect(jsonPath("$.data.jeongseongGained").value(5));
-        assertThat(jeongseongOf(alice)).isEqualTo(10);
+                .andExpect(jsonPath("$.data.jeongseongGained").value(3));
+        assertThat(jeongseongOf(alice)).isEqualTo(6);
     }
 
     @Test
@@ -229,7 +229,7 @@ class FriendDailyFlowTest extends FriendApiTestSupport {
         assertThat(jeongseongOf(alice)).isZero();
 
         post(alice, "/api/friends/{code}/visit-reward", bob.code())
-                .andExpect(jsonPath("$.data.jeongseongGained").value(5));
+                .andExpect(jsonPath("$.data.jeongseongGained").value(3));
         // 보상은 열람 때 남긴 오늘의 방문 행에 붙는다 — 방문한 날이 두 번 세지지 않는다.
         get(alice, "/api/friends/{code}/exhibition", bob.code())
                 .andExpect(jsonPath("$.data.visitRewardAvailable").value(false))
@@ -238,7 +238,7 @@ class FriendDailyFlowTest extends FriendApiTestSupport {
                 .andExpect(jsonPath("$.data.visitRewardAvailable").value(false));
         post(alice, "/api/friends/{code}/visit-reward", carol.code())
                 .andExpect(jsonPath("$.data.jeongseongGained").value(0));
-        assertThat(jeongseongOf(alice)).isEqualTo(5);
+        assertThat(jeongseongOf(alice)).isEqualTo(3);
         assertThat(visitLogRepository.count()).as("오늘 방문한 친구마다 한 행").isEqualTo(2);
     }
 
@@ -254,11 +254,11 @@ class FriendDailyFlowTest extends FriendApiTestSupport {
         get(viewFirst, "/api/friends/{code}/exhibition", host.code())
                 .andExpect(jsonPath("$.data.recentVisitDays").value(1));
         post(viewFirst, "/api/friends/{code}/visit-reward", host.code())
-                .andExpect(jsonPath("$.data.jeongseongGained").value(5));
+                .andExpect(jsonPath("$.data.jeongseongGained").value(3));
 
         // 열지 않고 보상부터 받아도 그날 방문으로 남는다.
         post(rewardFirst, "/api/friends/{code}/visit-reward", host.code())
-                .andExpect(jsonPath("$.data.jeongseongGained").value(5));
+                .andExpect(jsonPath("$.data.jeongseongGained").value(3));
         get(rewardFirst, "/api/friends/{code}/exhibition", host.code())
                 .andExpect(jsonPath("$.data.visitRewardAvailable").value(false))
                 .andExpect(jsonPath("$.data.recentVisitDays").value(1));
@@ -266,8 +266,8 @@ class FriendDailyFlowTest extends FriendApiTestSupport {
         get(viewFirst, "/api/friends/{code}/exhibition", host.code())
                 .andExpect(jsonPath("$.data.visitRewardAvailable").value(false))
                 .andExpect(jsonPath("$.data.recentVisitDays").value(1));
-        assertThat(jeongseongOf(viewFirst)).isEqualTo(5);
-        assertThat(jeongseongOf(rewardFirst)).isEqualTo(5);
+        assertThat(jeongseongOf(viewFirst)).isEqualTo(3);
+        assertThat(jeongseongOf(rewardFirst)).isEqualTo(3);
         assertThat(visitLogRepository.count()).as("사람마다 오늘 한 행").isEqualTo(2);
     }
 
@@ -302,7 +302,7 @@ class FriendDailyFlowTest extends FriendApiTestSupport {
             pool.shutdownNow();
         }
 
-        assertThat(jeongseongOf(visitor)).isEqualTo(5 * days);
+        assertThat(jeongseongOf(visitor)).isEqualTo(3 * days);
         get(visitor, "/api/friends/{code}/exhibition", host.code())
                 .andExpect(jsonPath("$.data.recentVisitDays").value(days));
     }
