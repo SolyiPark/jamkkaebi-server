@@ -14,6 +14,13 @@ public interface FriendRecommendationRepository extends JpaRepository<FriendReco
 
     List<FriendRecommendation> findAllByUserIdAndRecommendedDateOrderByIdAsc(Long userId, LocalDate recommendedDate);
 
+    /**
+     * 오늘 추천한 사람의 id만 준다. 엔티티가 아니라 값이라 영속성 컨텍스트에 올라가지 않는다.
+     * 잠그기 전에 읽을 때 쓴다 — 잠그기 전에 엔티티를 올려 두면 잠근 뒤 다시 읽어도 그 옛 값(요청 여부)을 돌려준다.
+     */
+    @Query("SELECT r.recommendedUserId FROM FriendRecommendation r WHERE r.userId = :userId AND r.recommendedDate = :day")
+    List<Long> findRecommendedUserIds(@Param("userId") Long userId, @Param("day") LocalDate day);
+
     Optional<FriendRecommendation> findByUserIdAndRecommendedUserIdAndRecommendedDate(
             Long userId, Long recommendedUserId, LocalDate recommendedDate);
 

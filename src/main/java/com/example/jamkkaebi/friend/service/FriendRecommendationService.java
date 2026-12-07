@@ -94,14 +94,20 @@ public class FriendRecommendationService {
         User me = friendUsers.me(myFriendCode);
         LocalDate today = gameClock.today();
 
-        List<FriendRecommendation> picks = picksOf(me.getId(), today);
+        // 잠그기 전에는 id만 읽는다. 추천 엔티티를 먼저 올려 두면, 그사이 커밋된 요청 표시(requested)를
+        // 잠근 뒤 다시 읽어도 영속성 컨텍스트의 옛 값이 나와 남은 요청 수를 부풀린다.
+        Set<Long> pickedToday = new HashSet<>(recommendationRepository.findRecommendedUserIds(me.getId(), today));
         // 차단으로 빈 자리는 채우지 않는다.
-        int missing = properties.recommendationCount() - picks.size();
+        int missing = properties.recommendationCount() - pickedToday.size();
+        List<FriendRecommendation> picks = null;
         if (missing > 0) {
-            List<User> candidates = pickFor(me.getId(), today, missing, recommendedIdsOf(picks));
+            List<User> candidates = pickFor(me.getId(), today, missing, pickedToday);
             if (!candidates.isEmpty()) {
                 picks = fill(me.getId(), today, candidates);
             }
+        }
+        if (picks == null) {
+            picks = picksOf(me.getId(), today);
         }
 
         Set<Long> blocked = new HashSet<>(blockRepository.findCounterpartIds(me.getId()));

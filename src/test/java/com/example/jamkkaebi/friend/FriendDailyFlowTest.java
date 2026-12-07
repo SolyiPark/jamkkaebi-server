@@ -2,13 +2,19 @@ package com.example.jamkkaebi.friend;
 
 import com.example.jamkkaebi.friend.domain.Block;
 import com.example.jamkkaebi.friend.domain.FriendRecommendation;
+import com.example.jamkkaebi.friend.dto.response.RecommendationsResponse;
 import com.example.jamkkaebi.friend.service.FriendCleanupScheduler;
+import com.example.jamkkaebi.friend.service.FriendRecommendationService;
+import com.example.jamkkaebi.friend.service.FriendRequestService;
 import com.example.jamkkaebi.friend.spi.ExhibitionView;
 import com.example.jamkkaebi.relic.domain.Era;
 import com.example.jamkkaebi.support.FakeExhibitionViewReader;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -18,8 +24,12 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeoutException;
 
+import static java.util.concurrent.TimeUnit.MILLISECONDS;
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.startsWith;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -34,6 +44,12 @@ class FriendDailyFlowTest extends FriendApiTestSupport {
 
     @Autowired
     private FriendCleanupScheduler cleanupScheduler;
+    @Autowired
+    private FriendRecommendationService recommendationService;
+    @Autowired
+    private FriendRequestService friendRequestService;
+    @Autowired
+    private PlatformTransactionManager transactionManager;
 
     @Test
     @DisplayName("선물은 하루에 친구 한 명에게만 — 자정이 지나면 다시 보낼 수 있고 받은 상자권은 사라진다")
@@ -457,6 +473,51 @@ class FriendDailyFlowTest extends FriendApiTestSupport {
 
         List<String> picks = read(get(me, "/api/friends/recommendations"), "$.data.players[*].friendCode");
         assertThat(picks).hasSize(3).startsWith(early.code()).contains(lateOne.code(), lateTwo.code());
+    }
+
+    @Test
+    @DisplayName("빈 추천 자리를 채우는 동안 추천한 사람에게 보낸 요청이 커밋되면, 잠근 뒤의 요청 표시로 남은 요청 수를 센다")
+    void fillSeesRequestCommittedWhileWaitingForLock() throws Exception {
+        Player me = player("나");
+        Player early = player("먼저");
+        List<String> firstPicks = read(get(me, "/api/friends/recommendations"), "$.data.players[*].friendCode");
+        assertThat(firstPicks).containsExactly(early.code());
+        Player late = player("나중");
+
+        CountDownLatch sent = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+        transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            // 요청 보내기는 나와 상대를 잠그고 추천에 요청 표시를 한 채 커밋하지 않고 기다린다
+            Future<?> sending = pool.submit(() -> transaction.executeWithoutResult(status -> {
+                friendRequestService.send(me.code(), early.code());
+                sent.countDown();
+                try {
+                    release.await(5, SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }));
+            assertThat(sent.await(5, SECONDS)).isTrue();
+
+            // 조회는 요청 표시가 커밋되기 전에 오늘 추천을 읽고, 빈 자리를 채우려 나를 잠글 때 기다린다
+            Future<RecommendationsResponse> recommending = pool.submit(() -> recommendationService.today(me.code()));
+            assertThatThrownBy(() -> recommending.get(300, MILLISECONDS)).isInstanceOf(TimeoutException.class);
+
+            release.countDown();
+            sending.get(5, SECONDS);
+            RecommendationsResponse response = recommending.get(5, SECONDS);
+            assertThat(response.players()).extracting(player -> player.player().friendCode())
+                    .containsExactly(early.code(), late.code());
+            assertThat(response.players()).extracting(RecommendationsResponse.RecommendedPlayer::requested)
+                    .containsExactly(true, false);
+            assertThat(response.remaining()).isEqualTo(1);
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
     }
 
     @Test
