@@ -14,7 +14,7 @@ import java.time.Duration;
  * @param pityThreshold      한 유물이 이 횟수만큼 연속으로 안 나오면 다음 상자에서 확정 등장
  * @param duplicateJeongseong 중복 카드 1장이 주는 정성
  * @param purchasePrice      정성으로 상자를 더 여는 값. <b>음수면 구매 경로가 닫힌다</b>
- * @param purchaseDailyLimit 1일 구매 상한. <b>0 이하면 상한이 없다</b>
+ * @param purchaseDailyLimit 1일 구매 상한. <b>0 이하면 상한이 없다</b>. 기본값은 0(상한 없음)이다
  * @param logRetention       상자 기록 보관 기간. <b>하루 이상</b>이어야 한다 — 상자 기록은 24시간 동안 멱등 키로 쓰인다
  * @param freeInterval       무료 상자를 연 뒤 다음 무료 상자가 열리기까지의 간격. 게임 날짜(자정)와 관계없다
  */
@@ -38,7 +38,7 @@ public record BoxProperties(
         pityThreshold = orDefault(pityThreshold, 7);
         duplicateJeongseong = orDefault(duplicateJeongseong, 5);
         purchasePrice = orDefault(purchasePrice, 20);
-        purchaseDailyLimit = orDefault(purchaseDailyLimit, 1);
+        purchaseDailyLimit = orDefault(purchaseDailyLimit, 0);
         logRetention = logRetention == null ? Duration.ofDays(30) : logRetention;
         freeInterval = freeInterval == null ? Duration.ofHours(24) : freeInterval;
         // 잘못된 값은 상자를 여는 순간에야 드러난다(가중치 합 0 이면 뽑기에서 예외, 작업대 0칸이면 아무도 못 연다). 기동에서 막는다.
@@ -80,8 +80,8 @@ public record BoxProperties(
      * 1일 구매 상한이 걸려 있는가.
      *
      * <p>상한 없음을 {@code null} 로 두지 않는 이유는, 기본값이 있는 설정에서는 키를 지우거나 비워도
-     * 기본값(1)이 들어와 {@code null} 에 영영 닿지 않기 때문이다. 그래서 구매가와 같은 방식으로
-     * <b>범위를 벗어난 값</b>을 스위치로 쓴다 — 0 이하면 무제한이다.
+     * 기본값이 들어와 {@code null} 에 영영 닿지 않기 때문이다. 그래서 구매가와 같은 방식으로
+     * <b>범위를 벗어난 값</b>을 스위치로 쓴다 — 0 이하면 무제한이다. 기본값(0)도 무제한이다.
      */
     public boolean hasPurchaseDailyLimit() {
         return purchaseDailyLimit > 0;

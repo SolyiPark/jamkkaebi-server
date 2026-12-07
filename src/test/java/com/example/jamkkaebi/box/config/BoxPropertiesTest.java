@@ -23,7 +23,7 @@ class BoxPropertiesTest {
         assertThat(properties.newCardWeight() + properties.duplicateWeight()).isEqualTo(100);
         assertThat(properties.pityThreshold()).isEqualTo(7);
         assertThat(properties.purchasable()).isTrue();
-        assertThat(properties.hasPurchaseDailyLimit()).isTrue();
+        assertThat(properties.hasPurchaseDailyLimit()).as("1일 구매 상한은 기본으로 없다").isFalse();
     }
 
     @Test
