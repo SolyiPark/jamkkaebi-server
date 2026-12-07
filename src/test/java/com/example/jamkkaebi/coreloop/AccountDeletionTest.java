@@ -1,9 +1,12 @@
 package com.example.jamkkaebi.coreloop;
 
+import com.example.jamkkaebi.auth.domain.AuthHandoff;
 import com.example.jamkkaebi.auth.repository.AuthHandoffRepository;
 import com.example.jamkkaebi.auth.repository.RefreshTokenRepository;
+import com.example.jamkkaebi.auth.service.AuthService;
 import com.example.jamkkaebi.auth.service.HandoffService;
 import com.example.jamkkaebi.auth.service.RefreshTokenService;
+import com.example.jamkkaebi.common.policy.TokenHasher;
 import com.example.jamkkaebi.exhibition.repository.ExhibitionVisitRepository;
 import com.example.jamkkaebi.friend.domain.Block;
 import com.example.jamkkaebi.friend.domain.FriendRecommendation;
@@ -14,6 +17,9 @@ import com.example.jamkkaebi.friend.repository.FriendRecommendationRepository;
 import com.example.jamkkaebi.friend.repository.FriendRequestRepository;
 import com.example.jamkkaebi.friend.repository.FriendshipRepository;
 import com.example.jamkkaebi.friend.repository.VisitLogRepository;
+import com.example.jamkkaebi.friend.service.FriendUsers;
+import com.example.jamkkaebi.global.exception.BusinessException;
+import com.example.jamkkaebi.global.exception.ErrorCode;
 import com.example.jamkkaebi.relic.domain.Difficulty;
 import com.example.jamkkaebi.relic.domain.Era;
 import com.example.jamkkaebi.relic.domain.UserBuilding;
@@ -23,12 +29,17 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -61,6 +72,12 @@ class AccountDeletionTest extends CoreLoopApiTestSupport {
     private HandoffService handoffService;
     @Autowired
     private ApplicationEventPublisher eventPublisher;
+    @Autowired
+    private AuthService authService;
+    @Autowired
+    private FriendUsers friendUsers;
+    @Autowired
+    private PlatformTransactionManager transactionManager;
 
     @AfterEach
     void clearOtherTables() {
@@ -188,5 +205,53 @@ class AccountDeletionTest extends CoreLoopApiTestSupport {
         // 탈퇴 직전에 끝난 요청의 접속 기록이 늦게 와도 스냅샷을 되살리지 않는다
         eventPublisher.publishEvent(new UserActivityRecordedEvent(me.id(), LocalDateTime.now(clock)));
         assertThat(snapshotRepository.findById(me.id())).isEmpty();
+    }
+
+    @Test
+    @DisplayName("친구 기능이 잠글 때 탈퇴한 상대는 빠진 것으로 드러나고, 본인이 탈퇴했으면 사용자 없음이다")
+    void 친구_잠금은_탈퇴를_확인한다() throws Exception {
+        Player me = player("남는이");
+        Player gone = player("떠나는이");
+        delete(gone, "/api/users/me").andExpect(status().isOk());
+
+        TransactionTemplate readCommitted = new TransactionTemplate(transactionManager);
+        readCommitted.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+
+        Boolean partnerPresent = readCommitted.execute(status -> friendUsers.lock(me.id(), gone.id()));
+        Boolean mePresent = readCommitted.execute(status -> friendUsers.lock(me.id()));
+        assertThat(partnerPresent).isFalse();
+        assertThat(mePresent).isTrue();
+        assertThatThrownBy(() -> readCommitted.executeWithoutResult(status -> friendUsers.lock(gone.id(), me.id())))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        exception -> assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.USER_NOT_FOUND));
+    }
+
+    @Test
+    @DisplayName("로그인 처리와 탈퇴가 겹쳐도 지워진 사용자에게 인계 코드·Refresh Token 을 다시 만들지 않는다")
+    void 인증_기록을_다시_만들지_않는다() throws Exception {
+        Player me = player("떠나는이");
+        delete(me, "/api/users/me").andExpect(status().isOk());
+
+        assertThatThrownBy(() -> handoffService.issue(me.id(), TokenHasher.sha256("verifier"), false))
+                .isInstanceOf(BusinessException.class);
+        assertThat(refreshTokenService.rotate(me.id(), "old-refresh", "new-refresh", 60_000L, "test"))
+                .isEqualTo(RefreshTokenService.RotationResult.NOT_FOUND);
+
+        // 탈퇴 직전에 받아 둔 인계 코드를 교환하는 경우: 사용자를 잠그다 없음을 알고 토큰을 만들지 않는다
+        String code = "handoff-" + UUID.randomUUID();
+        authHandoffRepository.save(AuthHandoff.builder()
+                .code(code)
+                .userId(me.id())
+                .verifierHash(TokenHasher.sha256("verifier"))
+                .expiresAt(LocalDateTime.now(ZoneId.of("Asia/Seoul")).plusMinutes(1))
+                .newUser(false)
+                .build());
+        assertThatThrownBy(() -> authService.exchange(code, "verifier", "test"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        exception -> assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.USER_NOT_FOUND));
+
+        assertThat(refreshTokenRepository.findAll()).noneMatch(token -> token.getUserId().equals(me.id()));
+        assertThat(authHandoffRepository.findAll()).filteredOn(handoff -> handoff.getUserId().equals(me.id()))
+                .hasSize(1);
     }
 }

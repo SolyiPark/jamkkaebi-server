@@ -14,7 +14,6 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.LocalDateTime;
-import java.util.List;
 import java.util.Optional;
 
 /**
@@ -67,7 +66,7 @@ public class ExhibitionSnapshotService {
     // 사용자 행을 잠근 뒤 그 시점의 공개용 전시관으로 덮어쓴다.
     // 탈퇴로 사용자 행이 없어졌으면 찍지 않는다 — 탈퇴 직전에 끝난 요청의 접속 기록이 지운 스냅샷을 되살리지 않게 한다.
     private void capture(Long userId, LocalDateTime capturedAt) {
-        if (userRepository.lockAllByIds(List.of(userId)).isEmpty()) {
+        if (userRepository.lockById(userId).isEmpty()) {
             return;
         }
         String payload = objectMapper.writeValueAsString(viewReader.readPublicView(userId));

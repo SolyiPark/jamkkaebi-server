@@ -58,8 +58,7 @@ public class GiftService {
         User friend = friendUsers.findByCode(rawFriendCode)
                 .filter(other -> !other.getId().equals(me.getId()))
                 .orElseThrow(() -> new BusinessException(ErrorCode.FRIEND_NOT_FOUND));
-        friendUsers.lock(me.getId(), friend.getId());
-        if (!socialGraph.areFriends(me.getId(), friend.getId())) {
+        if (!friendUsers.lock(me.getId(), friend.getId()) || !socialGraph.areFriends(me.getId(), friend.getId())) {
             throw new BusinessException(ErrorCode.FRIEND_NOT_FOUND);
         }
 

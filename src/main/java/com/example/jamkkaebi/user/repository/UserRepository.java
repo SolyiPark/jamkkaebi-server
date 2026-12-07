@@ -48,6 +48,16 @@ public interface UserRepository extends JpaRepository<User, Long> {
     List<User> lockAllByIds(@Param("ids") Collection<Long> ids);
 
     /**
+     * 사용자 행 하나를 잠근다. 그사이 탈퇴해 행이 없으면 비어 있다.
+     *
+     * <p>탈퇴({@code AccountDeletionService})도 사용자 행을 먼저 잠그므로, 사용자 번호로 행을 새로 만드는 쓰기(토큰·인계 코드 등)는
+     * 이것으로 잠그고 있는지 본 뒤에 저장한다. 그래야 탈퇴가 지운 행을 지워진 번호로 다시 만들지 않는다.
+     */
+    default Optional<User> lockById(Long userId) {
+        return lockAllByIds(List.of(userId)).stream().findFirst();
+    }
+
+    /**
      * 정성을 적립한다. <b>읽고 더해서 쓰지 않고</b> 한 문장으로 더한다.
      *
      * <p>엔티티 값을 읽어 더하면, 같은 사용자의 다른 트랜잭션(방문 보상과 선물 환산이 동시에 오는 경우)이
