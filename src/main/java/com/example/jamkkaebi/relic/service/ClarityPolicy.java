@@ -31,6 +31,14 @@ public class ClarityPolicy {
         this.buildingEffects = buildingEffects;
     }
 
+    /**
+     * 한 주인의 유물 여럿을 계산할 때 쓴다. 주인의 건물 레벨을 지금 한 번 읽어 두어, 유물마다(정렬 비교마다) 건물을 다시
+     * 조회하지 않는다. 돌려준 정책은 요청 하나에서 쓰고 버린다 — 그 뒤에 바뀐 건물 레벨은 반영하지 않는다.
+     */
+    public ClarityPolicy forOwner(Long userId) {
+        return new ClarityPolicy(properties, buildingEffects.preloadedFor(userId));
+    }
+
     // 현재 선명도. 아직 오염 관리를 마치지 않은 유물은 {@code null}
     public Clarity clarityOf(UserRelic userRelic, LocalDateTime now) {
         if (!userRelic.isCompleted()) {

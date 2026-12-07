@@ -278,11 +278,12 @@ public class ExhibitionService {
                 .toList();
         Map<Integer, RelicMaster> relicMasters = catalog.relics(
                 completed.stream().map(UserRelic::getRelicId).toList());
+        ClarityPolicy clarity = clarityPolicy.forOwner(user.getId());
         List<ExhibitSpiritView> spirits = completed.stream()
                 .map(relic -> ExhibitSpiritView.of(
                         relicMasters.get(relic.getRelicId()),
                         relic,
-                        clarityPolicy.clarityOf(relic, now)))
+                        clarity.clarityOf(relic, now)))
                 .toList();
         List<ExhibitRelicView> relicViews = completed.stream()
                 .map(relic -> ExhibitRelicView.of(relicMasters.get(relic.getRelicId()), relic))

@@ -89,14 +89,16 @@ public class WorkbenchService {
                 .map(userRelic -> SlotView.of(masters.get(userRelic.getRelicId()), userRelic))
                 .toList();
 
+        // 정렬 비교마다 선명도를 다시 계산하므로 건물 레벨은 한 번만 읽어 둔다
+        ClarityPolicy clarity = clarityPolicy.forOwner(user.getId());
         List<SpiritView> spirits = owned.stream()
                 .filter(UserRelic::isCompleted)
-                .sorted(careOrder(now))
+                .sorted(careOrder(clarity, now))
                 .map(userRelic -> SpiritView.of(
                         masters.get(userRelic.getRelicId()),
                         userRelic,
-                        clarityPolicy.clarityOf(userRelic, now),
-                        clarityPolicy.nextChangeAt(userRelic, now)))
+                        clarity.clarityOf(userRelic, now),
+                        clarity.nextChangeAt(userRelic, now)))
                 .toList();
 
         return new WorkbenchResponse(
@@ -142,13 +144,13 @@ public class WorkbenchService {
     }
 
     // 돌봐야 할 순서 — 재봉인 → 흐려짐 → 나머지, 같으면 relicId 순
-    private Comparator<UserRelic> careOrder(LocalDateTime now) {
+    private static Comparator<UserRelic> careOrder(ClarityPolicy clarityPolicy, LocalDateTime now) {
         return Comparator
-                .comparingInt((UserRelic userRelic) -> careRank(userRelic, now))
+                .comparingInt((UserRelic userRelic) -> careRank(clarityPolicy, userRelic, now))
                 .thenComparing(UserRelic::getRelicId);
     }
 
-    private int careRank(UserRelic userRelic, LocalDateTime now) {
+    private static int careRank(ClarityPolicy clarityPolicy, UserRelic userRelic, LocalDateTime now) {
         Clarity clarity = clarityPolicy.clarityOf(userRelic, now);
         if (clarity == Clarity.RESEALED) {
             return 0;

@@ -113,6 +113,12 @@ class BuildingEffectTest extends CoreLoopApiTestSupport {
         get(player, "/api/relics/{id}", joseon)
                 .andExpect(jsonPath("$.data.clarity").value("FADED"));
 
+        // 작업대 목록도 같은 규칙을 쓴다 (건물은 한 번만 읽어 둔다)
+        get(player, "/api/workbench")
+                .andExpect(jsonPath("$.data.spirits[?(@.relicId == %d)].clarity".formatted(goryeo)).value("CLEAR"))
+                .andExpect(jsonPath("$.data.spirits[?(@.relicId == %d)].clarity".formatted(joseon)).value("FADED"))
+                .andExpect(jsonPath("$.data.spirits[0].relicId").value(joseon));
+
         clock.set(START.plusDays(8));
         get(player, "/api/relics/{id}", goryeo)
                 .andExpect(jsonPath("$.data.clarity").value("FADED"))

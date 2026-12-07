@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDateTime;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -100,6 +101,31 @@ class ClarityPolicyTest {
             assertThat(extended.clarityOf(spirit, PURIFIED_AT.plusDays(8))).isEqualTo(Clarity.FADED);
             assertThat(extended.clarityOf(spirit, PURIFIED_AT.plusDays(15).minusMinutes(1))).isEqualTo(Clarity.FADED);
             assertThat(extended.clarityOf(spirit, PURIFIED_AT.plusDays(15))).isEqualTo(Clarity.RESEALED);
+        }
+
+        @Test
+        @DisplayName("주인별 정책(forOwner)은 건물을 한 번 미리 읽은 값만 쓰고, 유물마다 다시 조회하지 않는다")
+        void 주인별_미리_읽기() {
+            AtomicInteger preloads = new AtomicInteger();
+            BuildingEffectReader reader = new BuildingEffectReader() {
+                @Override
+                public BuildingEffects effectsFor(UserRelic userRelic) {
+                    throw new AssertionError("유물마다 건물을 조회하면 안 된다");
+                }
+
+                @Override
+                public BuildingEffectReader preloadedFor(Long userId) {
+                    preloads.incrementAndGet();
+                    return userRelic -> BuildingEffects.ofLevel(3);
+                }
+            };
+            ClarityPolicy owner = new ClarityPolicy(new ClarityProperties(null, null, null), reader).forOwner(1L);
+            UserRelic spirit = completed();
+
+            assertThat(owner.clarityOf(spirit, PURIFIED_AT.plusDays(7))).isEqualTo(Clarity.CLEAR);
+            assertThat(owner.nextChangeAt(spirit, PURIFIED_AT.plusDays(1))).isEqualTo(PURIFIED_AT.plusDays(8));
+            assertThat(owner.resealAt(spirit, PURIFIED_AT.plusDays(1))).isEqualTo(PURIFIED_AT.plusDays(15));
+            assertThat(preloads).hasValue(1);
         }
 
         @Test
