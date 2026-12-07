@@ -24,11 +24,17 @@ import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
@@ -74,6 +80,15 @@ class FriendRecommendationPagingTest {
         when(userRepository.findRecentlyActiveFirst(eq(1L), argThat((Pageable page) -> page != null && page.getPageNumber() == 1)))
                 .thenReturn(secondPage);
         when(recommendationRepository.save(any(FriendRecommendation.class))).thenAnswer(call -> call.getArgument(0));
+        // 뽑은 후보를 잠그면 모두 아직 있다
+        when(friendUsers.lockPresent(eq(1L), anyCollection()))
+                .thenAnswer(call -> new HashSet<Long>(call.getArgument(1)));
+        Map<Long, User> everyone = Stream.concat(firstPage.stream(), Stream.of(other))
+                .collect(Collectors.toMap(User::getId, Function.identity(), (first, second) -> first));
+        when(friendUsers.findAll(anyCollection())).thenAnswer(call -> {
+            Collection<Long> ids = call.getArgument(0);
+            return ids.stream().filter(everyone::containsKey).collect(Collectors.toMap(Function.identity(), everyone::get));
+        });
 
         FriendRecommendationService service = new FriendRecommendationService(friendUsers, userRepository,
                 recommendationRepository, mock(FriendshipRepository.class), mock(FriendRequestRepository.class),
@@ -88,7 +103,7 @@ class FriendRecommendationPagingTest {
         List<Long> savedIds = saved.getAllValues().stream().map(FriendRecommendation::getRecommendedUserId).toList();
         assertThat(savedIds).doesNotHaveDuplicates().containsExactlyInAnyOrder(2L, 3L);
         assertThat(response.players()).hasSize(2);
-        verify(friendUsers).lock(anyLong());
+        verify(friendUsers).lockPresent(eq(1L), anyCollection());
     }
 
     private static User user(long id) {

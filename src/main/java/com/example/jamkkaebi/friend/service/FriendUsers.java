@@ -12,6 +12,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.sql.Connection;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -67,18 +68,31 @@ public class FriendUsers {
      *                               {@code @Transactional(isolation = Isolation.READ_COMMITTED)} 를 단다
      */
     public boolean lock(Long myId, Long... otherIds) {
+        List<Long> others = Arrays.asList(otherIds);
+        Set<Long> present = lockPresent(myId, others);
+        return others.stream().allMatch(otherId -> otherId.equals(myId) || present.contains(otherId));
+    }
+
+    /**
+     * {@link #lock} 처럼 나와 상대를 id 오름차순으로 한 번에 잠그고, 상대 중 <b>아직 있는 사람</b>을 돌려준다.
+     * 여러 상대 중 그사이 탈퇴한 사람만 빼고 이어 갈 때 쓴다(오늘의 추천).
+     *
+     * @return 잠근 상대의 id. 나는 들어 있지 않다
+     * @throws BusinessException 본인이 그사이 탈퇴했다 — {@link ErrorCode#USER_NOT_FOUND}
+     */
+    public Set<Long> lockPresent(Long myId, Collection<Long> otherIds) {
         Integer isolation = TransactionSynchronizationManager.getCurrentTransactionIsolationLevel();
         if (isolation == null || isolation != Connection.TRANSACTION_READ_COMMITTED) {
             throw new IllegalStateException("친구 사용자 행 잠금은 READ COMMITTED 트랜잭션에서만 합니다 — 지금 격리 수준: " + isolation);
         }
-        List<Long> ordered = Stream.concat(Stream.of(myId), Arrays.stream(otherIds)).distinct().sorted().toList();
+        List<Long> ordered = Stream.concat(Stream.of(myId), otherIds.stream()).distinct().sorted().toList();
         Set<Long> locked = userRepository.lockAllByIds(ordered).stream()
                 .map(User::getId)
-                .collect(Collectors.toSet());
-        if (!locked.contains(myId)) {
+                .collect(Collectors.toCollection(HashSet::new));
+        if (!locked.remove(myId)) {
             throw new BusinessException(ErrorCode.USER_NOT_FOUND);
         }
-        return locked.size() == ordered.size();
+        return locked;
     }
 
     // 정규화된 친구 코드
