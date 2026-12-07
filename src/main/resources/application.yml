@@ -79,29 +79,30 @@ app:
     # verifier 해시를 담아 두는 로그인 세션 수명. 사용자가 소셜 동의 화면에 머무는 시간이다.
     login-session-ttl: 10m
   # 친구 시스템. 상한·만료·추천 수치는 기획서 13장 기본값을 코드(FriendProperties)에 두고, 여기에는
-  # 재화 기획이 확정되면 바뀔 값만 적는다.
+  # 재화 값만 적는다.
   friend:
     # 친구 전시관 방문 보상 정성(하루 1회). 상자 선물 발신 보상과 초과 선물 환산 정성은 이 값 − 2 로
-    # 따라간다 (기획서 13-5). 재화 기획 확정 전 임시값이다.
-    visit-reward-jeongseong: 5
+    # 따라간다 (기획서 13-5). 2026-12-05 재화 수치 조정 값이다.
+    visit-reward-jeongseong: 3
 
   # 코어 루프(상자·정화). 기획서 값이 확정된 것은 코드 기본값(BoxProperties 등)에 두고,
-  # 여기에는 재화 기획이 확정되면 바뀔 값만 적는다 — 그래야 무엇이 임시값인지 한눈에 보인다.
+  # 여기에는 재화 값만 적는다 — 2026-12-05 재화 수치 조정(보통 한 판 5, 하루 4판으로 상자 하나 20).
   box:
-    # 중복 카드 1장의 환전량. 기획서는 "시대의 결정 + 소량의 정성"까지만 정했다.
-    duplicate-jeongseong: 10
-    duplicate-crystal: 3
+    # 중복 카드 1장이 주는 정성. 시대의 결정은 없앴다(재화는 정성 하나).
+    duplicate-jeongseong: 5
     # 정성으로 상자를 더 여는 값과 1일 구매 상한. 기획서 5-1 의 "상한 논의" 자리다.
     # 값을 음수로 두면 구매 경로 자체가 닫힌다.
-    purchase-price: 50
-    purchase-daily-limit: 3
+    purchase-price: 20
+    purchase-daily-limit: 1
+    # 무료 상자는 마지막으로 연 때부터 이 간격이 지나야 다시 열린다. 게임 날짜(자정)와 관계없다.
+    free-interval: 24h
 
   purification:
-    # 클리어 기본 정성. 여기에 난이도 배율이 곱해진다 (보통 ×1.2 → 36).
-    clear-jeongseong: 30
+    # 클리어 정성은 난이도별 값(쉬움 2 · 보통 5 · 어려움 8)이라 코드 기본값(PurificationProperties)에 있다.
+    # 바꿀 때는 difficulties.<easy|normal|hard>.clear-jeongseong 으로 덮어쓴다.
     # 보너스 타일 1개가 주는 정성. 배율은 곱하지 않는다. 보너스 타일은 정성뿐이다.
-    bonus-tile-jeongseong: 5
-    # 완벽 정화(손상 0)가 정성에 얹는 비율. 최초 정화에는 적용하지 않는다 (기획서 6-8).
+    bonus-tile-jeongseong: 1
+    # 완벽 정화(손상 0)가 클리어 정성에 얹는 비율(HALF_UP 반올림, 보통 5 → 8). 최초 정화·관리 플레이 모두 적용한다.
     perfect-bonus-rate: 0.5
 
   exhibition:
@@ -110,11 +111,11 @@ app:
     grid-height: 7
 
   building:
-    # 건물 Lv.2 / Lv.3 으로 올라가는 데 드는 그 시대의 결정. 도깨비 강화와 자원을 공유하지 않는다.
-    # 값을 음수로 두면 그 레벨은 비용 미확정으로 잠긴다 (BD002).
+    # 건물 Lv.2 / Lv.3 으로 올라가는 데 드는 정성. 상자 구매와 같은 재화다.
+    # 값을 음수로 두면 그 레벨은 비용 미확정으로 잠긴다 (B003).
     level-up-cost:
-      2: 30
-      3: 60
+      2: 20
+      3: 30
 
 # 리버스 프록시(nginx 등) 뒤에 있을 때 X-Forwarded-* 헤더를 신뢰한다.
 #

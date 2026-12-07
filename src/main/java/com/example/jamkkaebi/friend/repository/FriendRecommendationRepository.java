@@ -14,6 +14,13 @@ public interface FriendRecommendationRepository extends JpaRepository<FriendReco
 
     List<FriendRecommendation> findAllByUserIdAndRecommendedDateOrderByIdAsc(Long userId, LocalDate recommendedDate);
 
+    /**
+     * 오늘 추천한 사람의 id만 준다. 엔티티가 아니라 값이라 영속성 컨텍스트에 올라가지 않는다.
+     * 잠그기 전에 읽을 때 쓴다 — 잠그기 전에 엔티티를 올려 두면 잠근 뒤 다시 읽어도 그 옛 값(요청 여부)을 돌려준다.
+     */
+    @Query("SELECT r.recommendedUserId FROM FriendRecommendation r WHERE r.userId = :userId AND r.recommendedDate = :day")
+    List<Long> findRecommendedUserIds(@Param("userId") Long userId, @Param("day") LocalDate day);
+
     Optional<FriendRecommendation> findByUserIdAndRecommendedUserIdAndRecommendedDate(
             Long userId, Long recommendedUserId, LocalDate recommendedDate);
 
@@ -30,4 +37,9 @@ public interface FriendRecommendationRepository extends JpaRepository<FriendReco
     @Modifying(flushAutomatically = true)
     @Query("DELETE FROM FriendRecommendation r WHERE r.recommendedDate < :before")
     int deleteOlderThan(@Param("before") LocalDate before);
+
+    /** 이 사용자가 받은 추천과, 다른 사용자에게 이 사용자를 보여 준 추천을 모두 지운다. 탈퇴할 때 부른다({@code AccountDeletionService}). */
+    @Modifying(flushAutomatically = true)
+    @Query("DELETE FROM FriendRecommendation r WHERE r.userId = :userId OR r.recommendedUserId = :userId")
+    int deleteAllInvolving(@Param("userId") Long userId);
 }

@@ -6,6 +6,7 @@ import com.example.jamkkaebi.auth.repository.AuthHandoffRepository;
 import com.example.jamkkaebi.common.policy.TokenHasher;
 import com.example.jamkkaebi.global.exception.BusinessException;
 import com.example.jamkkaebi.global.exception.ErrorCode;
+import com.example.jamkkaebi.user.repository.UserRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -27,14 +28,17 @@ public class HandoffService {
     private static final int CODE_BYTES = 32;
 
     private final AuthHandoffRepository authHandoffRepository;
+    private final UserRepository userRepository;
     private final AuthProperties authProperties;
     private final TransactionTemplate consumeTransaction;
     private final SecureRandom random = new SecureRandom();
 
     public HandoffService(AuthHandoffRepository authHandoffRepository,
+                          UserRepository userRepository,
                           AuthProperties authProperties,
                           PlatformTransactionManager transactionManager) {
         this.authHandoffRepository = authHandoffRepository;
+        this.userRepository = userRepository;
         this.authProperties = authProperties;
 
         // 코드 소진은 교환의 성공 여부와 무관하게 확정돼야 한다. 바깥 트랜잭션에 얹으면 verifier
@@ -62,6 +66,10 @@ public class HandoffService {
      */
     @Transactional
     public String issue(Long userId, String verifierHash, boolean newUser) {
+        // 로그인 처리 중에 탈퇴가 커밋됐으면 지워진 사용자에게 코드를 만들지 않는다
+        if (userRepository.lockById(userId).isEmpty()) {
+            throw new BusinessException(ErrorCode.USER_NOT_FOUND);
+        }
         byte[] bytes = new byte[CODE_BYTES];
         random.nextBytes(bytes);
         String code = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);

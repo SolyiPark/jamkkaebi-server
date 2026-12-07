@@ -2,13 +2,19 @@ package com.example.jamkkaebi.friend;
 
 import com.example.jamkkaebi.friend.domain.Block;
 import com.example.jamkkaebi.friend.domain.FriendRecommendation;
+import com.example.jamkkaebi.friend.dto.response.RecommendationsResponse;
 import com.example.jamkkaebi.friend.service.FriendCleanupScheduler;
+import com.example.jamkkaebi.friend.service.FriendRecommendationService;
+import com.example.jamkkaebi.friend.service.FriendRequestService;
 import com.example.jamkkaebi.friend.spi.ExhibitionView;
 import com.example.jamkkaebi.relic.domain.Era;
 import com.example.jamkkaebi.support.FakeExhibitionViewReader;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -18,8 +24,12 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeoutException;
 
+import static java.util.concurrent.TimeUnit.MILLISECONDS;
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.startsWith;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -34,6 +44,12 @@ class FriendDailyFlowTest extends FriendApiTestSupport {
 
     @Autowired
     private FriendCleanupScheduler cleanupScheduler;
+    @Autowired
+    private FriendRecommendationService recommendationService;
+    @Autowired
+    private FriendRequestService friendRequestService;
+    @Autowired
+    private PlatformTransactionManager transactionManager;
 
     @Test
     @DisplayName("선물은 하루에 친구 한 명에게만 — 자정이 지나면 다시 보낼 수 있고 받은 상자권은 사라진다")
@@ -47,9 +63,9 @@ class FriendDailyFlowTest extends FriendApiTestSupport {
         post(alice, "/api/friends/{code}/gift", bob.code())
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value("GIFT_SENT"))
-                .andExpect(jsonPath("$.data.jeongseongGained").value(3))
+                .andExpect(jsonPath("$.data.jeongseongGained").value(1))
                 .andExpect(jsonPath("$.data.giftState").value("SENT"));
-        assertThat(jeongseongOf(alice)).isEqualTo(3);
+        assertThat(jeongseongOf(alice)).isEqualTo(1);
         assertThat(jeongseongOf(bob)).isZero();
         get(bob, "/api/friends").andExpect(jsonPath("$.data.today.giftTicketAvailable").value(true));
 
@@ -71,8 +87,8 @@ class FriendDailyFlowTest extends FriendApiTestSupport {
         get(bob, "/api/friends").andExpect(jsonPath("$.data.today.giftTicketAvailable").value(false));
         post(alice, "/api/friends/{code}/gift", carol.code())
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.jeongseongGained").value(3));
-        assertThat(jeongseongOf(alice)).isEqualTo(6);
+                .andExpect(jsonPath("$.data.jeongseongGained").value(1));
+        assertThat(jeongseongOf(alice)).isEqualTo(2);
     }
 
     @Test
@@ -91,7 +107,7 @@ class FriendDailyFlowTest extends FriendApiTestSupport {
         for (int i = 1; i <= 3; i++) {
             post(senders.get(i), "/api/friends/{code}/gift", bob.code()).andExpect(status().isOk());
         }
-        assertThat(jeongseongOf(bob)).isEqualTo(9);
+        assertThat(jeongseongOf(bob)).isEqualTo(3);
 
         get(senders.get(4), "/api/friends").andExpect(jsonPath("$.data.friends[0].giftState").value("RECEIVER_FULL"));
         post(senders.get(4), "/api/friends/{code}/gift", bob.code())
@@ -113,12 +129,12 @@ class FriendDailyFlowTest extends FriendApiTestSupport {
         post(alice, "/api/friends/{code}/visit-reward", bob.code())
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value("VISIT_RECORDED"))
-                .andExpect(jsonPath("$.data.jeongseongGained").value(5));
+                .andExpect(jsonPath("$.data.jeongseongGained").value(3));
         post(alice, "/api/friends/{code}/visit-reward", carol.code())
                 .andExpect(jsonPath("$.data.jeongseongGained").value(0));
         post(alice, "/api/friends/{code}/visit-reward", bob.code())
                 .andExpect(jsonPath("$.data.jeongseongGained").value(0));
-        assertThat(jeongseongOf(alice)).isEqualTo(5);
+        assertThat(jeongseongOf(alice)).isEqualTo(3);
         get(alice, "/api/friends")
                 .andExpect(jsonPath("$.data.today.visitRewardClaimed").value(true))
                 .andExpect(jsonPath("$.data.friends[?(@.friendCode == '%s')].visitedToday".formatted(bob.code()))
@@ -130,8 +146,8 @@ class FriendDailyFlowTest extends FriendApiTestSupport {
         clock.set(NEXT_DAY);
 
         post(alice, "/api/friends/{code}/visit-reward", carol.code())
-                .andExpect(jsonPath("$.data.jeongseongGained").value(5));
-        assertThat(jeongseongOf(alice)).isEqualTo(10);
+                .andExpect(jsonPath("$.data.jeongseongGained").value(3));
+        assertThat(jeongseongOf(alice)).isEqualTo(6);
     }
 
     @Test
@@ -229,7 +245,7 @@ class FriendDailyFlowTest extends FriendApiTestSupport {
         assertThat(jeongseongOf(alice)).isZero();
 
         post(alice, "/api/friends/{code}/visit-reward", bob.code())
-                .andExpect(jsonPath("$.data.jeongseongGained").value(5));
+                .andExpect(jsonPath("$.data.jeongseongGained").value(3));
         // 보상은 열람 때 남긴 오늘의 방문 행에 붙는다 — 방문한 날이 두 번 세지지 않는다.
         get(alice, "/api/friends/{code}/exhibition", bob.code())
                 .andExpect(jsonPath("$.data.visitRewardAvailable").value(false))
@@ -238,7 +254,7 @@ class FriendDailyFlowTest extends FriendApiTestSupport {
                 .andExpect(jsonPath("$.data.visitRewardAvailable").value(false));
         post(alice, "/api/friends/{code}/visit-reward", carol.code())
                 .andExpect(jsonPath("$.data.jeongseongGained").value(0));
-        assertThat(jeongseongOf(alice)).isEqualTo(5);
+        assertThat(jeongseongOf(alice)).isEqualTo(3);
         assertThat(visitLogRepository.count()).as("오늘 방문한 친구마다 한 행").isEqualTo(2);
     }
 
@@ -254,11 +270,11 @@ class FriendDailyFlowTest extends FriendApiTestSupport {
         get(viewFirst, "/api/friends/{code}/exhibition", host.code())
                 .andExpect(jsonPath("$.data.recentVisitDays").value(1));
         post(viewFirst, "/api/friends/{code}/visit-reward", host.code())
-                .andExpect(jsonPath("$.data.jeongseongGained").value(5));
+                .andExpect(jsonPath("$.data.jeongseongGained").value(3));
 
         // 열지 않고 보상부터 받아도 그날 방문으로 남는다.
         post(rewardFirst, "/api/friends/{code}/visit-reward", host.code())
-                .andExpect(jsonPath("$.data.jeongseongGained").value(5));
+                .andExpect(jsonPath("$.data.jeongseongGained").value(3));
         get(rewardFirst, "/api/friends/{code}/exhibition", host.code())
                 .andExpect(jsonPath("$.data.visitRewardAvailable").value(false))
                 .andExpect(jsonPath("$.data.recentVisitDays").value(1));
@@ -266,8 +282,8 @@ class FriendDailyFlowTest extends FriendApiTestSupport {
         get(viewFirst, "/api/friends/{code}/exhibition", host.code())
                 .andExpect(jsonPath("$.data.visitRewardAvailable").value(false))
                 .andExpect(jsonPath("$.data.recentVisitDays").value(1));
-        assertThat(jeongseongOf(viewFirst)).isEqualTo(5);
-        assertThat(jeongseongOf(rewardFirst)).isEqualTo(5);
+        assertThat(jeongseongOf(viewFirst)).isEqualTo(3);
+        assertThat(jeongseongOf(rewardFirst)).isEqualTo(3);
         assertThat(visitLogRepository.count()).as("사람마다 오늘 한 행").isEqualTo(2);
     }
 
@@ -302,7 +318,7 @@ class FriendDailyFlowTest extends FriendApiTestSupport {
             pool.shutdownNow();
         }
 
-        assertThat(jeongseongOf(visitor)).isEqualTo(5 * days);
+        assertThat(jeongseongOf(visitor)).isEqualTo(3 * days);
         get(visitor, "/api/friends/{code}/exhibition", host.code())
                 .andExpect(jsonPath("$.data.recentVisitDays").value(days));
     }
@@ -460,6 +476,51 @@ class FriendDailyFlowTest extends FriendApiTestSupport {
     }
 
     @Test
+    @DisplayName("빈 추천 자리를 채우는 동안 추천한 사람에게 보낸 요청이 커밋되면, 잠근 뒤의 요청 표시로 남은 요청 수를 센다")
+    void fillSeesRequestCommittedWhileWaitingForLock() throws Exception {
+        Player me = player("나");
+        Player early = player("먼저");
+        List<String> firstPicks = read(get(me, "/api/friends/recommendations"), "$.data.players[*].friendCode");
+        assertThat(firstPicks).containsExactly(early.code());
+        Player late = player("나중");
+
+        CountDownLatch sent = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+        transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            // 요청 보내기는 나와 상대를 잠그고 추천에 요청 표시를 한 채 커밋하지 않고 기다린다
+            Future<?> sending = pool.submit(() -> transaction.executeWithoutResult(status -> {
+                friendRequestService.send(me.code(), early.code());
+                sent.countDown();
+                try {
+                    release.await(5, SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }));
+            assertThat(sent.await(5, SECONDS)).isTrue();
+
+            // 조회는 요청 표시가 커밋되기 전에 오늘 추천을 읽고, 빈 자리를 채우려 나를 잠글 때 기다린다
+            Future<RecommendationsResponse> recommending = pool.submit(() -> recommendationService.today(me.code()));
+            assertThatThrownBy(() -> recommending.get(300, MILLISECONDS)).isInstanceOf(TimeoutException.class);
+
+            release.countDown();
+            sending.get(5, SECONDS);
+            RecommendationsResponse response = recommending.get(5, SECONDS);
+            assertThat(response.players()).extracting(player -> player.player().friendCode())
+                    .containsExactly(early.code(), late.code());
+            assertThat(response.players()).extracting(RecommendationsResponse.RecommendedPlayer::requested)
+                    .containsExactly(true, false);
+            assertThat(response.remaining()).isEqualTo(1);
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
     @DisplayName("연속 접속 일수는 매일 접속하면 오르고, 하루라도 빠지면 친구 목록에서 0으로 보인다")
     void streakFollowsDailyAccess() throws Exception {
         Player alice = player("앨리스");
@@ -488,6 +549,7 @@ class FriendDailyFlowTest extends FriendApiTestSupport {
                 List.of(new ExhibitionView.SpiritView(
                         2, Era.THREE_KINGDOMS, "백제, 향이 스민 산맥", "금동대향로", spiritName,
                         new ExhibitionView.Position(3, 5))),
+                List.of(),
                 List.of());
     }
 

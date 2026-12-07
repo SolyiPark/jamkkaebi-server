@@ -6,6 +6,7 @@ import com.example.jamkkaebi.exhibition.domain.ExhibitionChangedEvent;
 import com.example.jamkkaebi.exhibition.domain.ExhibitionVisit;
 import com.example.jamkkaebi.exhibition.dto.request.ExhibitionLayoutRequest;
 import com.example.jamkkaebi.exhibition.dto.response.ExhibitBuildingView;
+import com.example.jamkkaebi.exhibition.dto.response.ExhibitRelicView;
 import com.example.jamkkaebi.exhibition.dto.response.ExhibitSpiritView;
 import com.example.jamkkaebi.exhibition.dto.response.ExhibitionResponse;
 import com.example.jamkkaebi.exhibition.dto.response.SpiritVisibilityResponse;
@@ -33,6 +34,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -43,7 +45,8 @@ import java.util.Set;
 /**
  * 내 전시관 — 조회, 배치 저장, 도깨비 숨기기.
  *
- * <p>배치 상태는 유물·건물 행({@code user_relics} · {@code user_buildings})에 좌표와 함께 들어 있다.
+ * <p>배치 상태는 유물·건물 행({@code user_relics} · {@code user_buildings})에 좌표와 함께 들어 있다. 유물 행에는
+ * 도깨비 배치와 유물 받침대 배치가 따로 있다.
  */
 @Service
 public class ExhibitionService {
@@ -115,9 +118,10 @@ public class ExhibitionService {
         List<UserRelic> relics = userRelicRepository.findAllByUserId(user.getId());
         List<UserBuilding> buildings = userBuildingRepository.findAllByUserId(user.getId());
 
-        Map<Integer, ExhibitionLayoutRequest.Item> spiritPlacements = new HashMap<>();
-        Map<Integer, ExhibitionLayoutRequest.Item> buildingPlacements = new HashMap<>();
-        requirePlaceable(items, relics, buildings, spiritPlacements, buildingPlacements);
+        Map<ExhibitItemType, Map<Integer, ExhibitionLayoutRequest.Item>> placements = requirePlaceable(items, relics, buildings);
+        Map<Integer, ExhibitionLayoutRequest.Item> spiritPlacements = placements.get(ExhibitItemType.SPIRIT);
+        Map<Integer, ExhibitionLayoutRequest.Item> relicPlacements = placements.get(ExhibitItemType.RELIC);
+        Map<Integer, ExhibitionLayoutRequest.Item> buildingPlacements = placements.get(ExhibitItemType.BUILDING);
 
         for (UserRelic relic : relics) {
             ExhibitionLayoutRequest.Item placement = spiritPlacements.get(relic.getRelicId());
@@ -125,6 +129,13 @@ public class ExhibitionService {
                 relic.placeAt(placement.x(), placement.y());
             } else if (relic.isDisplayed()) {
                 relic.removeFromExhibition();
+            }
+            // 받침대도 건물처럼 관리 대상이다 — 목록에서 빠지면 내린다
+            ExhibitionLayoutRequest.Item pedestal = relicPlacements.get(relic.getRelicId());
+            if (pedestal != null) {
+                relic.placePedestalAt(pedestal.x(), pedestal.y(), pedestal.isFlipped());
+            } else if (relic.isPedestalDisplayed()) {
+                relic.removePedestalFromExhibition();
             }
         }
         for (UserBuilding building : buildings) {
@@ -161,7 +172,7 @@ public class ExhibitionService {
     /**
      * 형식 검사
      *
-     * <p>좌표는 항목이 차지하는 칸(도깨비 1×1, 건물 2×2, {@link ExhibitItemType})이 모두 그리드 안에 들어오는지 본다 —
+     * <p>좌표는 항목이 차지하는 칸(도깨비 1×1, 건물 2×2, 유물 1×1, {@link ExhibitItemType})이 모두 그리드 안에 들어오는지 본다 —
      * 건물은 왼쪽 위 칸 좌표가 {@code 0 ≤ x ≤ 가로-2} 여야 한다. 그리고 항목끼리 칸이 겹치지 않는지 본다.
      * 사유를 항목마다 모아 한 번에 돌려준다.
      */
@@ -221,35 +232,41 @@ public class ExhibitionService {
         }
     }
 
-    //요청한 항목이 모두 둘 수 있는 것인지 확인하고, 번호별 배치로 나눠 담는다.
-    private void requirePlaceable(List<ExhibitionLayoutRequest.Item> items,
-                                  List<UserRelic> relics,
-                                  List<UserBuilding> buildings,
-                                  Map<Integer, ExhibitionLayoutRequest.Item> spiritPlacements,
-                                  Map<Integer, ExhibitionLayoutRequest.Item> buildingPlacements) {
-        Set<Integer> placeableSpirits = new HashSet<>();
+    // 요청한 항목이 모두 둘 수 있는 것인지 확인하고, 종류별·번호별 배치로 나눠 돌려준다.
+    // 도깨비와 유물 받침대는 최종 복원(오염 관리)까지 마친 유물만, 건물은 받은 것만 둘 수 있다.
+    private Map<ExhibitItemType, Map<Integer, ExhibitionLayoutRequest.Item>> requirePlaceable(
+            List<ExhibitionLayoutRequest.Item> items, List<UserRelic> relics, List<UserBuilding> buildings) {
+        Set<Integer> completedRelics = new HashSet<>();
         relics.stream().filter(UserRelic::isCompleted)
-                .forEach(relic -> placeableSpirits.add(relic.getRelicId()));
+                .forEach(relic -> completedRelics.add(relic.getRelicId()));
         Set<Integer> ownedBuildings = new HashSet<>();
         buildings.forEach(building -> ownedBuildings.add(building.getBuildingId()));
 
+        Map<ExhibitItemType, Map<Integer, ExhibitionLayoutRequest.Item>> placements = new EnumMap<>(ExhibitItemType.class);
+        for (ExhibitItemType type : ExhibitItemType.values()) {
+            placements.put(type, new HashMap<>());
+        }
         List<FieldError> errors = new ArrayList<>();
         for (int i = 0; i < items.size(); i++) {
             ExhibitionLayoutRequest.Item item = items.get(i);
-            boolean placeable = item.type() == ExhibitItemType.SPIRIT
-                    ? placeableSpirits.contains(item.id())
-                    : ownedBuildings.contains(item.id());
+            boolean placeable = switch (item.type()) {
+                case SPIRIT, RELIC -> completedRelics.contains(item.id());
+                case BUILDING -> ownedBuildings.contains(item.id());
+            };
             if (!placeable) {
-                errors.add(new FieldError(itemPath(i), item.type() == ExhibitItemType.SPIRIT
-                        ? "오염 관리까지 마친 도깨비만 둘 수 있습니다."
-                        : "보유한 건물만 둘 수 있습니다."));
+                errors.add(new FieldError(itemPath(i), switch (item.type()) {
+                    case SPIRIT -> "오염 관리까지 마친 도깨비만 둘 수 있습니다.";
+                    case RELIC -> "복원을 모두 마친 유물만 둘 수 있습니다.";
+                    case BUILDING -> "보유한 건물만 둘 수 있습니다.";
+                }));
                 continue;
             }
-            (item.type() == ExhibitItemType.SPIRIT ? spiritPlacements : buildingPlacements).put(item.id(), item);
+            placements.get(item.type()).put(item.id(), item);
         }
         if (!errors.isEmpty()) {
             throw new BusinessException(ErrorCode.EXHIBIT_ITEM_NOT_PLACEABLE, errors);
         }
+        return placements;
     }
 
     private ExhibitionResponse assemble(User user, List<UserRelic> relics, List<UserBuilding> buildings) {
@@ -261,11 +278,15 @@ public class ExhibitionService {
                 .toList();
         Map<Integer, RelicMaster> relicMasters = catalog.relics(
                 completed.stream().map(UserRelic::getRelicId).toList());
+        ClarityPolicy clarity = clarityPolicy.forOwner(user.getId());
         List<ExhibitSpiritView> spirits = completed.stream()
                 .map(relic -> ExhibitSpiritView.of(
                         relicMasters.get(relic.getRelicId()),
                         relic,
-                        clarityPolicy.clarityOf(relic, now)))
+                        clarity.clarityOf(relic, now)))
+                .toList();
+        List<ExhibitRelicView> relicViews = completed.stream()
+                .map(relic -> ExhibitRelicView.of(relicMasters.get(relic.getRelicId()), relic))
                 .toList();
 
         Map<Integer, BuildingMaster> buildingMasters = catalog.buildings(
@@ -279,7 +300,8 @@ public class ExhibitionService {
         // 시각(now)·닉네임·방문 기록도 함께 내린다 — 도깨비가 탭 인사에서 시간대를 말하고, 친밀도(최근 30일 방문한 날 수)에 따라 나를 부른다
         LocalDate today = now.toLocalDate();
         List<LocalDate> visitDates = recordVisitAndRecentDates(user.getId(), today);
-        return new ExhibitionResponse(properties.grid(), spirits, buildingViews, today, now, user.getNickname(), visitDates);
+        return new ExhibitionResponse(properties.grid(), spirits, buildingViews, relicViews,
+                today, now, user.getNickname(), visitDates);
     }
 
     // 오늘 방문을 남기고(이미 있으면 그대로) 최근 30일 방문한 날들을 가까운 날부터 돌려준다. 사용자 행을 잠근 뒤에 부른다

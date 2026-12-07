@@ -3,6 +3,7 @@ package com.example.jamkkaebi.auth.domain;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
+import jakarta.persistence.Index;
 import jakarta.persistence.Table;
 import lombok.AccessLevel;
 import lombok.Builder;
@@ -19,9 +20,12 @@ import java.time.LocalDateTime;
  * 코드를 가로채도 {@code verifier} 원문이 없으면 교환에 실패한다.
  *
  * <p>수명은 60초이고 한 번 쓰면 끝난다({@code usedAt}).
+ *
+ * <p>{@code user_id} 인덱스는 탈퇴가 그 계정의 코드만 찾아 지우게 한다. 없으면 MySQL 이 표 전체를 훑으며 잠가,
+ * 한 계정의 탈퇴가 다른 사용자의 인계 코드 발급·교환을 기다리게 한다.
  */
 @Entity
-@Table(name = "auth_handoffs")
+@Table(name = "auth_handoffs", indexes = @Index(name = "idx_auth_handoffs_user", columnList = "user_id"))
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class AuthHandoff {

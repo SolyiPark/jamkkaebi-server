@@ -44,7 +44,8 @@ public class AuthService {
     @Transactional
     public AuthTokenResponse exchange(String handoffCode, String verifier, String deviceLabel) {
         HandoffService.Handoff handoff = handoffService.exchange(handoffCode, verifier);
-        User user = userRepository.findById(handoff.userId())
+        // 잠근 뒤에 Refresh Token 을 저장한다 — 같은 때 탈퇴가 커밋되면 지워진 사용자에게 토큰 행을 다시 만들지 않는다
+        User user = userRepository.lockById(handoff.userId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
 
         String accessToken = jwtProvider.createAccessToken(user.getFriendCode());

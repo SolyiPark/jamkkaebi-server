@@ -51,7 +51,10 @@ public class BlockService {
         }
 
         Long targetId = target.get().getId();
-        friendUsers.lock(me.getId(), targetId);
+        // 상대가 그사이 탈퇴했으면 없는 코드를 차단한 것과 같다
+        if (!friendUsers.lock(me.getId(), targetId)) {
+            return;
+        }
         if (!blockRepository.existsByBlockerIdAndBlockedId(me.getId(), targetId)) {
             blockRepository.save(Block.of(me.getId(), targetId));
         }

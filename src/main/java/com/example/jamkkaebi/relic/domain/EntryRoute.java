@@ -11,11 +11,6 @@ public enum EntryRoute {
     // 관리 플레이 — 선명도가 페이즈를 정하고 난이도는 사용자가 고른다.
     CARE;
 
-    // 완벽 정화 보너스 대상인가. (최초 정화에는 적용하지 않는다)
-    public boolean allowsPerfectBonus() {
-        return this == CARE;
-    }
-
     public boolean selectableDifficulty() {
         return this == CARE;
     }

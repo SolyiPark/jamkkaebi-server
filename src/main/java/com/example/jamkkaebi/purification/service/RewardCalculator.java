@@ -8,7 +8,10 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 
 /**
- * 한 판의 보상을 계산한다. (임시값)
+ * 한 판의 보상을 계산한다.
+ *
+ * <p>정성 = 난이도별 클리어 정성(완벽이면 × (1 + 완벽 비율), HALF_UP 반올림) + 보너스 타일 수 × 타일 정성.
+ * 보통은 5, 완벽이면 8이다.
  */
 @Component
 public class RewardCalculator {
@@ -20,7 +23,7 @@ public class RewardCalculator {
     }
 
     /**
-     * @param perfect 손상 0으로 클리어 + 보너스 대상 경로인가
+     * @param perfect 손상 0으로 클리어했는가. 경로(최초·관리)와 관계없다
      */
     public Reward calculate(DifficultyParams params, boolean success, boolean perfect,
                             int bonusJeongseongTiles) {
@@ -28,14 +31,11 @@ public class RewardCalculator {
             return Reward.NONE;
         }
 
-        BigDecimal multiplier = params.rewardMultiplier();
         BigDecimal perfectFactor = perfect
                 ? BigDecimal.ONE.add(properties.perfectBonusRate())
                 : BigDecimal.ONE;
 
-        int jeongseong = round(BigDecimal.valueOf(properties.clearJeongseong())
-                .multiply(multiplier)
-                .multiply(perfectFactor))
+        int jeongseong = round(BigDecimal.valueOf(params.clearJeongseong()).multiply(perfectFactor))
                 + bonusJeongseongTiles * properties.bonusTileJeongseong();
 
         return new Reward(jeongseong);

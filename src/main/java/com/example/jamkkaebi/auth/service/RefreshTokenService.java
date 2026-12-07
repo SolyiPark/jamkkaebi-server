@@ -3,6 +3,7 @@ package com.example.jamkkaebi.auth.service;
 import com.example.jamkkaebi.auth.domain.RefreshToken;
 import com.example.jamkkaebi.auth.repository.RefreshTokenRepository;
 import com.example.jamkkaebi.common.policy.TokenHasher;
+import com.example.jamkkaebi.user.repository.UserRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -28,9 +29,11 @@ public class RefreshTokenService {
     private static final Duration RETENTION_AFTER_EXPIRY = Duration.ofDays(7);
 
     private final RefreshTokenRepository refreshTokenRepository;
+    private final UserRepository userRepository;
 
-    public RefreshTokenService(RefreshTokenRepository refreshTokenRepository) {
+    public RefreshTokenService(RefreshTokenRepository refreshTokenRepository, UserRepository userRepository) {
         this.refreshTokenRepository = refreshTokenRepository;
+        this.userRepository = userRepository;
     }
 
     /** 회전 시도 결과. */
@@ -68,6 +71,10 @@ public class RefreshTokenService {
     @Transactional
     public RotationResult rotate(Long userId, String currentRefreshToken,
                                  String newRefreshToken, long ttlMs, String deviceLabel) {
+        // 사용자 행을 먼저 잠근다. 같은 때 탈퇴가 커밋됐으면 새 토큰 행을 만들지 않고 없는 토큰으로 거절한다
+        if (userRepository.lockById(userId).isEmpty()) {
+            return RotationResult.NOT_FOUND;
+        }
         LocalDateTime now = LocalDateTime.now(KST);
         String currentHash = TokenHasher.sha256(currentRefreshToken);
 

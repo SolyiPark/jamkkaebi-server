@@ -21,12 +21,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 class BuildingPropertiesTest {
 
     @Test
-    @DisplayName("설정이 없으면 Lv.2 30 · Lv.3 60 을 쓴다")
+    @DisplayName("설정이 없으면 Lv.2 20 · Lv.3 30 을 쓴다")
     void 기본값() {
         BuildingProperties properties = new BuildingProperties(null);
 
-        assertThat(properties.costFor(2)).isEqualTo(30);
-        assertThat(properties.costFor(3)).isEqualTo(60);
+        assertThat(properties.costFor(2)).isEqualTo(20);
+        assertThat(properties.costFor(3)).isEqualTo(30);
     }
 
     @Test
@@ -35,7 +35,7 @@ class BuildingPropertiesTest {
         BuildingProperties properties = bind(new MapConfigurationPropertySource(Map.of(
                 "app.building.level-up-cost.3", "-1")));
 
-        assertThat(properties.costFor(2)).isEqualTo(30);
+        assertThat(properties.costFor(2)).isEqualTo(20);
         assertThat(properties.costFor(3)).isNull();
     }
 
@@ -52,7 +52,7 @@ class BuildingPropertiesTest {
                 .bind("app.building.level-up-cost", Bindable.mapOf(Integer.class, Integer.class))
                 .get();
 
-        assertThat(bound).isEqualTo(Map.of(2, 30, 3, 60));
+        assertThat(bound).isEqualTo(Map.of(2, 20, 3, 30));
     }
 
     private BuildingProperties bind(MapConfigurationPropertySource source) {

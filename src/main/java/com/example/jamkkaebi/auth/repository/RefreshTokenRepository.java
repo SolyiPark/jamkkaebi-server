@@ -52,4 +52,9 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, Long
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("DELETE FROM RefreshToken r WHERE r.expiresAt <= :threshold")
     int deleteExpiredBefore(@Param("threshold") LocalDateTime threshold);
+
+    /** 이 사용자의 Refresh Token 을 폐기 여부와 관계없이 지운다. 탈퇴할 때 부른다({@code AccountDeletionService}). */
+    @Modifying(flushAutomatically = true)
+    @Query("DELETE FROM RefreshToken r WHERE r.userId = :userId")
+    int deleteAllOwnedBy(@Param("userId") Long userId);
 }

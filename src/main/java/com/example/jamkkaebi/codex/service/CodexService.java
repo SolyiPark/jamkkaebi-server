@@ -92,10 +92,11 @@ public class CodexService {
                 .filter(master -> master.getEra() == era)
                 .sorted(Comparator.comparing(RelicMaster::getId))
                 .toList();
+        ClarityPolicy clarity = clarityPolicy.forOwner(user.getId());
         List<CodexCardView> cards = masters.stream()
                 .map(master -> {
                     UserRelic userRelic = owned.get(master.getId());
-                    return CodexCardView.of(master, userRelic, clarityOf(userRelic, now));
+                    return CodexCardView.of(master, userRelic, clarityOf(clarity, userRelic, now));
                 })
                 .toList();
 
@@ -184,6 +185,10 @@ public class CodexService {
 
     // 보유하지 않은 유물은 선명도 없음
     private Clarity clarityOf(UserRelic owned, LocalDateTime now) {
+        return clarityOf(clarityPolicy, owned, now);
+    }
+
+    private static Clarity clarityOf(ClarityPolicy clarityPolicy, UserRelic owned, LocalDateTime now) {
         return owned == null ? null : clarityPolicy.clarityOf(owned, now);
     }
 

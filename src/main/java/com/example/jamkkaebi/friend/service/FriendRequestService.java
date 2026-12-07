@@ -100,7 +100,9 @@ public class FriendRequestService {
         User target = friendUsers.findByCode(code)
                 .orElseThrow(() -> new BusinessException(ErrorCode.FRIEND_CODE_NOT_FOUND));
 
-        friendUsers.lock(me.getId(), target.getId());
+        if (!friendUsers.lock(me.getId(), target.getId())) {
+            throw new BusinessException(ErrorCode.FRIEND_CODE_NOT_FOUND);
+        }
         if (socialGraph.blockedEitherWay(me.getId(), target.getId())) {
             throw new BusinessException(ErrorCode.FRIEND_CODE_NOT_FOUND);
         }
@@ -192,7 +194,9 @@ public class FriendRequestService {
                 .filter(other -> !other.getId().equals(me.getId()))
                 .orElseThrow(() -> new BusinessException(ErrorCode.FRIEND_REQUEST_NOT_FOUND));
 
-        friendUsers.lock(me.getId(), sender.getId());
+        if (!friendUsers.lock(me.getId(), sender.getId())) {
+            throw new BusinessException(ErrorCode.FRIEND_REQUEST_NOT_FOUND);
+        }
         if (socialGraph.areFriends(me.getId(), sender.getId())) {
             return FriendRequestResponse.friend(playerCardAssembler.card(sender));
         }
@@ -233,9 +237,9 @@ public class FriendRequestService {
         LocalDateTime now = gameClock.now();
         FriendRelation relation = FriendRelation.NONE;
         Optional<User> target = friendUsers.findByCode(code);
-        if (target.isPresent()) {
+        // 상대가 그사이 탈퇴했으면 지울 요청도 이미 없다
+        if (target.isPresent() && friendUsers.lock(me.getId(), target.get().getId())) {
             Long targetId = target.get().getId();
-            friendUsers.lock(me.getId(), targetId);
             // 만료된 행도 함께 치운다. 다시 보낼 때 유니크 제약 때문에 지워야 하는 행이다.
             friendRequestRepository.findByFromUserIdAndToUserId(me.getId(), targetId)
                     .ifPresent(request -> {

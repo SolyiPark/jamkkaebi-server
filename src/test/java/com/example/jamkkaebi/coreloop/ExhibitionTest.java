@@ -10,7 +10,6 @@ import com.example.jamkkaebi.relic.domain.Difficulty;
 import com.example.jamkkaebi.relic.domain.Era;
 import com.example.jamkkaebi.relic.domain.UserBuilding;
 import com.example.jamkkaebi.relic.domain.UserRelic;
-import com.example.jamkkaebi.relic.service.EraCrystalWallet;
 import com.example.jamkkaebi.user.domain.UserActivityRecordedEvent;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
@@ -62,8 +61,6 @@ class ExhibitionTest extends CoreLoopApiTestSupport {
     private ExhibitionViewProvider viewProvider;
     @Autowired
     private PlatformTransactionManager transactionManager;
-    @Autowired
-    private EraCrystalWallet wallet;
 
     @AfterEach
     void clearFriendships() {
@@ -683,6 +680,149 @@ class ExhibitionTest extends CoreLoopApiTestSupport {
     }
 
     @Test
+    @DisplayName("같은 유물을 도깨비와 받침대로 함께 놓을 수 있고, 받침대는 뒤집은 방향과 함께 저장된다")
+    void 유물_받침대_배치() throws Exception {
+        Player player = player("수집가");
+        giveCompleted(player, INCENSE_BURNER);
+        giveCompleted(player, FROG_FIGURINE);
+
+        put(player, "/api/exhibition/layout", layout(
+                item("SPIRIT", INCENSE_BURNER, 0, 0),
+                flippedRelic(INCENSE_BURNER, 1, 0, true)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.spirits[0].displayed").value(true))
+                .andExpect(jsonPath("$.data.relics.length()").value(2))
+                .andExpect(jsonPath("$.data.relics[0].relicId").value(INCENSE_BURNER))
+                .andExpect(jsonPath("$.data.relics[0].realName").value("금동대향로"))
+                .andExpect(jsonPath("$.data.relics[0].displayed").value(true))
+                .andExpect(jsonPath("$.data.relics[0].position.x").value(1))
+                .andExpect(jsonPath("$.data.relics[0].position.y").value(0))
+                .andExpect(jsonPath("$.data.relics[0].flipped").value(true))
+                // 놓지 않은 유물도 고를 수 있게 목록에 있다.
+                .andExpect(jsonPath("$.data.relics[1].relicId").value(FROG_FIGURINE))
+                .andExpect(jsonPath("$.data.relics[1].displayed").value(false))
+                .andExpect(jsonPath("$.data.relics[1].position").doesNotExist());
+
+        UserRelic saved = userRelicRepository.findByUserIdAndRelicId(player.id(), INCENSE_BURNER).orElseThrow();
+        assertThat(saved.isDisplayed()).isTrue();
+        assertThat(saved.isPedestalDisplayed()).isTrue();
+        assertThat(saved.getPedestalPosX()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("받침대는 최종 복원을 마친 유물만 놓을 수 있다 — 진행 중이면 E001")
+    void 진행_중인_유물_받침대() throws Exception {
+        Player player = player("성급함");
+        give(player, INCENSE_BURNER);
+
+        put(player, "/api/exhibition/layout", layout(item("RELIC", INCENSE_BURNER, 0, 0)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("E001"))
+                .andExpect(jsonPath("$.errors[0].field").value("items[0]"));
+    }
+
+    @Test
+    @DisplayName("받침대도 칸 겹침과 중복 검사를 받는다")
+    void 받침대_겹침과_중복() throws Exception {
+        Player player = player("수집가");
+        giveCompleted(player, INCENSE_BURNER);
+        giveCompleted(player, FROG_FIGURINE);
+        int buildingId = giveBuilding(player, Era.GORYEO);
+
+        // 건물 2×2 (5,4)~(6,5) 안에 받침대
+        put(player, "/api/exhibition/layout", layout(
+                item("BUILDING", buildingId, 5, 4),
+                item("RELIC", INCENSE_BURNER, 6, 5)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("C001"))
+                .andExpect(jsonPath("$.errors[0].field").value("items[1]"));
+        // 도깨비와 같은 칸
+        put(player, "/api/exhibition/layout", layout(
+                item("SPIRIT", FROG_FIGURINE, 2, 2),
+                item("RELIC", INCENSE_BURNER, 2, 2)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("C001"));
+        // 같은 유물의 받침대 두 개
+        put(player, "/api/exhibition/layout", layout(
+                item("RELIC", INCENSE_BURNER, 0, 0),
+                item("RELIC", INCENSE_BURNER, 1, 1)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors[0].field").value("items[1]"));
+    }
+
+    @Test
+    @DisplayName("전체 배치에서 빠진 받침대는 내려가고, 빈 목록이면 모두 내려간다")
+    void 받침대_회수() throws Exception {
+        Player player = player("수집가");
+        giveCompleted(player, INCENSE_BURNER);
+        giveCompleted(player, FROG_FIGURINE);
+        put(player, "/api/exhibition/layout", layout(
+                flippedRelic(INCENSE_BURNER, 0, 0, true),
+                item("RELIC", FROG_FIGURINE, 1, 0)))
+                .andExpect(status().isOk());
+
+        put(player, "/api/exhibition/layout", layout(item("RELIC", FROG_FIGURINE, 2, 0)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.relics[0].displayed").value(false))
+                .andExpect(jsonPath("$.data.relics[0].flipped").value(false))
+                .andExpect(jsonPath("$.data.relics[1].position.x").value(2));
+
+        put(player, "/api/exhibition/layout", layout())
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.relics[0].displayed").value(false))
+                .andExpect(jsonPath("$.data.relics[1].displayed").value(false));
+        assertThat(userRelicRepository.findAllByUserId(player.id()))
+                .noneMatch(UserRelic::isPedestalDisplayed);
+    }
+
+    @Test
+    @DisplayName("친구 전시관에도 받침대가 실리고, 도깨비를 숨겨도 받침대는 보인다")
+    void 친구_전시관_받침대() throws Exception {
+        Player owner = player("주인");
+        Player visitor = player("방문객");
+        friendshipRepository.save(Friendship.between(owner.id(), visitor.id()));
+        giveCompleted(owner, INCENSE_BURNER);
+        put(owner, "/api/exhibition/layout", layout(
+                item("SPIRIT", INCENSE_BURNER, 3, 5),
+                flippedRelic(INCENSE_BURNER, 4, 5, true)))
+                .andExpect(status().isOk());
+        patch(owner, "/api/exhibition/spirits/{id}/visibility", "{\"hidden\":true}", INCENSE_BURNER)
+                .andExpect(status().isOk());
+
+        get(visitor, "/api/friends/{code}/exhibition", owner.code())
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.spirits").isEmpty())
+                .andExpect(jsonPath("$.data.relics.length()").value(1))
+                .andExpect(jsonPath("$.data.relics[0].relicId").value(INCENSE_BURNER))
+                .andExpect(jsonPath("$.data.relics[0].realName").value("금동대향로"))
+                .andExpect(jsonPath("$.data.relics[0].position.x").value(4))
+                .andExpect(jsonPath("$.data.relics[0].flipped").value(true));
+    }
+
+    @Test
+    @DisplayName("받침대가 생기기 전에 남긴 스냅샷도 읽히고 받침대는 빈 목록이다")
+    void 받침대_없는_옛_스냅샷() throws Exception {
+        Player owner = player("주인");
+        Player visitor = player("방문객");
+        friendshipRepository.save(Friendship.between(owner.id(), visitor.id()));
+        giveCompleted(owner, INCENSE_BURNER);
+        put(owner, "/api/exhibition/layout", layout(item("SPIRIT", INCENSE_BURNER, 3, 5)))
+                .andExpect(status().isOk());
+
+        transactionTemplate.executeWithoutResult(status -> {
+            var snapshot = snapshotRepository.findById(owner.id()).orElseThrow();
+            String payload = snapshot.getPayload();
+            assertThat(payload).contains(",\"relics\":[]");
+            snapshot.overwrite(payload.replace(",\"relics\":[]", ""), snapshot.getCapturedAt());
+        });
+
+        get(visitor, "/api/friends/{code}/exhibition", owner.code())
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.spirits.length()").value(1))
+                .andExpect(jsonPath("$.data.relics").isEmpty());
+    }
+
+    @Test
     @DisplayName("방금 숨긴 도깨비는 접속 기록(1분)을 기다리지 않고 친구에게서 바로 빠진다")
     void 숨기면_친구에게서_바로_빠진다() throws Exception {
         Player owner = player("주인");
@@ -755,7 +895,7 @@ class ExhibitionTest extends CoreLoopApiTestSupport {
         Player visitor = player("방문객");
         friendshipRepository.save(Friendship.between(owner.id(), visitor.id()));
         int buildingId = giveBuilding(owner, Era.GORYEO);
-        transactionTemplate.executeWithoutResult(status -> wallet.add(owner.id(), Era.GORYEO, 100));
+        grantJeongseong(owner, 100);
         post(owner, "/api/buildings/{id}/level-up", "{\"targetLevel\":2}", buildingId)
                 .andExpect(status().isOk());
 
@@ -868,6 +1008,10 @@ class ExhibitionTest extends CoreLoopApiTestSupport {
 
     private static String flippedBuilding(int id, int x, int y, boolean flipped) {
         return "{\"type\":\"BUILDING\",\"id\":%d,\"x\":%d,\"y\":%d,\"flipped\":%s}".formatted(id, x, y, flipped);
+    }
+
+    private static String flippedRelic(int relicId, int x, int y, boolean flipped) {
+        return "{\"type\":\"RELIC\",\"id\":%d,\"x\":%d,\"y\":%d,\"flipped\":%s}".formatted(relicId, x, y, flipped);
     }
 
     private static String layout(String... items) {

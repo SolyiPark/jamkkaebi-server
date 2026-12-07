@@ -6,7 +6,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
 
-import java.math.BigDecimal;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -32,18 +31,56 @@ class PurificationPropertiesTest {
     @DisplayName("특수 타일 기본값 — 강화 합은 2 · 3 · 4칸이고 절반을 형상 안에, 정성 보너스는 1 · 2 · 3칸")
     void 특수_타일_기본값() {
         PurificationProperties properties = defaults();
-        assertTiles(properties, Difficulty.EASY, 4, 1, 1, 1, 1);
+        assertTiles(properties, Difficulty.EASY, 3, 1, 1, 1, 1);
         assertTiles(properties, Difficulty.NORMAL, 6, 2, 1, 1, 2);
         assertTiles(properties, Difficulty.HARD, 8, 2, 2, 2, 3);
     }
 
     @Test
-    @DisplayName("탭 예산 기본값은 16 · 19 · 20 — 보드가 클수록 늘어난다")
+    @DisplayName("탭 예산 기본값은 16 · 19 · 25 — 보드가 클수록 늘어난다")
     void 탭_예산_기본값() {
         PurificationProperties properties = defaults();
         assertThat(properties.paramsOf(Difficulty.EASY).tapBudget()).isEqualTo(16);
         assertThat(properties.paramsOf(Difficulty.NORMAL).tapBudget()).isEqualTo(19);
-        assertThat(properties.paramsOf(Difficulty.HARD).tapBudget()).isEqualTo(20);
+        assertThat(properties.paramsOf(Difficulty.HARD).tapBudget()).isEqualTo(25);
+    }
+
+    @Test
+    @DisplayName("정찰 기본값은 3 · 3 · 5 — 어려움만 늘렸다")
+    void 정찰_기본값() {
+        PurificationProperties properties = defaults();
+        assertThat(properties.paramsOf(Difficulty.EASY).scoutLimit()).isEqualTo(3);
+        assertThat(properties.paramsOf(Difficulty.NORMAL).scoutLimit()).isEqualTo(3);
+        assertThat(properties.paramsOf(Difficulty.HARD).scoutLimit()).isEqualTo(5);
+    }
+
+    @Test
+    @DisplayName("클리어 정성 기본값은 배율이 아니라 난이도별 값 2 · 5 · 8 이고, 보너스 타일은 개당 1 이다")
+    void 클리어_정성_기본값() {
+        PurificationProperties properties = defaults();
+        assertThat(properties.paramsOf(Difficulty.EASY).clearJeongseong()).isEqualTo(2);
+        assertThat(properties.paramsOf(Difficulty.NORMAL).clearJeongseong()).isEqualTo(5);
+        assertThat(properties.paramsOf(Difficulty.HARD).clearJeongseong()).isEqualTo(8);
+        assertThat(properties.bonusTileJeongseong()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("허용 위협 수 기본값은 3 이고 0 이하면 기동에서 거절한다")
+    void 허용_위협_수() {
+        assertThat(defaults().allowedThreatHits()).isEqualTo(3);
+        assertThatThrownBy(() -> new PurificationProperties(
+                null, null, null, null, null, 0, null, null, null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("allowed-threat-hits");
+    }
+
+    @Test
+    @DisplayName("클리어 정성이 음수면 기동에서 거절한다")
+    void 음수_클리어_정성() {
+        assertThatThrownBy(() -> withNormal(new DifficultyParams(
+                7, 8, 6, 2, 1, 1, 2, 3, 12, 19, 3, -1)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("클리어 정성");
     }
 
     @Test
@@ -71,7 +108,7 @@ class PurificationPropertiesTest {
     void 보드에_들어가지_않는다() {
         // 3×3 = 9칸에 형상 6칸 + 위협 3 + 보너스 2
         DifficultyParams tooSmall = new DifficultyParams(
-                3, 3, 3, 0, 0, 0, 2, 3, 6, 19, 3, new BigDecimal("1.2"));
+                3, 3, 3, 0, 0, 0, 2, 3, 6, 19, 3, 5);
 
         assertThatThrownBy(() -> withNormal(tooSmall))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -156,7 +193,7 @@ class PurificationPropertiesTest {
                 Map.entry("app.purification.difficulties.normal.shape-cell-total", "13"),
                 Map.entry("app.purification.difficulties.normal.tap-budget", "19"),
                 Map.entry("app.purification.difficulties.normal.scout-limit", "3"),
-                Map.entry("app.purification.difficulties.normal.reward-multiplier", "1.2"),
+                Map.entry("app.purification.difficulties.normal.clear-jeongseong", "6"),
                 Map.entry("app.purification.difficulties.normal.bonus-jeongseong-count", "2")));
 
         PurificationProperties properties = new Binder(source)
@@ -164,6 +201,7 @@ class PurificationPropertiesTest {
 
         assertThat(properties.shapeSizeMax()).isEqualTo(6);
         assertShape(properties, Difficulty.NORMAL, 3, 13);
+        assertThat(properties.paramsOf(Difficulty.NORMAL).clearJeongseong()).isEqualTo(6);
         // 덮어쓰지 않은 난이도는 기본값 그대로다.
         assertShape(properties, Difficulty.HARD, 4, 14);
     }
@@ -200,7 +238,7 @@ class PurificationPropertiesTest {
         assertThat(normal.boardHeight()).isEqualTo(8);
         assertThat(normal.threatCount()).isEqualTo(6);
         assertShape(properties, Difficulty.NORMAL, 3, 12);
-        assertThat(normal.rewardMultiplier()).isEqualByComparingTo("1.2");
+        assertThat(normal.clearJeongseong()).isEqualTo(5);
         assertShape(properties, Difficulty.HARD, 4, 14);
     }
 
@@ -224,14 +262,14 @@ class PurificationPropertiesTest {
 
     private static DifficultyParams params(int shapeCount, int shapeCellTotal) {
         return new DifficultyParams(
-                7, 8, 6, 2, 1, 1, 2, shapeCount, shapeCellTotal, 19, 3, new BigDecimal("1.2"));
+                7, 8, 6, 2, 1, 1, 2, shapeCount, shapeCellTotal, 19, 3, 5);
     }
 
     // 4×4 보드에 형상 3개/6칸
     private static DifficultyParams tiles(int threat, int reinforcedOnShape, int reinforcedOnField,
                                           int helper, int bonusJeongseong) {
         return new DifficultyParams(4, 4, threat, reinforcedOnShape, reinforcedOnField, helper,
-                bonusJeongseong, 3, 6, 19, 3, new BigDecimal("1.2"));
+                bonusJeongseong, 3, 6, 19, 3, 5);
     }
 
     private static PurificationProperties withNormal(DifficultyParams normal) {

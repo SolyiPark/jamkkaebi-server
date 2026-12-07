@@ -1,7 +1,5 @@
 package com.example.jamkkaebi.purification.config;
 
-import java.math.BigDecimal;
-
 /**
  * 난이도 한 단계의 보드·자원 파라미터.
  *
@@ -27,7 +25,7 @@ import java.math.BigDecimal;
  * @param shapeCellTotal       목표 형상들이 차지하는 칸 수의 합
  * @param tapBudget            탭 예산
  * @param scoutLimit           정찰 횟수
- * @param rewardMultiplier     보상 배율
+ * @param clearJeongseong      성공한 판의 정성. 배율이 아니라 난이도별 값이다
  */
 public record DifficultyParams(
         Integer boardWidth,
@@ -41,7 +39,7 @@ public record DifficultyParams(
         Integer shapeCellTotal,
         Integer tapBudget,
         Integer scoutLimit,
-        BigDecimal rewardMultiplier
+        Integer clearJeongseong
 ) {
 
     public int boardCells() {
@@ -67,7 +65,7 @@ public record DifficultyParams(
                 orDefault(shapeCellTotal, defaults.shapeCellTotal),
                 orDefault(tapBudget, defaults.tapBudget),
                 orDefault(scoutLimit, defaults.scoutLimit),
-                orDefault(rewardMultiplier, defaults.rewardMultiplier));
+                orDefault(clearJeongseong, defaults.clearJeongseong));
     }
 
     // 값이 모두 있는가
@@ -76,7 +74,7 @@ public record DifficultyParams(
                 && reinforcedOnShape != null && reinforcedOnField != null && helperCount != null
                 && bonusJeongseongCount != null && shapeCount != null
                 && shapeCellTotal != null && tapBudget != null && scoutLimit != null
-                && rewardMultiplier != null;
+                && clearJeongseong != null;
     }
 
     private static <T> T orDefault(T value, T defaultValue) {

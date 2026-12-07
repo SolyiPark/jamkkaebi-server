@@ -13,12 +13,15 @@ import java.util.List;
  * @param grid      배치 좌표 범위
  * @param spirits   배치되고 숨기지 않은 도깨비
  * @param buildings 배치된 건물
+ * @param relics    배치된 유물 받침대. 이 값이 생기기 전에 남긴 스냅샷에는 없으므로 없으면 빈 목록으로 읽는다
  */
-public record ExhibitionView(Grid grid, List<SpiritView> spirits, List<BuildingView> buildings) {
+public record ExhibitionView(Grid grid, List<SpiritView> spirits, List<BuildingView> buildings,
+                             List<RelicView> relics) {
 
     public ExhibitionView {
         spirits = spirits == null ? List.of() : List.copyOf(spirits);
         buildings = buildings == null ? List.of() : List.copyOf(buildings);
+        relics = relics == null ? List.of() : List.copyOf(relics);
     }
 
     public record Grid(int width, int height) {
@@ -58,6 +61,19 @@ public record ExhibitionView(Grid grid, List<SpiritView> spirits, List<BuildingV
                                Boolean flipped) {
 
         public BuildingView {
+            flipped = Boolean.TRUE.equals(flipped);
+        }
+    }
+
+    /**
+     * 전시관의 유물 받침대. 복원을 마친(이름이 공개된) 유물만 놓인다. 도깨비 숨기기와 관계없이 보인다.
+     *
+     * @param flipped 좌우로 뒤집어 놓았는지
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record RelicView(Integer relicId, Era era, String realName, Position position, Boolean flipped) {
+
+        public RelicView {
             flipped = Boolean.TRUE.equals(flipped);
         }
     }

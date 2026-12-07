@@ -5,7 +5,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 /**
  * 건물의 다음 레벨.
  *
- * @param cost       필요한 시대의 결정.
+ * @param cost       필요한 정성. 비용이 정해지지 않았으면 {@code null}
  * @param affordable 지금 강화할 수 있는가.
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)

@@ -10,7 +10,7 @@ import java.time.LocalDateTime;
  * <p>열 수 있는 경로가 셋이라 각각의 가능 여부를 따로 준다. 작업대가 가득 차면 <b>세 경로가 모두</b>
  * 잠긴다.
  *
- * @param nextResetAt 다음 게임 일자가 시작되는 시각.
+ * @param nextResetAt 다음 게임 일자가 시작되는 시각. 구매 횟수와 선물 상자권이 이때 초기화된다(무료 상자는 따로 센다)
  */
 public record BoxStatusResponse(
         FreeBox free,
@@ -21,7 +21,7 @@ public record BoxStatusResponse(
 ) {
 
     /**
-     * @param nextOpenAt 다음 무료 상자 시각. 지금 열 수 있으면 {@code null}
+     * @param nextOpenAt 다음 무료 상자 시각(마지막 무료 상자를 연 시각 + 24시간). 지금 열 수 있으면 {@code null}
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record FreeBox(boolean available, LocalDateTime nextOpenAt) {

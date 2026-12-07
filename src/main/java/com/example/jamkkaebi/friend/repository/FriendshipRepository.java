@@ -2,6 +2,7 @@ package com.example.jamkkaebi.friend.repository;
 
 import com.example.jamkkaebi.friend.domain.Friendship;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -31,4 +32,9 @@ public interface FriendshipRepository extends JpaRepository<Friendship, Long> {
     // 사용자별 친구 수를 셀 때 쓴다.
     @Query("SELECT f FROM Friendship f WHERE f.userIdLow IN :userIds OR f.userIdHigh IN :userIds")
     List<Friendship> findAllTouching(@Param("userIds") Collection<Long> userIds);
+
+    /** 이 사용자가 한쪽인 친구 관계를 모두 지운다. 탈퇴할 때 부른다({@code AccountDeletionService}). */
+    @Modifying(flushAutomatically = true)
+    @Query("DELETE FROM Friendship f WHERE f.userIdLow = :userId OR f.userIdHigh = :userId")
+    int deleteAllInvolving(@Param("userId") Long userId);
 }

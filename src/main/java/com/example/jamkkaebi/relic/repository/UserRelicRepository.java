@@ -3,6 +3,7 @@ package com.example.jamkkaebi.relic.repository;
 import com.example.jamkkaebi.relic.domain.RelicStatus;
 import com.example.jamkkaebi.relic.domain.UserRelic;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -37,4 +38,9 @@ public interface UserRelicRepository extends JpaRepository<UserRelic, Long> {
              GROUP BY ur.userId, r.era
             """)
     List<EraCompletion> countCompletedByEra(@Param("userIds") Collection<Long> userIds);
+
+    /** 이 사용자의 유물(도깨비·받침대 배치 포함)을 지운다. 탈퇴할 때 부른다({@code AccountDeletionService}). */
+    @Modifying(flushAutomatically = true)
+    @Query("DELETE FROM UserRelic ur WHERE ur.userId = :userId")
+    int deleteAllOwnedBy(@Param("userId") Long userId);
 }

@@ -48,6 +48,16 @@ public interface UserRepository extends JpaRepository<User, Long> {
     List<User> lockAllByIds(@Param("ids") Collection<Long> ids);
 
     /**
+     * 사용자 행 하나를 잠근다. 그사이 탈퇴해 행이 없으면 비어 있다.
+     *
+     * <p>탈퇴({@code AccountDeletionService})도 사용자 행을 먼저 잠그므로, 사용자 번호로 행을 새로 만드는 쓰기(토큰·인계 코드 등)는
+     * 이것으로 잠그고 있는지 본 뒤에 저장한다. 그래야 탈퇴가 지운 행을 지워진 번호로 다시 만들지 않는다.
+     */
+    default Optional<User> lockById(Long userId) {
+        return lockAllByIds(List.of(userId)).stream().findFirst();
+    }
+
+    /**
      * 정성을 적립한다. <b>읽고 더해서 쓰지 않고</b> 한 문장으로 더한다.
      *
      * <p>엔티티 값을 읽어 더하면, 같은 사용자의 다른 트랜잭션(방문 보상과 선물 환산이 동시에 오는 경우)이
@@ -69,4 +79,14 @@ public interface UserRepository extends JpaRepository<User, Long> {
              ORDER BY u.lastActiveAt DESC NULLS LAST, u.id DESC
             """)
     List<User> findRecentlyActiveFirst(@Param("excludedId") Long excludedId, Pageable pageable);
+
+    /**
+     * 사용자 행을 지운다. 탈퇴할 때 딸린 기록을 모두 지운 뒤 마지막에 부른다({@code AccountDeletionService}).
+     *
+     * <p>엔티티 삭제({@code delete})가 아니라 한 문장으로 지운다. 앞서 부른 일괄 삭제가 영속성 컨텍스트를 비웠을 수
+     * 있어, 잠가 둔 엔티티의 상태에 기대지 않는다.
+     */
+    @Modifying(flushAutomatically = true)
+    @Query("DELETE FROM User u WHERE u.id = :userId")
+    int deleteRowById(@Param("userId") Long userId);
 }

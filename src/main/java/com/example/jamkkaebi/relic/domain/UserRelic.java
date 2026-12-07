@@ -107,10 +107,23 @@ public class UserRelic extends BaseTimeEntity {
     @Column(name = "pos_y", nullable = false)
     private int posY;
 
-    // 연속 완벽 정화. (배지 지급 기준용)
+    // 전시관에 유물 받침대를 놓았는지. 도깨비 배치(is_displayed)와 따로다 — 같은 유물의 도깨비와 받침대가 함께 놓일 수 있다
+    @ColumnDefault("false")
+    @Column(name = "is_pedestal_displayed", nullable = false)
+    private boolean pedestalDisplayed;
+
     @ColumnDefault("0")
-    @Column(name = "perfect_streak", nullable = false)
-    private int perfectStreak;
+    @Column(name = "pedestal_pos_x", nullable = false)
+    private int pedestalPosX;
+
+    @ColumnDefault("0")
+    @Column(name = "pedestal_pos_y", nullable = false)
+    private int pedestalPosY;
+
+    // 받침대를 좌우로 뒤집어 놓았는지. 내리면 false 로 돌아간다
+    @ColumnDefault("false")
+    @Column(name = "is_pedestal_flipped", nullable = false)
+    private boolean pedestalFlipped;
 
     // 상자에서 뽑힌 시각
     @Column(name = "acquired_at", nullable = false)
@@ -197,10 +210,6 @@ public class UserRelic extends BaseTimeEntity {
         this.clarityAnchorAt = clarityAnchorAt;
     }
 
-    public void recordPerfect(boolean perfect) {
-        perfectStreak = perfect ? perfectStreak + 1 : 0;
-    }
-
     public void renameSpirit(String customName) {
         this.customName = customName;
     }
@@ -213,6 +222,18 @@ public class UserRelic extends BaseTimeEntity {
 
     public void removeFromExhibition() {
         this.displayed = false;
+    }
+
+    public void placePedestalAt(int posX, int posY, boolean flipped) {
+        this.pedestalDisplayed = true;
+        this.pedestalPosX = posX;
+        this.pedestalPosY = posY;
+        this.pedestalFlipped = flipped;
+    }
+
+    public void removePedestalFromExhibition() {
+        this.pedestalDisplayed = false;
+        this.pedestalFlipped = false;
     }
 
     public void changeHidden(boolean hidden) {
