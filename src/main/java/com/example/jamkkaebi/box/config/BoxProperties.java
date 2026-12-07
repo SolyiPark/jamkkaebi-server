@@ -54,10 +54,12 @@ public record BoxProperties(
         // 어제 기록까지 지운다 — 자정 직전에 연 상자를 자정 뒤에 다시 요청하면 기록이 없어 새 상자를 열고 비용을 또 받는다
         require(logRetention.compareTo(MIN_LOG_RETENTION) >= 0,
                 "상자 기록 보관 기간(log-retention)은 하루 이상이어야 합니다 — 기록이 24시간 동안 재시도를 알아보는 멱등 키라서입니다: " + logRetention);
-        // 무료 상자는 마지막 무료 기록으로 판정한다. 기록이 간격보다 먼저 지워지면 간격이 끝나기 전에 다시 열린다
-        require(freeInterval.isPositive() && freeInterval.compareTo(logRetention) <= 0,
-                "무료 상자 간격(free-interval)은 0보다 길고 기록 보관 기간(%s) 이하여야 합니다: %s"
-                        .formatted(logRetention, freeInterval));
+        // 무료 상자는 마지막 무료 기록으로 판정한다. 기록이 간격보다 먼저 지워지면 간격이 끝나기 전에 다시 열린다.
+        // 정리는 날 단위로 자르므로(36h → 1일) 실제로 남는 일수와 비교한다 — 그 일수만큼은 어느 시각에 연 기록도 남는다
+        Duration keptAtLeast = Duration.ofDays(logRetention.toDays());
+        require(freeInterval.isPositive() && freeInterval.compareTo(keptAtLeast) <= 0,
+                "무료 상자 간격(free-interval)은 0보다 길고 기록이 실제로 남는 기간(보관 기간 %s 을 날 단위로 자른 %d일) 이하여야 합니다: %s"
+                        .formatted(logRetention, logRetention.toDays(), freeInterval));
     }
 
     // 상자 기록의 멱등 키 수명(24시간)

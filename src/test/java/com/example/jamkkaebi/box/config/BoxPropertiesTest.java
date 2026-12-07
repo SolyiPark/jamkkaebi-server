@@ -77,6 +77,20 @@ class BoxPropertiesTest {
         assertThatCode(() -> freeInterval(Duration.ofHours(12))).doesNotThrowAnyException();
     }
 
+    @Test
+    @DisplayName("정리는 보관 기간을 날 단위로 잘라 쓰므로, 무료 상자 간격도 잘린 일수와 비교한다 — 36시간 보관이면 1일까지")
+    void 무료_상자_간격은_잘린_보관_일수_이하() {
+        assertThatThrownBy(() -> new BoxProperties(null, null, null, null, null, null, null,
+                Duration.ofHours(36), Duration.ofHours(36)))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new BoxProperties(null, null, null, null, null, null, null,
+                Duration.ofHours(36), Duration.ofHours(25)))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatCode(() -> new BoxProperties(null, null, null, null, null, null, null,
+                Duration.ofHours(36), Duration.ofHours(24)))
+                .doesNotThrowAnyException();
+    }
+
     private static BoxProperties freeInterval(Duration freeInterval) {
         return new BoxProperties(null, null, null, null, null, null, null, null, freeInterval);
     }
