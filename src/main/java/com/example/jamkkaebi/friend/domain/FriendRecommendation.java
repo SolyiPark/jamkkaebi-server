@@ -26,7 +26,11 @@ import java.time.LocalDate;
         uniqueConstraints = @UniqueConstraint(
                 name = "uk_friend_recommendations_day",
                 columnNames = {"user_id", "recommended_date", "recommended_user_id"}),
-        indexes = @Index(name = "idx_friend_recommendations_date", columnList = "recommended_date")
+        indexes = {
+                @Index(name = "idx_friend_recommendations_date", columnList = "recommended_date"),
+                // 탈퇴가 남이 나를 추천한 행(recommended_user_id)도 지운다. 없으면 표 전체를 훑으며 잠근다
+                @Index(name = "idx_friend_recommendations_recommended", columnList = "recommended_user_id")
+        }
 )
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
