@@ -4,6 +4,7 @@ import com.example.jamkkaebi.auth.domain.AuthProvider;
 import com.example.jamkkaebi.global.exception.BusinessException;
 import com.example.jamkkaebi.global.exception.ErrorCode;
 import com.example.jamkkaebi.user.domain.User;
+import com.example.jamkkaebi.user.repository.RetiredFriendCodeRepository;
 import com.example.jamkkaebi.user.repository.UserRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -14,7 +15,6 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.Locale;
-import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -35,15 +35,18 @@ public class UserRegistrationService {
     private static final String FRIEND_CODE_UNIQUE_CONSTRAINT = "uk_users_friend_code";
 
     private final UserRepository userRepository;
+    private final RetiredFriendCodeRepository retiredFriendCodeRepository;
     private final NicknamePolicy nicknamePolicy;
     private final FriendCodeGenerator friendCodeGenerator;
     private final TransactionTemplate registrationTransaction;
 
     public UserRegistrationService(UserRepository userRepository,
+                                   RetiredFriendCodeRepository retiredFriendCodeRepository,
                                    NicknamePolicy nicknamePolicy,
                                    FriendCodeGenerator friendCodeGenerator,
                                    PlatformTransactionManager transactionManager) {
         this.userRepository = userRepository;
+        this.retiredFriendCodeRepository = retiredFriendCodeRepository;
         this.nicknamePolicy = nicknamePolicy;
         this.friendCodeGenerator = friendCodeGenerator;
         this.registrationTransaction = new TransactionTemplate(transactionManager);
@@ -85,8 +88,20 @@ public class UserRegistrationService {
         // 더 쓸 수 없어(실패한 엔티티가 남는다), 같은 트랜잭션 안에서 다시 저장하면 친구 코드를 새로 뽑아도 가입이 실패했다.
         for (int attempt = 1; attempt <= FRIEND_CODE_MAX_ATTEMPTS; attempt++) {
             try {
-                return new Registration(Objects.requireNonNull(registrationTransaction.execute(
-                        status -> register(provider, providerUserId, nickname))), true);
+                User registered = registrationTransaction.execute(status -> {
+                    User user = register(provider, providerUserId, nickname);
+                    // 탈퇴한 계정의 코드인지는 저장한 뒤에 본다. 탈퇴가 아직 커밋 전이면 그 사용자 행이 코드를 쥐고 있어
+                    // 저장이 커밋까지 기다리고, 그 뒤 처음 읽는 여기서 탈퇴가 남긴 은퇴 코드를 본다. 저장 전에 보면 그 사이에 놓친다.
+                    if (!retiredFriendCodeRepository.existsById(user.getFriendCode())) {
+                        return user;
+                    }
+                    status.setRollbackOnly();
+                    return null;
+                });
+                if (registered != null) {
+                    return new Registration(registered, true);
+                }
+                log.warn("탈퇴한 계정의 친구 코드가 나와 다시 발급합니다. attempt={}", attempt);
             } catch (DataIntegrityViolationException exception) {
                 if (!isFriendCodeCollision(exception)) {
                     // provider 유니크 위반 — 같은 계정의 동시 첫 로그인이 먼저 가입시켰다
