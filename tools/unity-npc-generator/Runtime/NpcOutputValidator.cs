@@ -90,6 +90,12 @@ namespace Jamkkaebi.Npc
         /// </summary>
         public string LineBeforeSpeechFix { get; internal set; }
 
+        /// <summary>
+        /// 고치기 전 대사 가운데 Line 으로 남긴 문장(들)의 고치기 전 글. 한 문장 줄이기가 뒤 문장을 남기면 LineBeforeSpeechFix 의 앞 문장과 Line 이 서로 다른 문장이라,
+        /// 고치기 전 글을 보는 검사(이름을 잘못 씀)가 버린 문장을 보았다 (Copilot 리뷰). 고치지 않았으면 null. 문장을 짝지을 수 없으면(고치며 문장 수가 바뀜) 고치기 전 대사 전체.
+        /// </summary>
+        internal string KeptBeforeSpeechFix { get; set; }
+
         /// <summary>대사를 문장 단위로 잘라 냈는지.</summary>
         public bool Trimmed
         {
@@ -231,10 +237,12 @@ namespace Jamkkaebi.Npc
                 throw new ArgumentNullException("request");
             }
             string said;
+            string keptSaid;
             // 이름 짓기: 모델이 제 말에 넣은 이름은 자리 표시로 바꿔 검사하고(Inspect — 읽은 대사 값에서만) 띄울 때 되돌린다 (NpcNaming.Placeholder)
             string spoken = NpcNaming.SpokenName(request);
-            OutputCheck check = Inspect(raw, request, out said, false);
+            OutputCheck check = Inspect(raw, request, out said, out keptSaid, false);
             check.LineBeforeSpeechFix = said;
+            check.KeptBeforeSpeechFix = keptSaid;
             if (spoken != null)
             {
                 check = Unmasked(check, spoken, request);
@@ -260,6 +268,7 @@ namespace Jamkkaebi.Npc
             }
             var restored = new OutputCheck(check.Problem, back(check.Detail), check.ActionId, check.TargetId, line, back(check.FullLine), check.Truncated);
             restored.LineBeforeSpeechFix = back(check.LineBeforeSpeechFix);
+            restored.KeptBeforeSpeechFix = back(check.KeptBeforeSpeechFix);
             return restored;
         }
 
@@ -298,8 +307,10 @@ namespace Jamkkaebi.Npc
             }
             // ⑤ 이름을 잘못 씀: 남처럼 · 부르는 말처럼 · 상대의 이름이라고 · 이름끼리 견줌. 다듬기 전 대사도 본다 — 다듬기가 "너의 이름"의 '너의'를 지우면 토막만 남아 보이지 않는다
             bool ownerHook = request.FindFact(NpcFactKeys.NameHook) == NpcNaming.HookOwner;
-            // 다듬기 전 대사는 띄우는 문장 수만큼만 본다 — 한 문장만 남기며 버린 문장("보리와 함께라면 좋겠어.")에 걸려 첫 문장까지 거절됐다 (Copilot 리뷰)
-            string beforeFix = FirstSentences(check.LineBeforeSpeechFix, NpcLineChecks.Sentences(check.Line).Count);
+            // 다듬기 전 대사는 띄우는 문장의 것만 본다 — 한 문장만 남기며 버린 문장("보리와 함께라면 좋겠어.")에 걸려 남긴 문장까지 거절됐다 (Copilot 리뷰).
+            // 남긴 문장이 뒤 문장일 수 있어(KeepReactingSentence·고마움이 든 문장) 앞에서부터 세지 않고, 남긴 문장의 고치기 전 글(KeptBeforeSpeechFix)을 본다.
+            // 그 글에서도 띄우는 문장 수만큼만 — 길이에 맞춰 뒤 문장을 더 잘랐을 수 있다
+            string beforeFix = FirstSentences(check.KeptBeforeSpeechFix, NpcLineChecks.Sentences(check.Line).Count);
             foreach (string text in new[] { check.Line, beforeFix })
             {
                 OutputProblem misuse;
@@ -429,8 +440,11 @@ namespace Jamkkaebi.Npc
                 "(?<![가-힣])(?:너의|네|니)\\s*이름", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
         // 말투 다듬기 → 한 문장 줄이기 → 인사 끝·'오늘도'·자기 솜씨 고치기 (run.py 의 evaluate 앞부분과 같다)
-        private static string SpeechFixed(string line, string action, ReactionRequest request, Persona persona, bool noRecord, int noRecordVariant)
+        // keptSource: 남긴 문장(들)의 고치기 전 글 (OutputCheck.KeptBeforeSpeechFix)
+        private static string SpeechFixed(string line, string action, ReactionRequest request, Persona persona, bool noRecord, int noRecordVariant, out string keptSource)
         {
+            string source = line;
+            keptSource = source;
             // 닉네임이 든 이름(owner)의 반응: "네 이름이 들어 있어"의 '네'는 하려는 말 자체다 — 다듬기가 '네'를 호칭으로 바꿨다가 지워 "이름이 들어 있어서 더 좋아"가 됐다 (2026-11-30)
             bool keepYourName = NpcNaming.IsNaming(request) && request.FindFact(NpcFactKeys.NameHook) == NpcNaming.HookOwner;
             if (keepYourName)
@@ -449,7 +463,9 @@ namespace Jamkkaebi.Npc
                 // 부탁 문장을 남길지는 모델이 고른 행동으로 본다 (정화 부탁 AsksCare 와 같은 판정)
                 bool asksCare = NpcActions.AsksCare(request, action);
                 // 이름 짓기: 고마움이 든 문장보다 이름을 지어 준 일에 반응한 문장을 남긴다 — 그 문장만 이름 검사(⑥)를 지난다 (CodeRabbit 리뷰)
-                fixedLine = NpcNaming.KeepReactingSentence(fixedLine, NpcLineChecks.KeepOneSentence(fixedLine, asksCare), request);
+                string kept = NpcNaming.KeepReactingSentence(fixedLine, NpcLineChecks.KeepOneSentence(fixedLine, asksCare), request);
+                keptSource = SourceOfKept(source, fixedLine, kept);
+                fixedLine = kept;
                 // 인사 끝을 먼저 고친다: "오늘도 무사히 왔구나"의 '무사히'를 지워야 '오늘도'가 와 있는 일 앞에 붙어 '오늘'로 고쳐진다 (2026-12-05). run.py 와 같은 차례
                 if (action == NpcActions.Greet || action == NpcActions.WanderGreet || action == NpcActions.WanderRecall)
                 {
@@ -471,10 +487,42 @@ namespace Jamkkaebi.Npc
             return fixedLine;
         }
 
-        // said: 어미를 고쳤으면 고치기 전 대사, 아니면 null. replacingAsk: 흐려진 안부의 부탁을 바꿔 넣은 대사를 다시 검사하는 중 (또 바꾸지 않는다)
-        private OutputCheck Inspect(string raw, ReactionRequest request, out string said, bool replacingAsk)
+        // 한 문장 줄이기가 남긴 문장(kept — fixed 의 문장들)의 고치기 전 글 (source 의 같은 자리 문장들). 말투 다듬기는 문장 안의 어미·낱말만 바꾸므로 문장 수가 같으면
+        // 자리로 짝짓는다. 문장 수가 다르거나 남긴 문장을 fixed 에서 찾지 못하면 고치기 전 대사 전체 — 짝을 모르면 덜 보는 것보다 더 보는 쪽(거절)이 안전하다
+        private static string SourceOfKept(string source, string fixedLine, string kept)
+        {
+            if (kept == fixedLine)
+            {
+                return source;
+            }
+            List<string> before = NpcLineChecks.Sentences(source);
+            List<string> after = NpcLineChecks.Sentences(fixedLine);
+            List<string> chosen = NpcLineChecks.Sentences(kept);
+            if (before.Count != after.Count || chosen.Count == 0)
+            {
+                return source;
+            }
+            var picked = new List<string>();
+            int from = 0;
+            foreach (string sentence in chosen)
+            {
+                int at = after.IndexOf(sentence, from);
+                if (at < 0)
+                {
+                    return source;
+                }
+                picked.Add(before[at]);
+                from = at + 1;
+            }
+            return string.Join(" ", picked.ToArray());
+        }
+
+        // said: 어미를 고쳤으면 고치기 전 대사, 아니면 null. keptSaid: 그 가운데 남긴 문장의 고치기 전 글 (OutputCheck.KeptBeforeSpeechFix, 고치지 않았으면 null).
+        // replacingAsk: 흐려진 안부의 부탁을 바꿔 넣은 대사를 다시 검사하는 중 (또 바꾸지 않는다)
+        private OutputCheck Inspect(string raw, ReactionRequest request, out string said, out string keptSaid, bool replacingAsk)
         {
             said = null;
+            keptSaid = null;
             Dictionary<string, object> json;
             string jsonError;
             bool truncated;
@@ -535,7 +583,8 @@ namespace Jamkkaebi.Npc
                 bool noRecord = NpcLineChecks.NoRecordApplies(request.Input == NpcInputs.Visit, hasRecord, request.Situation);
                 // 첫 낱말 앞에 붙은 글자를 뗀다 ("후훨씬" → "훨씬", 2026-12-04 시험 S33 #4)
                 string started = NpcLineChecks.FixStarterPrefix(line, PromptAssembler.Starter(request));
-                string fixedLine = SpeechFixed(started, action, request, persona, noRecord, 0);
+                string keptSource;
+                string fixedLine = SpeechFixed(started, action, request, persona, noRecord, 0, out keptSource);
                 // 기록 없는 '오랜만'을 바꿔 넣은 말 때문에 최근 대사와 같아졌으면 다른 말을 넣는다 (늘 "반가워"면 다른 인사들이 같은 대사로 모인다, 2026-11-18 22:16 시험)
                 // 견주는 것은 길이에 맞춰 줄인 뒤의 대사(마지막 반복 검사와 같은 글)이고, 인사에 지어낸 사정이 남는 말은 건너뛴다 (CodeRabbit 리뷰)
                 int fitLimit = FitLimitFor(request);
@@ -544,7 +593,8 @@ namespace Jamkkaebi.Npc
                 {
                     for (int variant = 1; variant < NpcLineChecks.NoRecordGreetings.Length; variant++)
                     {
-                        string other = SpeechFixed(started, action, request, persona, true, variant);
+                        string otherKept;
+                        string other = SpeechFixed(started, action, request, persona, true, variant, out otherKept);
                         string otherFitted = string.IsNullOrEmpty(other) ? other : FitShown(other, fitLimit, truncated, spoken);
                         if (otherFitted == null)
                         {
@@ -555,6 +605,7 @@ namespace Jamkkaebi.Npc
                                 && !NpcLineChecks.FindSimilar(AsShown(otherFitted, rawLine, action, request, persona, fitLimit), request.RecentLines).HasValue)
                         {
                             fixedLine = other;
+                            keptSource = otherKept;
                             break;
                         }
                     }
@@ -562,6 +613,7 @@ namespace Jamkkaebi.Npc
                 if (fixedLine != line)
                 {
                     said = line;
+                    keptSaid = keptSource;
                     line = fixedLine;
                 }
             }
@@ -672,10 +724,12 @@ namespace Jamkkaebi.Npc
                 foreach (string ask in PromptAssembler.AskFallbackCandidates(request, linePrefix, request.RecentLines, limit))
                 {
                     string replacedSaid;
-                    OutputCheck replaced = Inspect(AskJson(action, target, ask), request, out replacedSaid, true);
+                    string replacedKept;
+                    OutputCheck replaced = Inspect(AskJson(action, target, ask), request, out replacedSaid, out replacedKept, true);
                     if (replaced.IsValid)
                     {
                         said = replacedSaid;
+                        keptSaid = replacedKept;
                         return new OutputCheck(OutputProblem.None,
                                 OutputCheck.AskReplacedNote + " ('" + modelLine + "' → '" + replaced.Line + "', 겹친 최근 대사 '" + same.Value.Key + "')",
                                 replaced.ActionId, replaced.TargetId, replaced.Line, replaced.FullLine, truncated);   // 토큰 한도에 끊겼는지는 모델 출력의 것 (run.py 와 같다)

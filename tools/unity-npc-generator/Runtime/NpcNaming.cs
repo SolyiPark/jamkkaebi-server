@@ -222,7 +222,9 @@ namespace Jamkkaebi.Npc
         // 문장 앞의 "불꽃이, 정말 마음에 들어!"는 이름을 들어 보이는 말이라 통과.
         // 이름을 알리는 말("내 이름은 보리야!"·"난 보리야." — 받침 없는 이름의 '야'는 '이다')도 통과 — 받침 있는 이름("별빛이야")과 같게 (Copilot 리뷰)
         private static readonly Regex NameAsCall = new Regex(",\\s*" + Placeholder + "(?:아|야)?\\s*[.!?~…]*\\s*$|"
-                + "(?<!(?:이름(?:은|이)?|나는|난|내가)\\s*)" + Placeholder + "(?:아|야)(?=[\\s,.!?~…]|$)", RegexOptions.CultureInvariant);
+                + "(?<!(?:(?:이름(?:은|이)|나는|난|내가)[^,.!?~…]*|이름\\s*))" + Placeholder + "(?:아|야)(?=[\\s,.!?~…]|$)", RegexOptions.CultureInvariant);
+        // ↑ 알리는 말은 '이름은/이름이/나는/난/내가'가 같은 마디(쉼표·문장 부호 전)에서 이름보다 앞에 있으면 된다 — 바로 앞만 보아 "내 이름은 역시 묘작이야"
+        //   ('역시'가 끼임)를 부르는 말로 걸렀다 (Copilot 리뷰. 되돌림 첫 낱말 '내 이름은'이 이끄는 말이다). 조사 없는 '이름'은 바로 앞일 때만 ("새 이름 보리야")
 
         // 내 이름을 상대의 이름이라고 한 꼴 (N03·N22 "벌써 너의 이름…", "벌써 네 이름이…" — 다듬기가 '너의'를 지워 "벌써 이름, …" 토막이 남았다).
         // 이름에 주인의 닉네임이 든 거리(owner)면 "네 이름이 들어 있어"가 맞는 말이라 보지 않는다
@@ -367,15 +369,23 @@ namespace Jamkkaebi.Npc
         }
 
         // 이름을 빼면 고맙다는 말뿐인 꼴 ("몽실이, 고마워!", "예쁜 이름 지어 줘서 정말 고마워") — 관리 감사("정성껏 닦아 줘서 고마워")와 같은 꼴이다.
-        // 이름 뒤의 조사('몽실이라는')·꾸밈말·감탄사·'이름 지어 줘서'를 걷어 내고 고맙다는 말만 남으면 걸린다. "몽실이라니, 신나!"·"이제 내 이름은 몽실이야, 고마워"는 통과
-        // 이름을 감싼 닫는 따옴표 뒤의 조사도 걷는다 ("'몽실이'라는 이름 지어 줘서 고마워!" — 따옴표에 막혀 '라는'이 남아 고마워뿐으로 보지 못했다, CodeRabbit 리뷰).
-        // 따옴표·닫는 괄호만 건너뛴다 — 쉼표·느낌표까지 건너뛰면 "몽실이! 이름 지어 줘서 고마워"의 '이름'의 '이'를 조사로 먹어 고마워뿐을 놓친다
-        private static readonly Regex NameParticle = new Regex(Placeholder + "[\"'’”」』》〉)]*(?:이라는|라는|이란|란|을|를|이|가|은|는|도)?", RegexOptions.CultureInvariant);
-        // 되돌림의 "원래 이름으로 돌려줘서 고마워"도 고맙다는 말뿐이다 — 되돌린 일에 고마워할 뿐 원래 이름에 대한 마음이 없다 (CodeRabbit 리뷰. 할 일에서 뺀 '돌려 줘서 고마운 마음'과 같은 꼴)
-        private static readonly Regex ThanksOnlyCore = new Regex(
-                "^(?:(?:정말|진짜|너무|참|많이|무척|와|오|아|우와|와아|이제|벌써|예쁜|멋진|좋은|고운|근사한|새|원래|다시|이|그|호호|히힛|히히|헤헤|킁킁|끼끼|어흠|아이고|후훗|야호|앗|어머|흐흥)*"
-                + "(?:이름(?:을|도|으로)?)?(?:(?:지어|돌려|되돌려)(?:줘서|주어서|준것|준거|준))?(?:정말|진짜|너무|참|많이|무척)*"
-                + "(?:고마워|고마와|고맙다|고맙네|고마운걸|고맙습니다|고마운마음(?:을|이)?(?:전할게|담아|가득해|이야|뿐이야)?)(?:요)?)+$", RegexOptions.CultureInvariant);
+        // 낱말(띄어 쓴 마디) 단위로 본다 (2026-12-09). 예전에는 띄어쓰기를 먼저 지운 글에서 이름 뒤 조사를 걷어, 조사가 다음 낱말의 첫 글자를 먹었고
+        // ("보리 이름 지어 줘서 고마워" → '도래솔이름…'의 '이'), 걷는 조사·고맙다는 꼴을 하나씩 늘어놓아 빠진 것('로'·'감사해')마다 고마워뿐을 놓쳤다 (Copilot 리뷰).
+        // ① 낱말로 나눈다: 한글이 아닌 글자에서 나누되 따옴표·괄호는 낱말 안에 두고 지운다 ("'몽실이'라는"은 한 낱말 '도래솔라는')
+        // ② 이름이 든 낱말은 이름을 빼고 남은 것이 격조사·인용 조사뿐이면(NameCaseParticle) 통째로 뺀다 — 이름에 붙은 문법 표지일 뿐 말한 내용이 아니다.
+        //    '이라니'·'이야'·'이네'처럼 이름에 대한 느낌을 싣는 끝은 남긴다 ("보리라니, 지어 줘서 고마워!"·"이제 내 이름은 몽실이야, 고마워"는 통과)
+        // ③ 남은 낱말이 꾸밈말·감탄사·'이름'·'지어/돌려 줘서'와, 고맙다는 말('고마'·'고맙'·'감사'로 시작하는 낱말 — 끝은 도깨비 말투마다 달라 줄기로 본다)뿐이고
+        //    고맙다는 말로 끝나면 걸린다
+        private static readonly Regex NameCaseParticle = new Regex(
+                "^(?:이|가|은|는|을|를|과|와|의|에|에게|한테|께|에서|으로|로|이랑|랑|하고|처럼|같이|보다|까지|부터|도|만|이라는|라는|이란|란|이라고|라고)?(?:도|는|만)?$",
+                RegexOptions.CultureInvariant);
+        private const string ThanksFiller = "(?:정말|진짜|너무|참|많이|무척|와|오|아|우와|와아|이제|벌써|예쁜|멋진|좋은|고운|근사한|새|원래|다시|이|그"
+                + "|호호|히힛|히히|헤헤|킁킁|끼끼|어흠|아이고|후훗|야호|앗|어머|흐흥"
+                + "|이름(?:을|도|으로)?|(?:지어|돌려|되돌려) ?(?:줘서|주어서|준것|준거|준))";
+        // 고맙다는 말: '고마운/감사한 마음(을) 전할게'처럼 이어지는 말까지 한 덩어리로, 아니면 그 줄기로 시작하는 한 낱말(끝은 네 글자까지 — 띄어 쓰지 않은 "고마워정말좋아"를 삼키지 않게)
+        private const string ThanksWord = "(?:(?:고마운|감사한) ?마음(?:을|이)?(?: ?(?:전할게|담아|가득해|이야|뿐이야))?|(?:고마|고맙|감사)[가-힣]{0,4})(?= |$)";
+        private static readonly Regex ThanksOnlyCore = new Regex("^(?:(?:" + ThanksFiller + " )*" + ThanksWord + " ?)+$", RegexOptions.CultureInvariant);
+        private const string WordQuotes = "\"'‘’“”「」『』《》〈〉()";
 
         /// <summary>이름을 빼면 고맙다는 말뿐인 대사면 그 대사 (없으면 null). maskedLine 은 받은 이름을 자리 표시로 가린 대사다.</summary>
         public static string ThanksOnlyIn(string maskedLine)
@@ -384,16 +394,54 @@ namespace Jamkkaebi.Npc
             {
                 return null;
             }
-            string rest = NameParticle.Replace(NpcLineFilter.Normalize(maskedLine), "");
-            var hangul = new System.Text.StringBuilder(rest.Length);
-            foreach (char c in rest)
+            var words = new List<string>();
+            var word = new System.Text.StringBuilder();
+            foreach (char c in maskedLine + " ")
             {
                 if (IsHangul(c))
                 {
-                    hangul.Append(c);
+                    word.Append(c);
+                }
+                else if (WordQuotes.IndexOf(c) < 0 && word.Length > 0)
+                {
+                    string w = word.ToString();
+                    word.Length = 0;
+                    if (w.Contains(Placeholder) && NameCaseParticle.IsMatch(w.Replace(Placeholder, "")))
+                    {
+                        continue; // 이름 + 조사뿐인 낱말
+                    }
+                    words.Add(w.Replace(Placeholder, ""));
                 }
             }
-            return hangul.Length > 0 && ThanksOnlyCore.IsMatch(hangul.ToString()) ? maskedLine.Trim() : null;
+            words.RemoveAll(w => w.Length == 0);
+            return words.Count > 0 && ThanksOnlyCore.IsMatch(string.Join(" ", words.ToArray())) ? maskedLine.Trim() : null;
+        }
+
+        /// <summary>
+        /// 이름 짓기 대사가 이 요청에서 이름을 지어 준 일에 반응하지 않는지 (<see cref="MissingNameIn"/>·<see cref="ThanksOnlyIn"/>). maskedLine 은 받은 이름을 가린 대사다.
+        /// forEveryRequest: 같은 보관함 열쇠의 어느 요청에도 반응하지 않는 말인지 — 고마워뿐이거나, 받은 이름도 '이름'이라는 말도 없으면 어떤 이름에도 그렇다.
+        /// 받은 이름 없이 '이름'만 말한 대사는 부를 수 없는 이름(이름 칸이 없어 같은 열쇠다)에는 맞는 말이라 이 요청에만 못 쓴다.
+        /// 보관함이 이것으로 '버릴 대사'와 '이 요청에만 못 쓰는 대사'를 가른다 — 버려야 할 지난 대사가 남아 새 대사를 겹친다고 막지 않게 (Copilot 리뷰).
+        /// </summary>
+        public static bool NotReacting(string maskedLine, ReactionRequest request, out bool forEveryRequest)
+        {
+            forEveryRequest = false;
+            if (!IsNaming(request))
+            {
+                return false;
+            }
+            if (ThanksOnlyIn(maskedLine) != null)
+            {
+                forEveryRequest = true;
+                return true;
+            }
+            if (MissingNameIn(maskedLine, request) == null)
+            {
+                return false;
+            }
+            string core = NpcLineFilter.Normalize(maskedLine);
+            forEveryRequest = !core.Contains(Placeholder) && !core.Contains("이름");
+            return true;
         }
 
         /// <summary>
