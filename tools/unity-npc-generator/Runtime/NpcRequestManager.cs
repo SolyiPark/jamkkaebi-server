@@ -9,7 +9,7 @@ namespace Jamkkaebi.Npc
     /// <summary>NpcRequestManager.PrepareAsync(미리 읽기)가 어떻게 끝났는지.</summary>
     public enum NpcPrepareOutcome
     {
-        /// <summary>SLM 을 쓰지 않거나 모델이 준비되지 않아 아무것도 하지 않았다.</summary>
+        /// <summary>SLM 을 쓰지 않거나, 모델이 준비되지 않았거나, 기기가 느려(NpcRequestManager.LiveTooSlow) 아무것도 하지 않았다.</summary>
         Skipped,
         /// <summary>같은 도깨비의 뒤에서 만들기에 맡겨 미리 읽지 않았다 (그 생성이 시스템 메시지를 읽는다 — 다 읽혔다는 뜻은 아니다).</summary>
         Deferred,
@@ -19,6 +19,60 @@ namespace Jamkkaebi.Npc
         Cancelled,
         /// <summary>백엔드가 실패했다. 다음 요청이 시스템 메시지부터 읽는다.</summary>
         Failed
+    }
+
+    /// <summary>로딩 화면의 미리 만들기 기다리기(NpcRequestManager.WaitForPrefetchAsync)가 끝난 까닭.</summary>
+    public enum NpcPrefetchStop
+    {
+        /// <summary>아직 끝나지 않았다 (PrefetchProgressOf 로 읽은 진행률·기다리는 중에 알린 진행률).</summary>
+        None,
+        /// <summary>모든 상황에 쓸 수 있는 대사가 1개 이상 있다 (모델로 만드는 상황이 없어도 여기다).</summary>
+        AllReady,
+        /// <summary>기다리는 시간(기본 PrefetchWaitLimit 30초)이 넘었다. 남은 상황은 뒤에서 계속 만든다.</summary>
+        TimedOut,
+        /// <summary>빈 상황의 미리 만들기가 줄에 없다 — PrefetchTemplate 을 부르지 않았거나, 잇달아 실패해 그만뒀다. 더 기다려도 차지 않는다.</summary>
+        NothingQueued,
+        /// <summary>SLM 을 끈 기기·모델 없는 빌드라 만들지 않는다 (요청은 늘 기본 대사).</summary>
+        SlmOff,
+        /// <summary>모델이 멈췄다 (취소한 생성이 끝나지 않음). 앱을 다시 켤 때까지 만들지 못할 수 있다.</summary>
+        Stalled,
+        /// <summary>부르는 쪽이 ct 를 취소했다.</summary>
+        Cancelled
+    }
+
+    /// <summary>
+    /// 미리 만들기 진행률 (NpcRequestManager.PrefetchProgressOf · WaitForPrefetchAsync). 로딩 화면이 진행 막대를 그리고, 언제 넘어갈지 정한다.
+    /// </summary>
+    public sealed class NpcPrefetchProgress
+    {
+        /// <summary>모델로 만드는 상황 수. 넘긴 요청 가운데 모델을 쓰지 않는 것(이야기·끌려갈 때)·후보가 없는 것은 빼고, 같은 상황(보관함 열쇠)은 하나로 센다.</summary>
+        public int Total { get; internal set; }
+
+        /// <summary>그 가운데 지금 꺼내 쓸 수 있는 대사가 1개 이상 있는 상황 수 (요청 때 꺼낼 수 있는 것만 센다 — 최근 띄운 대사와 겹치는 것은 세지 않는다).</summary>
+        public int Ready { get; internal set; }
+
+        /// <summary>모든 상황에 1개 이상 있는지. Total 이 0 이면 true.</summary>
+        public bool AllReady
+        {
+            get { return Ready >= Total; }
+        }
+
+        /// <summary>0~1. Total 이 0 이면 1.</summary>
+        public float Fraction
+        {
+            get { return Total > 0 ? (float)Ready / Total : 1f; }
+        }
+
+        /// <summary>기다리기를 끝낸 까닭. 기다리는 중에 알린 진행률·PrefetchProgressOf 는 None.</summary>
+        public NpcPrefetchStop Stop { get; internal set; }
+
+        /// <summary>기다린 시간 (WaitForPrefetchAsync). PrefetchProgressOf 는 0.</summary>
+        public TimeSpan Waited { get; internal set; }
+
+        public override string ToString()
+        {
+            return "미리 만든 상황 " + Ready + "/" + Total + (Stop != NpcPrefetchStop.None ? " (" + Stop + ", " + (int)Waited.TotalMilliseconds + "ms)" : "");
+        }
     }
 
     /// <summary>요청 관리자가 돌려주는 것. 띄울 반응이 있는지와, 왜 그렇게 됐는지.</summary>
@@ -153,6 +207,13 @@ namespace Jamkkaebi.Npc
         // 끝까지 돈 미리 만들기 한 번의 시간(ms), 최근 것 몇 개 (AdaptiveIdleDelay). gate 안에서 읽고 쓴다
         private readonly List<long> prefetchDurations = new List<long>();
         private const int PrefetchDurationCount = 5;
+
+        // 최근 생성 한 번의 시간(ms) — 끝까지 돈 미리 만들기, 그 자리 생성, 시간 안에 끝내지 못한 것(UnfinishedSample). 기기가 느린지(LiveTooSlow) 본다. gate 안에서 읽고 쓴다
+        private readonly List<long> generationSamples = new List<long>();
+        private const int GenerationSampleCount = 5;
+        private const long UnfinishedSample = long.MaxValue;
+        // 그 자리 생성이 시간을 넘겼을 때, 받은 시간이 SlmTimeout 의 이만큼(90%) 이상이었을 때만 '느림'의 증거로 센다 (같은 상황을 기다리느라 시간을 덜 받은 시도는 세지 않는다)
+        private const double UnfinishedBudgetShare = 0.9;
         private const long MinAdaptiveIdleMs = 1000;
         private CancellationTokenSource prefetchCts;
         private bool prefetchGenerating; // prefetchCts 의 생성이 시작 전 확인을 지나 모델에 들어갔는지. gate 안에서 읽고 쓴다
@@ -201,7 +262,11 @@ namespace Jamkkaebi.Npc
             PrefetchIdleDelay = TimeSpan.FromSeconds(3);
             PrefetchSwitchIdleDelay = TimeSpan.FromSeconds(30);
             AdaptiveIdleDelay = true;
-            RefillTarget = request => request.Input == NpcInputs.Tap || request.Input == NpcInputs.Visit ? 2 : 1;
+            SkipLiveWhenSlow = true;
+            PrefetchWaitLimit = TimeSpan.FromSeconds(30);
+            // 2026-12-08: 탭 인사·손님 2, 나머지 1 → 상황마다 보관함 한도(Cache.MaxPerKey)까지. 폰은 대사 하나에 10~20초라, 쓴 만큼만 채우면
+            // 플레이어가 꺼내 쓰는 속도를 따라가지 못해 보관함이 늘 비었다 (기기 시험: '안부 묻기'가 기본 대사 2~4개만 번갈아 나옴)
+            RefillTarget = request => Cache.MaxPerKey;
             SaveDelay = TimeSpan.FromSeconds(1);
             // 꺼낼 때 지금 규칙의 출력 검사를 한 번 더 한다 (파일에 남겨 둔 대사는 그 뒤에 바뀐 규칙을 모르고 만들어졌을 수 있다)
             SlmReactionGenerator generator = slm as SlmReactionGenerator;
@@ -480,7 +545,8 @@ namespace Jamkkaebi.Npc
                 Intimacy = request.Intimacy,
                 RecentLines = request.RecentLines != null ? new List<string>(request.RecentLines) : new List<string>()
             };
-            EnqueuePrefetch(copy, target, true);
+            // 빗나간 상황은 다시 만들 순서의 맨 앞으로 (NextJob) — 플레이어가 지금 보고 있는 도깨비의, 지금 비어 있는 상황이다
+            EnqueuePrefetch(copy, target, true, missed);
         }
 
         /// <summary>미리 만들어 둔 대사 보관함 (Prefetch 가 채우고 요청이 꺼내 쓴다).</summary>
@@ -556,9 +622,12 @@ namespace Jamkkaebi.Npc
         {
             public bool IsTemplate;   // 칸 있는 대사로 만든다 (PrefetchTemplate)
             public ReactionRequest Template;
+            public string Key;        // 보관함 열쇠 (IsTemplate 이면 TemplateKeyOf, 아니면 KeyOf). 넣을 때 한 번 만든다
             public int Count;
             public int NextVariation;
-            public int Failures;
+            public int Failures;      // 잇달아 실패한 수 (검사에 걸림·겹침·시간 초과). 하나 보관하면 0 으로 — MaxPrefetchFailures 면 그만둔다
+            // 보관함이 비어 요청이 빗나간 상황 (Refill(missed)). 0 이 아니면 다음에 만들 작업으로 먼저 고른다 — 클수록 최근에 빗나감. 하나 보관하면 0. gate 안에서 읽고 쓴다
+            public long UrgentSeq;
             // 이 작업이 도는 동안 같은 상황의 미리 만들기·다시 만들기가 합쳐졌는지 (EnqueuePrefetch). 일꾼은 다 만들었다고 본 뒤에도 이것이 서 있으면 지우지 않고 다시 본다. gate 안에서 읽고 쓴다
             public bool Refreshed;
         }
@@ -582,6 +651,88 @@ namespace Jamkkaebi.Npc
         /// 모델 런타임이 취소에 늦게 반응해도 이 시간이 지나면 기다리지 않는다.
         /// </summary>
         public TimeSpan SlmTimeout { get; set; }
+
+        /// <summary>
+        /// 기기가 느려(최근 생성 한 번의 시간이 SlmTimeout 보다 길어) 보관함이 빈 요청을 그 자리에서 만들지 않고 바로 기본 대사로 답했을 때 메모의 앞부분.
+        /// </summary>
+        public const string SlowDeviceNote = "기기가 느려 그 자리에서 만들지 않음";
+
+        /// <summary>
+        /// 기기가 느리면 플레이어를 모델에 기다리게 하지 않을지. 기본 true (2026-12-08).
+        /// <para>켜면 최근 생성 한 번의 시간(중앙값, <see cref="LiveTooSlow"/>)이 SlmTimeout 보다 긴 동안은:
+        /// 보관함이 빈 요청을 그 자리에서 만들지 않고 "음..." 없이 바로 기본 대사로 답한다(그 상황은 다시 만들 순서의 맨 앞에 넣는다),
+        /// 같은 상황을 뒤에서 만드는 것도 기다리지 않는다, 뒤에서 만들던 생성을 멈추지 않는다, PrepareAsync 는 아무것도 하지 않는다(Skipped),
+        /// 요청·미리 읽기 뒤에 쉬는 시간(PrefetchIdleDelay·PrefetchSwitchIdleDelay)도 두지 않는다 — 플레이어가 모델을 쓰지 않으니 비켜 줄 일이 없다.</para>
+        /// <para>왜: 폰은 대사 하나에 10~20초라 3초 안에 끝난 적이 없는데, 그 자리 시도가 뒤에서 만들던 대사를 멈추고 끝난 뒤 3초를 쉬어
+        /// 15~20초 안에 다시 누르면 뒤에서는 대사가 하나도 완성되지 않았다 (2026-12-08 기기: '안부 묻기'가 "음..." 3초 뒤 기본 대사만).</para>
+        /// <para>빠른 기기(PC 의 LM Studio)는 중앙값이 SlmTimeout 안이라 예전처럼 그 자리에서 만든다. 끄면 기기 속도와 상관없이 예전처럼 한다.</para>
+        /// </summary>
+        public bool SkipLiveWhenSlow { get; set; }
+
+        /// <summary>
+        /// 지금 기기를 느리다고 보는지 (<see cref="SkipLiveWhenSlow"/>). 최근 생성 <c>GenerationSampleCount</c>(5)번 — 끝까지 돈 미리 만들기, 그 자리 생성,
+        /// 시간 안에 끝내지 못한 것(그 자리 생성이 SlmTimeout 을 거의 다 쓰고 넘김·미리 만들기가 PrefetchTimeout 을 넘김) — 의 중앙값(짝수면 짧은 쪽)이 SlmTimeout 보다 길면 true.
+        /// 아직 잰 것이 없으면 false — 첫 요청은 그 자리에서 만들어 보고, 3초를 넘기면 그때부터 느리다고 본다. 뒤에서 만든 시간이 계속 들어와 기기가 빨라지면 다시 false 가 된다.
+        /// </summary>
+        public bool LiveTooSlow
+        {
+            get
+            {
+                lock (gate)
+                {
+                    return LiveTooSlowLocked();
+                }
+            }
+        }
+
+        // gate 안에서 부른다
+        private bool LiveTooSlowLocked()
+        {
+            long median = GenerationMedianLocked();
+            return SkipLiveWhenSlow && median >= 0 && median > Millis(SlmTimeout);
+        }
+
+        // gate 안에서 부른다. 최근 생성 시간의 중앙값(짝수면 짧은 쪽 — 애매하면 그 자리에서 만들어 본다). 잰 것이 없으면 -1
+        private long GenerationMedianLocked()
+        {
+            if (generationSamples.Count == 0)
+            {
+                return -1;
+            }
+            var sorted = new List<long>(generationSamples);
+            sorted.Sort();
+            return sorted[(sorted.Count - 1) / 2];
+        }
+
+        // gate 안에서 부른다. 생성 한 번의 시간을 남긴다 (UnfinishedSample: 시간 안에 끝내지 못함)
+        private void RecordGenerationLocked(long ms)
+        {
+            generationSamples.Add(ms);
+            while (generationSamples.Count > GenerationSampleCount)
+            {
+                generationSamples.RemoveAt(0);
+            }
+        }
+
+        private void RecordGeneration(long ms)
+        {
+            lock (gate)
+            {
+                RecordGenerationLocked(ms);
+            }
+        }
+
+        // 느린 기기 메모: "기기가 느려 그 자리에서 만들지 않음(최근 생성 12000ms > 3000ms) → 기본 대사"
+        private string SlowNote()
+        {
+            long median;
+            lock (gate)
+            {
+                median = GenerationMedianLocked();
+            }
+            return SlowDeviceNote + "(최근 생성 " + (median == UnfinishedSample ? "시간 안에 못 끝냄" : median + "ms")
+                    + " > " + (int)SlmTimeout.TotalMilliseconds + "ms) → 기본 대사";
+        }
 
         /// <summary>
         /// 모델을 기다리는 동안 도깨비가 띄울 말 (기본 "음..."). 미리 만든 대사가 없어 그 자리에서 만들거나 같은 상황을 뒤에서 만드는 것을 기다릴 때,
@@ -706,6 +857,12 @@ namespace Jamkkaebi.Npc
                 {
                     fallbackNote = slmStatus == NpcModelStatus.Stalled ? StalledNote : "모델이 아직 준비되지 않음 → 기본 대사";
                 }
+                else if (LiveTooSlow)
+                {
+                    // 느린 기기: 3초 안에 끝난 적이 없다 — 기다리게 하지도("음..."), 뒤에서 만들던 것을 멈추지도 않고 바로 기본 대사로 답한다.
+                    // 이 상황은 아래 Refill(missed) 가 다시 만들 순서의 맨 앞에 넣는다 (SkipLiveWhenSlow)
+                    fallbackNote = SlowNote();
+                }
                 else if ((sameSituation = await WaitForSameSituation(request, session, notice).ConfigureAwait(false)) != null)
                 {
                     // 같은 상황을 뒤에서 만들던 것을 기다렸다: 꺼내 썼거나(또는 화면이 바뀌어 버림) 기다리다 시간이 넘었다
@@ -738,7 +895,9 @@ namespace Jamkkaebi.Npc
                     // 같은 상황을 기다렸다가 쓸 대사가 없어 여기 왔으면 이미 기다린 만큼 뺀다 (예전에는 다시 SlmTimeout 을 다 줘 플레이어가 SlmTimeout 의 두 배까지 기다렸다)
                     TimeSpan waitedBefore = modelWait.Elapsed;
                     TimeSpan budget = SlmTimeout - waitedBefore;
+                    Stopwatch attempt = Stopwatch.StartNew();
                     slmAttempt = await RunSlm(request, session, budget > MinSlmBudget ? budget : MinSlmBudget).ConfigureAwait(false);
+                    RecordLiveAttempt(session, slmAttempt, attempt.ElapsedMilliseconds, budget);
                     if (session.Token.IsCancellationRequested)
                     {
                         return NpcResponse.Discard(slmAttempt, session.CancelNote());
@@ -785,6 +944,28 @@ namespace Jamkkaebi.Npc
                 // 끝난 때를 먼저 적고 줄인다 — 거꾸로 하면 그 틈에 미리 만들기가 '요청도 없고 쉰 지도 오래'로 보고 시작한다
                 MarkPlayerActivity(usedModel);
                 Interlocked.Decrement(ref activeRequests);
+            }
+        }
+
+        // 그 자리 생성 한 번의 시간을 남긴다 (LiveTooSlow). 모델이 답을 냈으면(통과·검사 실패) 걸린 시간, 시간을 넘겼으면 — 받은 시간이 SlmTimeout 의
+        // 90% 이상일 때만 — 끝내지 못함. 화면 종료 등으로 취소됐거나 모델에 닿지 않고 끝난 실패(페르소나 없음·오류)는 기기 속도와 상관없어 남기지 않는다
+        private void RecordLiveAttempt(Session session, ReactionResult attempt, long elapsedMs, TimeSpan budget)
+        {
+            if (session.TimedOut)
+            {
+                if (budget.TotalMilliseconds >= SlmTimeout.TotalMilliseconds * UnfinishedBudgetShare)
+                {
+                    RecordGeneration(UnfinishedSample);
+                }
+                return;
+            }
+            if (session.Token.IsCancellationRequested || attempt == null)
+            {
+                return;
+            }
+            if (attempt.IsSuccess || attempt.FailReason == FailReason.InvalidOutput)
+            {
+                RecordGeneration(elapsedMs);
             }
         }
 
@@ -849,6 +1030,11 @@ namespace Jamkkaebi.Npc
                 {
                     return RequestPollMs;
                 }
+                if (LiveTooSlowLocked())
+                {
+                    // 느린 기기: 플레이어는 모델을 쓰지 않는다(보관함 아니면 기본 대사, 미리 읽기도 하지 않음) — 비켜 줄 일이 없어 쉬지 않고 이어 만든다 (SkipLiveWhenSlow)
+                    return 0;
+                }
                 long now = NowMs();
                 long left = lastPlayerActivityMs + Millis(IdleDelayFor(job)) - now;
                 if (SwitchesSpirit(job))
@@ -907,25 +1093,88 @@ namespace Jamkkaebi.Npc
                 prefetchDurations.RemoveAt(0);
             }
         }
-        // gate 안에서 부른다. 다음에 만들 작업: 모델이 시스템 메시지를 읽어 둔 도깨비의 작업(넣은 차례대로)이 먼저, 없으면 줄 맨 앞. 할 일이 없으면 null.
-        // 예전에는 늘 줄 맨 앞을 집어, 멈춰서 쌓인 다른 도깨비의 작업이 모델의 기억을 바꿔 놓았다 (PrefetchSwitchIdleDelay 참고)
+        // gate 안에서 부른다. 다음에 대사 <b>하나</b>를 만들 작업 (작업은 한 번에 하나만 만들고 줄로 돌아온다 — RunPrefetchJob). 할 일이 없으면 null.
+        // 고르는 차례 (2026-12-08):
+        //  1) 보관함이 비어 요청이 빗나간 상황(UrgentSeq) — 가장 최근에 빗나간 것. 플레이어가 지금 보는 도깨비의 비어 있는 상황이다
+        //  2) 보관한 대사가 가장 적은 상황 — 모든 상황에 1개 → 2개 → … 로 넓게 채운다. 예전에는 한 상황을 목표 수까지 다 채운 뒤에야 다음 상황으로 넘어가,
+        //     로딩이 짧으면 앞 상황만 차고 나머지('안부 묻기' 등)는 비었다
+        //  3) 같은 수면 모델이 시스템 메시지를 읽어 둔 도깨비 — 도깨비를 바꾸면 시스템 메시지를 다시 읽는다 (PrefetchSwitchIdleDelay 참고)
+        //  4) 선택지 차례 (InputRank: 이름 짓기 > 탭 인사·안부 > 손님 관람 > 정화), 5) 넣은 차례
+        // 단, 고른 것이 다른 도깨비로 넘어가는 작업인데 아직 넘어가면 안 되는 때(PrefetchSwitchIdleDelay)이고 지금 도깨비의 작업이 있으면 그것을 먼저 만든다 —
+        // 쉬는 동안 손 놓고 기다리지 않게 (예전처럼 지금 도깨비의 작업을 이어 만든다)
         private PrefetchJob NextJob()
         {
             if (prefetchJobs.Count == 0)
             {
                 return null;
             }
-            if (modelRelicKnown)
+            PrefetchJob best = null;
+            PrefetchJob bestSame = null;
+            var stocked = new Dictionary<PrefetchJob, int>();
+            foreach (PrefetchJob job in prefetchJobs)
             {
-                foreach (PrefetchJob job in prefetchJobs)
+                stocked[job] = Cache.CountForKey(job.Key);
+            }
+            foreach (PrefetchJob job in prefetchJobs)
+            {
+                if (best == null || Precedes(job, best, stocked))
                 {
-                    if (job.Template.RelicId == modelRelicId)
-                    {
-                        return job;
-                    }
+                    best = job;
+                }
+                if (!SwitchesSpirit(job) && (bestSame == null || Precedes(job, bestSame, stocked)))
+                {
+                    bestSame = job;
                 }
             }
-            return prefetchJobs[0];
+            if (bestSame != null && best != bestSame && SwitchesSpirit(best) && SwitchHoldLocked())
+            {
+                return bestSame;
+            }
+            return best;
+        }
+
+        // gate 안에서 부른다. a 를 b 보다 먼저 만드는지 (NextJob 의 차례 1~4. 같으면 false — 넣은 차례대로 앞의 것이 남는다)
+        private bool Precedes(PrefetchJob a, PrefetchJob b, Dictionary<PrefetchJob, int> stocked)
+        {
+            if (a.UrgentSeq != b.UrgentSeq)
+            {
+                return a.UrgentSeq > b.UrgentSeq;
+            }
+            if (stocked[a] != stocked[b])
+            {
+                return stocked[a] < stocked[b];
+            }
+            bool aSame = !SwitchesSpirit(a);
+            bool bSame = !SwitchesSpirit(b);
+            if (aSame != bSame)
+            {
+                return aSame;
+            }
+            return InputRank(a.Template.Input) < InputRank(b.Template.Input);
+        }
+
+        // 선택지의 미리 만들기 차례. 이름 짓기는 이름 짓기 화면을 열 때 넣어 곧 쓴다. 탭 인사·안부는 가장 자주 누른다. 정화는 다음 정화 뒤에 쓴다
+        private static int InputRank(string input)
+        {
+            if (input == NpcInputs.Name)
+            {
+                return 0;
+            }
+            if (input == NpcInputs.Tap || input == NpcInputs.AskStatus)
+            {
+                return 1;
+            }
+            if (input == NpcInputs.Visit)
+            {
+                return 2;
+            }
+            return input == NpcInputs.Care ? 3 : 4;
+        }
+
+        // gate 안에서 부른다. 다른 도깨비로 넘어가면 안 되는 때인지 — 모델을 마지막으로 쓴 지 PrefetchSwitchIdleDelay 가 안 지났다 (느린 기기는 늘 넘어가도 된다, PlayerHoldMs)
+        private bool SwitchHoldLocked()
+        {
+            return !LiveTooSlowLocked() && lastModelActivityMs + Millis(PrefetchSwitchIdleDelay) > NowMs();
         }
 
         /// <summary>시험용: 미리 만들기가 플레이어 대기 확인을 지나 도깨비를 적기 직전에 부른다 (Verify 가 그 틈에 요청을 끼워 넣는다). 게임에서는 쓰지 않는다.</summary>
@@ -967,7 +1216,7 @@ namespace Jamkkaebi.Npc
         /// </summary>
         public void Prefetch(ReactionRequest template, int count)
         {
-            EnqueuePrefetch(template, count, false);
+            EnqueuePrefetch(template, count, false, false);
         }
 
         /// <summary>
@@ -978,10 +1227,177 @@ namespace Jamkkaebi.Npc
         /// </summary>
         public void PrefetchTemplate(ReactionRequest template, int count)
         {
-            EnqueuePrefetch(template, count, true);
+            EnqueuePrefetch(template, count, true, false);
         }
 
-        private void EnqueuePrefetch(ReactionRequest template, int count, bool isTemplate)
+        /// <summary>
+        /// PrefetchTemplate 과 같되, 그 상황을 보관함 한도(Cache.MaxPerKey)까지 채운다 — 로딩 화면에서 부른다. 뒤에서 만드는 순서는 상황마다 하나씩 먼저다
+        /// (모든 상황에 1개 → 2개 → …, NextJob) — 로딩이 짧아도 빈 상황이 적게. 로딩 화면이 기다리는 것은 WaitForPrefetchAsync.
+        /// </summary>
+        public void PrefetchTemplate(ReactionRequest template)
+        {
+            EnqueuePrefetch(template, Cache.MaxPerKey, true, false);
+        }
+
+        // 다음 빗나감 차례 (PrefetchJob.UrgentSeq). gate 안에서 읽고 쓴다
+        private long urgentCounter;
+
+        /// <summary>
+        /// 로딩 화면이 미리 만들기를 기다리는 최대 시간 (WaitForPrefetchAsync 의 기본). 기본 30초 (2026-12-08). 모델을 올리는 시간도 여기에 들어간다 —
+        /// 넘으면 기다리지 않고 넘어가고, 남은 상황은 뒤에서 계속 만든다(그동안 빈 상황은 기본 대사).
+        /// </summary>
+        public TimeSpan PrefetchWaitLimit { get; set; }
+
+        // 로딩 화면이 진행률을 다시 보는 간격. 견본 수십 개의 대사를 세므로 너무 자주 보지 않는다
+        private const int PrefetchWaitPollMs = 500;
+
+        /// <summary>
+        /// 그 요청들(보통 NpcContextBuilder.PrefetchTemplates 가 만들어 PrefetchTemplate 에 넘긴 견본)의 상황 가운데 대사가 1개 이상 찬 수. 기다리지 않고 지금 것을 센다.
+        /// 칸 있는 대사와 서버 값까지 같은 대사를 모두 센다 — 요청 때 꺼낼 수 있는 것만(최근 띄운 대사와 겹치지 않는 것).
+        /// </summary>
+        public NpcPrefetchProgress PrefetchProgressOf(IEnumerable<ReactionRequest> templates)
+        {
+            List<string> unfilledKeys;
+            return ProgressOf(templates, out unfilledKeys);
+        }
+
+        // unfilledKeys: 아직 빈 상황의 열쇠 (칸 있는 대사 열쇠·서버 값까지 같은 열쇠 둘 다) — 그 상황의 작업이 줄에 남았는지 본다
+        private NpcPrefetchProgress ProgressOf(IEnumerable<ReactionRequest> templates, out List<string> unfilledKeys)
+        {
+            unfilledKeys = new List<string>();
+            var progress = new NpcPrefetchProgress();
+            var seen = new HashSet<string>();
+            if (templates == null)
+            {
+                return progress;
+            }
+            foreach (ReactionRequest t in templates)
+            {
+                if (t == null || t.Candidates == null || t.Candidates.Count == 0 || NpcActions.SkipsModel(t.Candidates))
+                {
+                    continue; // 모델로 만들지 않는 상황 — 미리 만들기도 하지 않는다 (EnqueuePrefetch)
+                }
+                string templateKey = NpcLineCache.TemplateKeyOf(t);
+                if (!seen.Add(templateKey))
+                {
+                    continue;
+                }
+                progress.Total++;
+                if (UsableCount(t, true) > 0 || UsableCount(t, false) > 0)
+                {
+                    progress.Ready++;
+                }
+                else
+                {
+                    unfilledKeys.Add(templateKey);
+                    unfilledKeys.Add(NpcLineCache.KeyOf(t));
+                }
+            }
+            return progress;
+        }
+
+        /// <summary>
+        /// 로딩 화면에서 부른다: 그 요청들의 상황마다 대사가 1개 이상 찰 때까지, 많아야 PrefetchWaitLimit(기본 30초) 기다린다. 예외를 던지지 않는다.
+        /// 먼저 PrefetchTemplate 으로 같은 요청들을 줄에 넣는다 — 뒤에서 만드는 순서가 상황마다 하나씩 먼저라 기다리는 동안 빈 상황이 고르게 준다.
+        /// 끝난 까닭은 결과의 Stop (AllReady·TimedOut·NothingQueued·SlmOff·Stalled·Cancelled). 다 차지 않고 끝나도 남은 상황은 뒤에서 계속 만든다.
+        /// </summary>
+        public Task<NpcPrefetchProgress> WaitForPrefetchAsync(IEnumerable<ReactionRequest> templates, CancellationToken ct = default(CancellationToken))
+        {
+            return WaitForPrefetchAsync(templates, PrefetchWaitLimit, ct, null);
+        }
+
+        /// <summary>
+        /// 위와 같되 기다리는 최대 시간(max)을 정하고, 찬 상황 수가 바뀔 때마다(처음 한 번 포함) progress 에 알린다 — 로딩 막대.
+        /// Unity 에서는 메인 스레드에서 만든 <c>new Progress&lt;NpcPrefetchProgress&gt;(p =&gt; bar.value = p.Fraction)</c> 을 넘긴다.
+        /// </summary>
+        public async Task<NpcPrefetchProgress> WaitForPrefetchAsync(IEnumerable<ReactionRequest> templates, TimeSpan max, CancellationToken ct, IProgress<NpcPrefetchProgress> progress)
+        {
+            var list = templates != null ? new List<ReactionRequest>(templates) : new List<ReactionRequest>();
+            Stopwatch waited = Stopwatch.StartNew();
+            int reported = -1;
+            while (true)
+            {
+                List<string> unfilledKeys;
+                NpcPrefetchProgress now = ProgressOf(list, out unfilledKeys);
+                now.Waited = waited.Elapsed;
+                if (progress != null && now.Ready != reported)
+                {
+                    reported = now.Ready;
+                    try
+                    {
+                        progress.Report(now);
+                    }
+                    catch (Exception)
+                    {
+                        // 막대를 그리지 못해도 기다리기는 이어 간다
+                    }
+                }
+                NpcPrefetchStop stop = PrefetchWaitStop(now, unfilledKeys, waited.Elapsed, max, ct);
+                if (stop != NpcPrefetchStop.None)
+                {
+                    if (stop != NpcPrefetchStop.AllReady)
+                    {
+                        // 센 뒤 끝을 보기 전에 마지막 작업이 다 채우고 줄에서 빠졌을 수 있다 (그러면 NothingQueued 로 보인다) — 한 번 더 센다
+                        now = ProgressOf(list, out unfilledKeys);
+                        if (now.AllReady)
+                        {
+                            stop = NpcPrefetchStop.AllReady;
+                        }
+                    }
+                    return new NpcPrefetchProgress { Total = now.Total, Ready = now.Ready, Waited = waited.Elapsed, Stop = stop };
+                }
+                TimeSpan left = max - waited.Elapsed;
+                int delay = (int)Math.Max(1, Math.Min(PrefetchWaitPollMs, left.TotalMilliseconds));
+                try
+                {
+                    await Task.Delay(delay, ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    // 다음 바퀴에서 Cancelled 로 끝낸다
+                }
+            }
+        }
+
+        // 기다리기를 끝낼 까닭. 없으면 None
+        private NpcPrefetchStop PrefetchWaitStop(NpcPrefetchProgress now, List<string> unfilledKeys, TimeSpan waited, TimeSpan max, CancellationToken ct)
+        {
+            if (now.AllReady)
+            {
+                return NpcPrefetchStop.AllReady;
+            }
+            if (ct.IsCancellationRequested)
+            {
+                return NpcPrefetchStop.Cancelled;
+            }
+            if (!SlmEnabled || slm == null)
+            {
+                return NpcPrefetchStop.SlmOff;
+            }
+            if (SlmStatus == NpcModelStatus.Stalled)
+            {
+                return NpcPrefetchStop.Stalled;
+            }
+            lock (gate)
+            {
+                bool queued = false;
+                foreach (PrefetchJob job in prefetchJobs)
+                {
+                    if (unfilledKeys.Contains(job.Key))
+                    {
+                        queued = true;
+                        break;
+                    }
+                }
+                if (!queued)
+                {
+                    return NpcPrefetchStop.NothingQueued;
+                }
+            }
+            return waited >= max ? NpcPrefetchStop.TimedOut : NpcPrefetchStop.None;
+        }
+
+        private void EnqueuePrefetch(ReactionRequest template, int count, bool isTemplate, bool urgent)
         {
             if (template == null || count <= 0 || !SlmEnabled || slm == null || template.Candidates == null || template.Candidates.Count == 0
                     || NpcActions.SkipsModel(template.Candidates))
@@ -998,8 +1414,12 @@ namespace Jamkkaebi.Npc
                 string key = isTemplate ? NpcLineCache.TemplateKeyOf(template) : NpcLineCache.KeyOf(template);
                 foreach (PrefetchJob queued in prefetchJobs)
                 {
-                    if (queued.IsTemplate == isTemplate && (isTemplate ? NpcLineCache.TemplateKeyOf(queued.Template) : NpcLineCache.KeyOf(queued.Template)) == key)
+                    if (queued.IsTemplate == isTemplate && queued.Key == key)
                     {
+                        if (urgent)
+                        {
+                            queued.UrgentSeq = ++urgentCounter;
+                        }
                         // 합쳐도 상황마다 둘 수 있는 수(MaxPerKey)를 넘지 않는다 — 넘기면 다 찬 뒤에도 넣지 못하는 생성을 실패가 쌓일 때까지 거듭한다
                         queued.Count = Math.Max(queued.Count, Math.Min(count, Math.Max(1, Cache.MaxPerKey)));
                         // 일꾼이 이 작업을 다 만들었다고 보고 지우려는 참일 수 있다 — 표시해 두면 지우지 않고 다시 본다 (Copilot 리뷰: 꺼내 간 만큼의 다시 만들기가 사라졌다).
@@ -1012,7 +1432,11 @@ namespace Jamkkaebi.Npc
                         return;
                     }
                 }
-                prefetchJobs.Add(new PrefetchJob { IsTemplate = isTemplate, Template = template, Count = Math.Min(count, Math.Max(1, Cache.MaxPerKey)), NextVariation = template.Variation });
+                prefetchJobs.Add(new PrefetchJob
+                {
+                    IsTemplate = isTemplate, Template = template, Key = key, Count = Math.Min(count, Math.Max(1, Cache.MaxPerKey)), NextVariation = template.Variation,
+                    UrgentSeq = urgent ? ++urgentCounter : 0
+                });
                 if (!prefetchRunning)
                 {
                     prefetchRunning = true;
@@ -1148,8 +1572,12 @@ namespace Jamkkaebi.Npc
         // 한 상황의 대사를 목표 수만큼 만든다. 플레이어 때문에 멈추면(요청·미리 읽기, 쉰 지 얼마 안 됨) false(나중에 이어 만든다), 다 만들었거나 포기했으면 true
         private async Task<bool> RunPrefetchJob(PrefetchJob job)
         {
-            // 이 요청이 쓸 수 있는 것만 센다: 칸을 채우면 길이를 넘는 대사(긴 닉네임)는 세지 않고, 최근 띄운 대사와 겹쳐 꺼낼 때 버릴 대사는 버린 뒤 센다
-            while (UsableCount(job) < job.Count && job.Failures < MaxPrefetchFailures)
+            if (PrefetchJobDone(job))
+            {
+                return true;
+            }
+            // 대사 하나만 만들고 줄로 돌아간다 — 일꾼이 다음에 만들 상황을 다시 고른다 (NextJob: 모든 상황에 1개 → 2개 → …).
+            // 예전에는 여기서 목표 수까지 거듭 만들어, 로딩이 짧으면 앞 상황만 차고 뒤 상황은 비었다 (2026-12-08)
             {
                 if (!IsQueued(job))
                 {
@@ -1200,7 +1628,7 @@ namespace Jamkkaebi.Npc
                                 MarkModelRelic(job.Template.RelicId); // gate 는 다시 들어갈 수 있는 잠금이다
                                 done = new TaskCompletionSource<bool>();
                                 prefetchDone = done;
-                                prefetchKey = job.IsTemplate ? NpcLineCache.TemplateKeyOf(job.Template) : NpcLineCache.KeyOf(job.Template);
+                                prefetchKey = job.Key;
                             }
                         }
                     }
@@ -1226,6 +1654,11 @@ namespace Jamkkaebi.Npc
                             if (result.FailReason != FailReason.Cancelled)
                             {
                                 RecordPrefetchDuration(generating.ElapsedMilliseconds); // 끝까지 돈 생성만 (AdaptiveIdleDelay)
+                                RecordGenerationLocked(generating.ElapsedMilliseconds); // 기기가 느린지 (LiveTooSlow)
+                            }
+                            else if (!preempted && generating.ElapsedMilliseconds >= Millis(PrefetchTimeout) * UnfinishedBudgetShare)
+                            {
+                                RecordGenerationLocked(UnfinishedSample); // PrefetchTimeout 안에 끝내지 못했다
                             }
                         }
                         if (result.FailReason == FailReason.Cancelled)
@@ -1242,16 +1675,26 @@ namespace Jamkkaebi.Npc
                                 return false;
                             }
                             job.Failures++;
-                            continue;
+                            return PrefetchJobDone(job);
                         }
                         if (!result.IsSuccess || !(job.IsTemplate ? Cache.AddTemplate(job.Template, result, MaxLineLength(job.Template)) : Cache.Add(job.Template, result)))
                         {
                             // 검사에 걸렸거나 보관한 대사·최근 대사와 90% 이상 겹침 → 다음 곁들일 거리·첫 낱말로 다시
                             job.Failures++;
                         }
-                        else if (job.IsTemplate)
+                        else
                         {
-                            SaveSoon();
+                            // 하나 보관했다: 실패는 잇달아 난 것만 센다 — 예전에는 모두 더해, 상황마다 많이 만들수록(대사가 쌓일수록 겹침이 늘어)
+                            // 몇 개 만들지 못하고 그 상황을 그만 만들었다. 빗나간 상황이라 먼저 만들던 것도 이제 차례대로 (NextJob)
+                            lock (gate)
+                            {
+                                job.Failures = 0;
+                                job.UrgentSeq = 0;
+                            }
+                            if (job.IsTemplate)
+                            {
+                                SaveSoon();
+                            }
                         }
                     }
                     finally
@@ -1273,7 +1716,14 @@ namespace Jamkkaebi.Npc
                     }
                 }
             }
-            return true;
+            return PrefetchJobDone(job);
+        }
+
+        // 그 작업을 끝낼지: 쓸 수 있는 대사가 목표 수만큼 찼거나, 잇달아 MaxPrefetchFailures 번 실패했다.
+        // 이 요청이 쓸 수 있는 것만 센다: 칸을 채우면 길이를 넘는 대사(긴 닉네임)는 세지 않고, 최근 띄운 대사와 겹쳐 꺼낼 때 버릴 대사는 버린 뒤 센다
+        private bool PrefetchJobDone(PrefetchJob job)
+        {
+            return job.Failures >= MaxPrefetchFailures || UsableCount(job) >= job.Count;
         }
 
         /// <summary>같은 상황을 뒤에서 만들던 것을 기다렸을 때 그 끝: 꺼내 쓴 응답(또는 화면이 바뀌어 버린 응답), 아니면 기다리다 시간이 넘어 쓸 기본 대사 메모.</summary>
@@ -1360,20 +1810,25 @@ namespace Jamkkaebi.Npc
             }
         }
 
-        // 한 상황에서 검사에 걸리거나 겹쳐 버린 생성이 이만큼 되면 그 작업은 그만둔다 (다음에 그 상황을 쓰면 다시 줄에 들어간다)
+        // 한 상황에서 검사에 걸리거나 겹쳐 버린 생성이 <b>잇달아</b> 이만큼 되면 그 작업은 그만둔다 (다음에 그 상황을 쓰면 다시 줄에 들어간다). 하나 보관하면 다시 센다
         private const int MaxPrefetchFailures = 3;
 
         // 그 작업의 상황에 지금 쓸 수 있는 보관 대사 수. 최근 띄운 대사(그 시나리오 + 견본이 가져온 것)와 겹치는 대사는 버린 뒤 센다
         private int UsableCount(PrefetchJob job)
         {
-            ReactionRequest t = job.Template;
+            return UsableCount(job.Template, job.IsTemplate);
+        }
+
+        // 그 요청(견본)의 상황에 지금 쓸 수 있는 보관 대사 수 — 칸 있는 대사(isTemplate) 또는 서버 값까지 같은 대사
+        private int UsableCount(ReactionRequest t, bool isTemplate)
+        {
             var recent = new List<string>();
             if (t.RecentLines != null)
             {
                 recent.AddRange(t.RecentLines);
             }
             recent.AddRange(RecentLinesOf(t.RelicId, t.Input));
-            if (!job.IsTemplate)
+            if (!isTemplate)
             {
                 return Cache.Count(t, recent);   // 30분짜리 보관함이라 파일에 남기지 않는다
             }
@@ -1643,6 +2098,11 @@ namespace Jamkkaebi.Npc
             lastPrepareOutcome = NpcPrepareOutcome.Skipped;
             if (!SlmEnabled || SlmStatus != NpcModelStatus.Ready) // 예외를 던지지 않는다 (SlmStatus 가 삼킨다)
             {
+                return NpcPrepareOutcome.Skipped;
+            }
+            if (LiveTooSlow)
+            {
+                // 느린 기기: 이어지는 요청은 그 자리에서 만들지 않으니 미리 읽을 까닭이 없다 — 뒤에서 만들던 다른 도깨비의 대사를 멈추지 않는다 (SkipLiveWhenSlow)
                 return NpcPrepareOutcome.Skipped;
             }
             NpcPrepareOutcome outcome = NpcPrepareOutcome.Completed;

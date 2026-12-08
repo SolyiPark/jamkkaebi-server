@@ -39,13 +39,13 @@ namespace Jamkkaebi.Npc
 
         public NpcLineCache()
         {
-            MaxPerKey = 3;
+            MaxPerKey = 8; // 2026-12-08: 3 → 8. 폰은 대사 하나에 10~20초라 한가할 때 넉넉히 쌓아 두어야 잇달아 눌러도 비지 않는다
             MaxAge = TimeSpan.FromMinutes(30);
             TemplateMaxAge = TimeSpan.FromDays(30);
             Now = () => DateTime.UtcNow;
         }
 
-        /// <summary>상황마다 보관하는 최대 대사 수. 기본 3.</summary>
+        /// <summary>상황마다 보관하는 최대 대사 수. 기본 8 (2026-12-08 에 3 에서 늘렸다).</summary>
         public int MaxPerKey { get; set; }
 
         /// <summary>이 시간이 지난 대사는 버린다. 기본 30분 (시간대·날짜가 바뀔 수 있다). 시험에서 시계를 바꿀 때는 Now 를 바꾼다.</summary>
@@ -400,6 +400,12 @@ namespace Jamkkaebi.Npc
             {
                 return null;
             }
+            // 이름을 지어 준 일에 반응하지 않은 대사(받은 이름이 없음 · 고맙다는 말뿐)는 쓰지 않는다 (2026-12-08 출력 검사 ⑥과 같다). 파일에 30일 남는 견본은
+            // 그 검사가 생기기 전에 만든 것일 수 있다 — 열쇠에 할 일이 없어 새 할 일로 만든 대사와 같은 열쇠에 섞인다
+            if (NpcNaming.IsNaming(request) && (NpcNaming.MissingNameIn(checkedText, request) != null || NpcNaming.ThanksOnlyIn(checkedText) != null))
+            {
+                return null;
+            }
             return filled;
         }
 
@@ -609,6 +615,15 @@ namespace Jamkkaebi.Npc
             lock (gate)
             {
                 entries.Clear();
+            }
+        }
+
+        /// <summary>그 열쇠(KeyOf·TemplateKeyOf)로 보관된 대사 수 (지난 것은 버린 뒤). 요청 관리자가 다음에 만들 상황을 고를 때 쓴다 — 열쇠를 다시 만들지 않게.</summary>
+        internal int CountForKey(string key)
+        {
+            lock (gate)
+            {
+                return key != null ? Live(key).Count : 0;
             }
         }
 
