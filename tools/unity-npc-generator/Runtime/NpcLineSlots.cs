@@ -42,13 +42,21 @@ namespace Jamkkaebi.Npc
             };
         }
 
-        /// <summary>이름만 바꾼 값 (나머지 칸은 그대로). 보관함이 견본을 이름 값과 상관없이 볼 때 이름 칸에 자리 표시를 넣는 데 쓴다.</summary>
-        public SlotValues WithSpiritName(string name)
+        /// <summary>
+        /// 정해 둔 값 (<see cref="NpcLineSlots.FillNeutral"/>): 이름은 자리 표시, 호칭은 친밀하지 않은 상대의 호칭. 요청마다 다른 값에 판정이 달리지 않게
+        /// 견본의 글만으로 볼 때 쓴다 — 이름 검사(고마워뿐·'이름'이라는 말)는 자리 표시를 이름으로, '발굴자'를 부르는 말로 알고 뺀다.
+        /// 시간대·횟수·날 수·닮은 것은 그 검사가 읽지 않는 낱말(숫자·때·사물)이라 아무 값이나 같다.
+        /// </summary>
+        public static SlotValues Neutral
         {
-            return new SlotValues
+            get
             {
-                TimeWord = TimeWord, Address = Address, VisitCount = VisitCount, CareDays = CareDays, SpiritName = name, EchoThing = EchoThing
-            };
+                // 값은 바꿀 수 있는 속성이라 부를 때마다 새로 만든다
+                return new SlotValues
+                {
+                    TimeWord = "낮", Address = NpcAddress.Stranger, VisitCount = 1, CareDays = 1, SpiritName = NpcNaming.Placeholder, EchoThing = "것"
+                };
+            }
         }
     }
 
@@ -323,6 +331,15 @@ namespace Jamkkaebi.Npc
                 return value ?? match.Value;
             });
             return missing ? null : text;
+        }
+
+        /// <summary>
+        /// 칸을 모두 정해 둔 값(<see cref="SlotValues.Neutral"/>)으로 채운 글. 칸이 없으면 그대로. 보관함이 견본을 버릴지(어느 요청에도 못 씀) 볼 때 쓴다 —
+        /// 그 판정이 요청의 값을 읽으면 '모든 요청'에 대한 답이 아니다.
+        /// </summary>
+        public static string FillNeutral(string template)
+        {
+            return Fill(template, SlotValues.Neutral);
         }
 
         // 대사의 칸 하나 (조사 칸은 뒤의 꼴까지)

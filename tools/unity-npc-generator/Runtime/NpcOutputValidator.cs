@@ -329,7 +329,7 @@ namespace Jamkkaebi.Npc
             {
                 return new OutputCheck(OutputProblem.NameMissing, missing, check.ActionId, check.TargetId, check.Line, check.FullLine, check.Truncated);
             }
-            string thanksOnly = NpcNaming.ThanksOnlyIn(masked, spoken != null);
+            string thanksOnly = NpcNaming.ThanksOnlyIn(masked, request);
             if (thanksOnly != null)
             {
                 return new OutputCheck(OutputProblem.ThanksOnly, "이름을 빼면 고맙다는 말뿐 '" + shown(thanksOnly) + "'", check.ActionId, check.TargetId, check.Line, check.FullLine, check.Truncated);
@@ -498,19 +498,20 @@ namespace Jamkkaebi.Npc
 
         /// <summary>
         /// 남긴 문장(kept — fixedLine 의 문장들)마다 그 문장의 고치기 전 글 (남긴 문장과 같은 차례). 말투 다듬기는 대사 전체를 고쳐, 문장마다 어디서 왔는지 알려 주지 않는다.
-        /// 그래서 문장을 <b>내용으로</b> 짝짓는다(PairSentences — diff 처럼): 고친 문장마다 고치기 전 문장 하나를, 차례를 지키며 겹치는 글자가 가장 많게 고른다.
-        /// 다듬기가 문장을 통째로 지우거나(끝의 '히힛!') 늘려도 남은 문장의 짝은 그대로다. 예전에는 문장 수가 같을 때만 자리로 짝짓고 다르면 고치기 전 대사 전체를 주어,
-        /// 이름 검사가 그 앞 문장(한 문장 줄이기가 버린 "네 이름이 정말 예뻐!")을 읽고 거절했다 (CodeRabbit 리뷰).
+        /// 그래서 <b>글자로</b> 잇는다(SourcePieces): 고치기 전 대사와 고친 대사의 글자를 차례를 지키며 가장 많이 겹치게 짝지어(가장 긴 공통 부분 수열), 고치기 전 글자는 많아야
+        /// 한 고친 문장에만 간다. 예전에는 문장끼리 짝지으며 두 고친 문장이 같은 고치기 전 문장을 함께 가질 수 있어, "보리, 네 이름 소리가 정말 예뻐! 보리, 소리가 예쁩니다,
+        /// 감사합니다!"에서 남긴 뒤 문장("보리, 소리가 예뻐!")이 버린 앞 문장을 고치기 전 글로 받아 '네 이름'에 걸렸다 (Copilot 리뷰). 그보다 앞에는 문장 수가 다르면 대사 전체를 주어
+        /// 버린 문장("네 이름이 정말 예뻐!")을 읽고 거절했다 (CodeRabbit 리뷰).
         /// <list type="bullet">
-        /// <item>짝의 글자로 다 설명되지 않는 고친 문장(다듬기가 이웃 문장을 합쳤을 수 있다)은, 어느 고친 문장의 짝도 아닌 이웃 문장 가운데 글자가 겹치는 것을 함께 준다.</item>
-        /// <item>어느 문장과도 겹치지 않는 고친 문장(다듬기가 새로 쓴 문장)·fixedLine 에서 찾지 못한 남긴 문장은 고치기 전 대사 전체 — 모르면 더 보는 쪽(거절)이 안전하다.</item>
+        /// <item>다듬기가 고치기 전 문장 하나를 둘로 나눴으면 글자가 간 자리에서 나눠 앞 조각은 앞 문장에, 뒤 조각은 뒤 문장에 준다.</item>
+        /// <item>글자가 하나도 이어지지 않은 고치기 전 문장은 그 자리의 통째로 새로 쓴 고친 문장(이어진 글자가 없는 문장)에 준다. 그런 문장이 없으면 다듬기가 지운 문장('히힛!')이라 아무 데도 주지 않는다 — 띄우지 않는다.</item>
+        /// <item>fixedLine 에서 찾지 못한 남긴 문장은 고치기 전 대사 전체. 이은 글이 없는 고친 문장(다듬기가 새로 붙인 문장)은 빈 글 — 볼 고치기 전 글이 없다.</item>
         /// </list>
         /// </summary>
         internal static List<string> SourcesOfKept(string source, string fixedLine, string kept)
         {
-            List<string> before = NpcLineChecks.Sentences(source);
             List<string> after = NpcLineChecks.Sentences(fixedLine);
-            int[] pair = PairSentences(before, after);
+            List<string>[] pieces = SourcePieces(NpcLineChecks.Sentences(source), after);
             var sources = new List<string>();
             int from = 0;
             foreach (string sentence in NpcLineChecks.Sentences(kept))
@@ -522,112 +523,174 @@ namespace Jamkkaebi.Npc
                     continue;
                 }
                 from = at + 1;
-                sources.Add(SourceOfSentence(before, after, pair, at) ?? source);
+                sources.Add(string.Join(" ", pieces[at].ToArray()));
             }
             return sources;
         }
 
-        // 고친 문장(after)마다 짝지은 고치기 전 문장(before)의 번호. 차례를 지키고(짝 번호가 줄지 않음) 고치기 전 문장은 빠질 수 있으며, 겹치는 글자 수의 합이 가장 크다.
-        // 같은 점수면 앞 문장. 고치기 전 문장이 없으면 -1
-        private static int[] PairSentences(List<string> before, List<string> after)
+        // 고친 문장(after)마다 그 문장으로 온 고치기 전 글 조각들 (고치기 전 차례대로). 글자(띄어쓰기·부호 빼고)를 차례를 지키며 가장 많이 짝짓고, 고치기 전 문장을
+        // 그 글자가 간 고친 문장들에 나눠 준다 — 한 글자는 한 고친 문장에만 가므로, 버린 문장의 글이 남긴 문장의 고치기 전 글로 들어오지 않는다
+        internal static List<string>[] SourcePieces(List<string> before, List<string> after)
         {
-            int n = before.Count;
-            int m = after.Count;
-            var pair = new int[m];
-            if (n == 0)
+            var found = new List<KeyValuePair<int, string>>[after.Count]; // 고친 문장마다 (고치기 전 문장 번호, 조각)
+            for (int j = 0; j < after.Count; j++)
             {
-                for (int j = 0; j < m; j++)
-                {
-                    pair[j] = -1;
-                }
-                return pair;
+                found[j] = new List<KeyValuePair<int, string>>();
             }
-            var best = new int[m, n]; // best[j, i]: 고친 문장 0..j 를 짝짓고 j 의 짝이 i 일 때 겹친 글자 수의 합
-            for (int j = 0; j < m; j++)
+            var s = new System.Text.StringBuilder();
+            var sSentence = new List<int>();
+            var sPos = new List<int>();
+            for (int i = 0; i < before.Count; i++)
             {
-                int carry = 0; // 앞 고친 문장의 짝이 i 이하일 때의 가장 큰 합
-                for (int i = 0; i < n; i++)
+                for (int p = 0; p < before[i].Length; p++)
                 {
-                    if (j > 0)
+                    if (char.IsLetterOrDigit(before[i][p]))
                     {
-                        carry = i == 0 ? best[j - 1, 0] : Math.Max(carry, best[j - 1, i]);
-                    }
-                    best[j, i] = CommonChars(before[i], after[j]) + carry;
-                }
-            }
-            int limit = n - 1;
-            for (int j = m - 1; j >= 0; j--)
-            {
-                int pick = 0;
-                for (int i = 1; i <= limit; i++)
-                {
-                    if (best[j, i] > best[j, pick])
-                    {
-                        pick = i;
+                        s.Append(before[i][p]);
+                        sSentence.Add(i);
+                        sPos.Add(p);
                     }
                 }
-                pair[j] = pick;
-                limit = pick;
             }
-            return pair;
-        }
-
-        // 고친 문장 at 의 고치기 전 글. 짝과 겹치는 글자가 없으면 null (모름)
-        private static string SourceOfSentence(List<string> before, List<string> after, int[] pair, int at)
-        {
-            int own = pair[at];
-            int shared = own < 0 ? 0 : CommonChars(before[own], after[at]);
-            if (shared == 0)
+            var t = new System.Text.StringBuilder();
+            var tSentence = new List<int>();
+            for (int j = 0; j < after.Count; j++)
             {
-                return null;
-            }
-            var picked = new List<int> { own };
-            if (shared < ContentChars(after[at]).Length)
-            {
-                int low = at > 0 ? pair[at - 1] : -1;
-                int high = at + 1 < pair.Length ? pair[at + 1] : before.Count;
-                for (int k = low + 1; k < high; k++)
+                foreach (char c in after[j])
                 {
-                    if (k != own && Array.IndexOf(pair, k) < 0 && CommonChars(before[k], after[at]) > 0)
+                    if (char.IsLetterOrDigit(c))
                     {
-                        picked.Add(k);
+                        t.Append(c);
+                        tSentence.Add(j);
                     }
                 }
-                picked.Sort();
             }
-            return string.Join(" ", picked.ConvertAll(k => before[k]).ToArray());
-        }
-
-        // 두 글에서 차례대로 겹치는 글자 수 (가장 긴 공통 부분 수열 — 띄어쓰기·부호는 빼고 본다: 부호 '!'·띄어쓰기는 어느 문장에나 있어 짝을 흐린다)
-        private static int CommonChars(string a, string b)
-        {
-            string x = ContentChars(a);
-            string y = ContentChars(b);
-            var row = new int[y.Length + 1];
-            for (int i = 1; i <= x.Length; i++)
+            int n = s.Length;
+            int m = t.Length;
+            // lcs[i, j]: s[i..] 와 t[j..] 의 가장 긴 공통 부분 수열 길이
+            var lcs = new int[n + 1, m + 1];
+            for (int i = n - 1; i >= 0; i--)
             {
-                int diagonal = 0;
-                for (int j = 1; j <= y.Length; j++)
+                for (int j = m - 1; j >= 0; j--)
                 {
-                    int above = row[j];
-                    row[j] = x[i - 1] == y[j - 1] ? diagonal + 1 : Math.Max(row[j], row[j - 1]);
-                    diagonal = above;
+                    lcs[i, j] = s[i] == t[j] ? lcs[i + 1, j + 1] + 1 : Math.Max(lcs[i + 1, j], lcs[i, j + 1]);
                 }
             }
-            return row[y.Length];
-        }
-
-        private static string ContentChars(string text)
-        {
-            var content = new System.Text.StringBuilder();
-            foreach (char c in text ?? "")
+            var ownerOf = new int[n]; // 고치기 전 글자마다 간 고친 문장 (-1: 어디로도 가지 않음)
+            var aligned = new int[after.Count]; // 고친 문장마다 이어진 글자 수
+            for (int i = 0; i < n; i++)
             {
-                if (char.IsLetterOrDigit(c))
+                ownerOf[i] = -1;
+            }
+            for (int i = 0, j = 0; i < n && j < m; )
+            {
+                if (s[i] == t[j])
                 {
-                    content.Append(c);
+                    ownerOf[i] = tSentence[j];
+                    aligned[tSentence[j]]++;
+                    i++;
+                    j++;
+                }
+                else if (lcs[i + 1, j] >= lcs[i, j + 1])
+                {
+                    i++;
+                }
+                else
+                {
+                    j++;
                 }
             }
-            return content.ToString();
+            var firstOwner = new int[before.Count];
+            var lastOwner = new int[before.Count];
+            int k = 0;
+            for (int i = 0; i < before.Count; i++)
+            {
+                firstOwner[i] = -1;
+                lastOwner[i] = -1;
+                int start = k;
+                while (k < n && sSentence[k] == i)
+                {
+                    k++;
+                }
+                // 이 문장의 글자가 간 고친 문장들(차례대로 — 짝은 차례를 지켜 섞이지 않는다)과, 그 문장으로 간 마지막 글자의 다음 글자 번호
+                var owners = new List<int>();
+                var cuts = new List<int>();
+                for (int c = start; c < k; c++)
+                {
+                    if (ownerOf[c] < 0)
+                    {
+                        continue;
+                    }
+                    if (owners.Count == 0 || owners[owners.Count - 1] != ownerOf[c])
+                    {
+                        owners.Add(ownerOf[c]);
+                        cuts.Add(c + 1);
+                    }
+                    else
+                    {
+                        cuts[cuts.Count - 1] = c + 1;
+                    }
+                }
+                if (owners.Count == 0)
+                {
+                    continue;
+                }
+                firstOwner[i] = owners[0];
+                lastOwner[i] = owners[owners.Count - 1];
+                int textFrom = 0;
+                for (int o = 0; o < owners.Count; o++)
+                {
+                    // 앞 조각은 문장 처음부터, 마지막 조각은 문장 끝까지. 사이는 다음 조각으로 간 글자 앞에서 나눈다 (이어지지 않은 글자는 뒤 조각에)
+                    int textTo = o == owners.Count - 1 || cuts[o] >= k ? before[i].Length : sPos[cuts[o]];
+                    string piece = before[i].Substring(textFrom, textTo - textFrom).Trim();
+                    if (piece.Length > 0)
+                    {
+                        found[owners[o]].Add(new KeyValuePair<int, string>(i, piece));
+                    }
+                    textFrom = textTo;
+                }
+            }
+            for (int i = 0; i < before.Count; i++)
+            {
+                if (firstOwner[i] >= 0 || before[i].Trim().Length == 0)
+                {
+                    continue;
+                }
+                // 글자가 하나도 이어지지 않은 문장: 앞뒤로 이어진 문장이 간 고친 문장 사이에서, 통째로 새로 쓴 고친 문장(이어진 글자 없음)에 준다. 없으면 다듬기가 지운 문장이라 버린다
+                int low = -1;
+                for (int p = i - 1; p >= 0 && low < 0; p--)
+                {
+                    low = lastOwner[p];
+                }
+                int high = -1;
+                for (int p = i + 1; p < before.Count && high < 0; p++)
+                {
+                    high = firstOwner[p];
+                }
+                if (high < 0)
+                {
+                    high = after.Count;
+                }
+                var takers = new List<int>();
+                for (int j = low + 1; j < high; j++)
+                {
+                    if (aligned[j] == 0)
+                    {
+                        takers.Add(j);
+                    }
+                }
+                foreach (int j in takers)
+                {
+                    found[j].Add(new KeyValuePair<int, string>(i, before[i].Trim()));
+                }
+            }
+            var pieces = new List<string>[after.Count];
+            for (int j = 0; j < after.Count; j++)
+            {
+                found[j].Sort((a, b) => a.Key.CompareTo(b.Key)); // 고친 문장마다 고치기 전 문장 하나에서 조각 하나라 번호가 겹치지 않는다
+                pieces[j] = found[j].ConvertAll(piece => piece.Value);
+            }
+            return pieces;
         }
 
         // said: 어미를 고쳤으면 고치기 전 대사, 아니면 null. keptSaid: 그 가운데 남긴 문장마다의 고치기 전 글 (OutputCheck.KeptSourcesBeforeSpeechFix, 고치지 않았으면 null).

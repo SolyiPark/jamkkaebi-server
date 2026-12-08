@@ -513,27 +513,10 @@ namespace Jamkkaebi.Npc
         // missed: 보관함에 쓸 대사가 없어 그 자리에서 만들었다 — 그 상황은 채운 것보다 빨리 쓰인다(같은 도깨비를 잇달아 탭함 등). 하나 더 채운다(MaxPerKey 까지)
         private void Refill(ReactionRequest request, bool missed)
         {
-            if (!RefillAfterUse || !UsePrefetched || !SlmEnabled || slm == null || request == null || Array.IndexOf(RefillInputs, request.Input) < 0
-                    || (request.Memory != null && request.Memory.Count > 0) || request.Candidates == null || NpcActions.SkipsModel(request.Candidates))
-            {
-                return;
-            }
-            int target;
-            try
-            {
-                target = RefillTarget != null ? RefillTarget(request) : 1;
-            }
-            catch (Exception)
-            {
-                return; // 채울 수를 정하지 못하면 다시 만들지 않는다 — 이미 띄울 대사가 있는 응답을 실패로 만들지 않는다 (CodeRabbit 리뷰)
-            }
+            int target = RefillCountFor(request, missed);
             if (target <= 0)
             {
                 return;
-            }
-            if (missed)
-            {
-                target = Math.Min(target + 1, Math.Max(target, Cache.MaxPerKey));
             }
             var copy = new ReactionRequest
             {
@@ -549,10 +532,38 @@ namespace Jamkkaebi.Npc
                 Variation = request.Variation + 1,   // 방금 쓴 곁들일 거리 다음 것으로
                 Nickname = request.Nickname,
                 Intimacy = request.Intimacy,
-                RecentLines = request.RecentLines != null ? new List<string>(request.RecentLines) : new List<string>()
+                // 게임이 넣은 최근 대사만 남긴다 — 이 시나리오의 최근 대사(AttachRecent 가 붙인 것)는 세기·넣기·만들기가 그때그때 더한다(RecentFor).
+                // 붙인 채 작업에 두면 밀려난 지난 대사까지 영영 '최근'으로 보아, 꺼낼 수 있는 대사를 못 쓴다고 세며 계속 만들었다
+                RecentLines = WithoutScenarioRecent(request)
             };
             // 빗나간 상황은 다시 만들 순서의 맨 앞으로 (NextJob) — 플레이어가 지금 보고 있는 도깨비의, 지금 비어 있는 상황이다
             EnqueuePrefetch(copy, target, true, missed);
+        }
+
+        // 이 요청을 쓴 뒤 다시 만들 수 (Refill). 다시 만들지 않는 요청이면 0 — 설정(RefillAfterUse·UsePrefetched·SLM)이 꺼졌거나, 다시 만들지 않는 입력(RefillInputs 밖)·
+        // 기억이 든 요청(지난 대화 꺼내기 — 그 기억의 대사는 다시 쓰지 않는다)·모델을 안 쓰는 후보이거나, RefillTarget 이 0 이하를 주거나 던졌을 때.
+        // 느린 기기가 그 자리 생성을 건너뛰어도 되는지(Handle)도 이것으로 본다 — 건너뛴 상황을 뒤에서 채우는 것이 그 까닭이라, 채우지 않을 요청은 건너뛰면 안 된다
+        private int RefillCountFor(ReactionRequest request, bool missed)
+        {
+            if (!RefillAfterUse || !UsePrefetched || !SlmEnabled || slm == null || request == null || Array.IndexOf(RefillInputs, request.Input) < 0
+                    || (request.Memory != null && request.Memory.Count > 0) || request.Candidates == null || NpcActions.SkipsModel(request.Candidates))
+            {
+                return 0;
+            }
+            int target;
+            try
+            {
+                target = RefillTarget != null ? RefillTarget(request) : 1;
+            }
+            catch (Exception)
+            {
+                return 0; // 채울 수를 정하지 못하면 다시 만들지 않는다 — 이미 띄울 대사가 있는 응답을 실패로 만들지 않는다 (CodeRabbit 리뷰)
+            }
+            if (target <= 0)
+            {
+                return 0;
+            }
+            return missed ? Math.Min(target + 1, Math.Max(target, Cache.MaxPerKey)) : target;
         }
 
         /// <summary>미리 만들어 둔 대사 보관함 (Prefetch 가 채우고 요청이 꺼내 쓴다).</summary>
@@ -627,7 +638,10 @@ namespace Jamkkaebi.Npc
         private sealed class PrefetchJob
         {
             public bool IsTemplate;   // 칸 있는 대사로 만든다 (PrefetchTemplate)
-            public ReactionRequest Template;
+            public ReactionRequest Template;   // 처음 넣은 요청 (도깨비·입력은 변형마다 같다 — 열쇠에 든다). gate 안에서 바꾼다
+            // 이 상황을 함께 쓰는 변형들 — 넘겨받은 요청을 꼴(NpcLineCache.ShapeOf)마다 하나로 묶은 것, 첫째가 Template. 작업은 변형마다 Count 개가 찰 때 끝난다.
+            // 예전에는 같은 열쇠의 요청을 합치며 처음 것만 남겨, 그것이 찼으면 긴 닉네임의 변형이 쓸 대사가 하나도 없어도 작업을 지웠다 (Copilot 리뷰). gate 안에서 읽고 쓴다
+            public List<ReactionRequest> Variants;
             public string Key;        // 보관함 열쇠 (IsTemplate 이면 TemplateKeyOf, 아니면 KeyOf). 넣을 때 한 번 만든다
             public int Count;
             public int NextVariation;
@@ -673,7 +687,8 @@ namespace Jamkkaebi.Npc
         /// 15~20초 안에 다시 누르면 뒤에서는 대사가 하나도 완성되지 않았다 (2026-12-08 기기: '안부 묻기'가 "음..." 3초 뒤 기본 대사만).</para>
         /// <para>빠른 기기(PC 의 LM Studio)는 중앙값이 SlmTimeout 안이라 예전처럼 그 자리에서 만든다. 끄면 기기 속도와 상관없이 예전처럼 한다.</para>
         /// <para>빗나간 상황을 뒤에서 채울 때(RefillAfterUse 와 UsePrefetched 가 모두 켜졌을 때)만 그렇게 한다 — 채우지 않는 설정에서 그 자리 생성을 빼면 그 관리자는
-        /// 다시는 모델 대사를 띄우지 못한다 (Copilot 리뷰: 시간 초과 한 번에 영영 기본 대사). 느린 동안에도 SlowProbeInterval 마다 한 번은 그 자리에서 만들어 다시 잰다.</para>
+        /// 다시는 모델 대사를 띄우지 못한다 (Copilot 리뷰: 시간 초과 한 번에 영영 기본 대사). 요청마다도 본다: 뒤에서 채우지 않는 요청(기억이 든 지난 대화 꺼내기,
+        /// RefillInputs 밖의 입력, RefillTarget 이 0)은 느린 동안에도 그 자리에서 만든다 (Copilot 리뷰). 느린 동안에도 SlowProbeInterval 마다 한 번은 그 자리에서 만들어 다시 잰다.</para>
         /// </summary>
         public bool SkipLiveWhenSlow { get; set; }
 
@@ -890,10 +905,11 @@ namespace Jamkkaebi.Npc
                 {
                     fallbackNote = slmStatus == NpcModelStatus.Stalled ? StalledNote : "모델이 아직 준비되지 않음 → 기본 대사";
                 }
-                else if (LiveTooSlow && !TakeSlowProbe())
+                else if (LiveTooSlow && RefillCountFor(request, true) > 0 && !TakeSlowProbe())
                 {
                     // 느린 기기: 3초 안에 끝난 적이 없다 — 기다리게 하지도("음..."), 뒤에서 만들던 것을 멈추지도 않고 바로 기본 대사로 답한다.
-                    // 이 상황은 아래 Refill(missed) 가 다시 만들 순서의 맨 앞에 넣는다 (SkipLiveWhenSlow)
+                    // 이 상황은 아래 Refill(missed) 가 다시 만들 순서의 맨 앞에 넣는다 (SkipLiveWhenSlow). 뒤에서 채우지 않을 요청(기억이 든 지난 대화 꺼내기 ·
+                    // RefillTarget 0 등)은 건너뛰지 않는다 — 건너뛰면 그 대사를 만들 곳이 없어 기억을 꺼낸 것으로 적히고도 기본 대사만 나갔다 (Copilot 리뷰)
                     fallbackNote = SlowNote();
                 }
                 else if ((sameSituation = await WaitForSameSituation(request, session, notice).ConfigureAwait(false)) != null)
@@ -1331,8 +1347,7 @@ namespace Jamkkaebi.Npc
             // 상황(칸 있는 대사 열쇠)마다 넘겨받은 변형(서버 값까지 같은 열쇠 — 아침 탭·저녁 탭)을 모은다. 상황은 그 변형이 <b>모두</b> 꺼내 쓸 수 있을 때 찬 것이다 —
             // 예전에는 상황마다 처음 온 변형 하나만 보아, 아침 것만 찼는데 저녁 요청이 빗나가도 '다 참'이었고 넘긴 차례에 따라 결과가 달랐다 (Copilot 리뷰)
             var order = new List<string>();
-            var variants = new Dictionary<string, List<ReactionRequest>>();
-            var seenVariants = new HashSet<string>();
+            var requested = new Dictionary<string, List<ReactionRequest>>();
             foreach (ReactionRequest t in templates)
             {
                 if (t == null || t.Candidates == null || t.Candidates.Count == 0 || NpcActions.SkipsModel(t.Candidates))
@@ -1340,25 +1355,27 @@ namespace Jamkkaebi.Npc
                     continue; // 모델로 만들지 않는 상황 — 미리 만들기도 하지 않는다 (EnqueuePrefetch)
                 }
                 string templateKey = NpcLineCache.TemplateKeyOf(t);
-                if (!variants.ContainsKey(templateKey))
+                if (!requested.ContainsKey(templateKey))
                 {
-                    variants[templateKey] = new List<ReactionRequest>();
+                    requested[templateKey] = new List<ReactionRequest>();
                     order.Add(templateKey);
                 }
-                // 같은 변형은 한 번만 본다. 같다는 것은 판정(CanServe — 꺼내기와 같은 판정)이 읽는 값이 모두 같다는 것이라 요청의 모든 값(ValueOf)으로 가른다.
-                // 보관함 열쇠(KeyOf)는 최근 대사를 빼고 지어, 최근 대사만 다른 요청(꺼낼 대사가 그 요청의 최근 대사와 겹침)을 앞 요청과 같다고 보고 건너뛰어
-                // 그 요청은 빗나가는데 '다 참'으로 끝났다 (CodeRabbit 리뷰)
-                if (seenVariants.Add(NpcLineCache.ValueOf(t)))
-                {
-                    variants[templateKey].Add(t);
-                }
+                requested[templateKey].Add(t);
             }
             foreach (string templateKey in order)
             {
                 progress.Total++;
                 bool ready = true;
-                foreach (ReactionRequest t in variants[templateKey])
+                // 넘겨받은 요청마다 그 요청 그대로 본다 — 같은 요청(모든 값 ValueOf 가 같음)은 한 번. 최근 대사만 다른 요청도 따로 본다(꺼낼 대사가 그 요청의 최근 대사와 겹치면
+                // 빗나가는데 '다 참'이던 것, CodeRabbit 리뷰). 세기는 지우지 않아(CanServe) 차례가 답을 바꾸지 않는다. 미리 만들기 작업은 같은 꼴을 최근 대사를 합쳐 묶어
+                // (MergeVariants) 더 엄하게 보므로, 작업이 다 찼으면 여기 요청들도 다 찼다 — 일꾼이 다 찼다고 지웠는데 여기서 비어 '줄에 없음'이 되는 일은 없다
+                var seenValues = new HashSet<string>();
+                foreach (ReactionRequest t in requested[templateKey])
                 {
+                    if (!seenValues.Add(NpcLineCache.ValueOf(t)))
+                    {
+                        continue;
+                    }
                     if (!CanServe(t))
                     {
                         ready = false;
@@ -1377,7 +1394,8 @@ namespace Jamkkaebi.Npc
             return progress;
         }
 
-        // 그 요청이 지금 오면 보관함에서 바로 꺼내 쓰는지 (ServePrefetched 와 같은 차례·같은 판정 — 꺼내지는 않는다)
+        // 그 요청이 지금 오면 보관함에서 바로 꺼내 쓰는지 (ServePrefetched 와 같은 차례·같은 판정 — 꺼내지는 않는다).
+        // 세기가 지우는 것은 어느 요청에도 못 쓰는 대사뿐이라(NpcLineCache.Verdict) 변형을 차례로 세어도 앞 변형의 답이 바뀌지 않는다
         private bool CanServe(ReactionRequest t)
         {
             return UsableCount(t, false, 1) > 0 || UsableCount(t, true, 1) > 0;
@@ -1516,19 +1534,86 @@ namespace Jamkkaebi.Npc
                         {
                             queued.Failures = 0;
                         }
+                        AddVariant(queued, template); // 넘겨받은 요청은 모두 남긴다 — 일꾼은 모자란 변형마다 채운다
                         return;
                     }
                 }
                 prefetchJobs.Add(new PrefetchJob
                 {
-                    IsTemplate = isTemplate, Template = template, Key = key, Count = Math.Min(count, Math.Max(1, Cache.MaxPerKey)), NextVariation = template.Variation,
-                    UrgentSeq = urgent ? ++urgentCounter : 0
+                    IsTemplate = isTemplate, Template = template, Variants = new List<ReactionRequest> { template }, Key = key,
+                    Count = Math.Min(count, Math.Max(1, Cache.MaxPerKey)), NextVariation = template.Variation, UrgentSeq = urgent ? ++urgentCounter : 0
                 });
                 if (!prefetchRunning)
                 {
                     prefetchRunning = true;
                     prefetchWorker = RunPrefetchWorker();
                 }
+            }
+        }
+
+        // gate 안에서 부른다. 작업에 변형 하나를 더한다 — 같은 꼴(NpcLineCache.ShapeOf)이 이미 있으면 최근 대사를 합친다(MergeVariants)
+        private static void AddVariant(PrefetchJob job, ReactionRequest request)
+        {
+            string shape = NpcLineCache.ShapeOf(request);
+            for (int i = 0; i < job.Variants.Count; i++)
+            {
+                if (NpcLineCache.ShapeOf(job.Variants[i]) == shape)
+                {
+                    job.Variants[i] = MergedVariant(job.Variants[i], request);
+                    job.Template = job.Variants[0];
+                    return;
+                }
+            }
+            job.Variants.Add(request);
+        }
+
+        /// <summary>
+        /// 넘겨받은 요청들을 꼴(NpcLineCache.ShapeOf)마다 하나로 묶는다 — 같은 꼴은 최근 대사를 합친 사본 하나 (작업의 변형, AddVariant).
+        /// 합친 최근 대사로 쓸 수 있는 대사는 묶인 요청 어느 쪽으로도 쓸 수 있어, 작업이 다 찼으면 진행률(요청마다 그대로 봄)도 다 찼다 — 일꾼과 로딩 화면이 어긋나지 않는다.
+        /// </summary>
+        private static List<ReactionRequest> MergeVariants(IEnumerable<ReactionRequest> requests)
+        {
+            var merged = new List<ReactionRequest>();
+            var shapes = new List<string>();
+            foreach (ReactionRequest request in requests)
+            {
+                string shape = NpcLineCache.ShapeOf(request);
+                int at = shapes.IndexOf(shape);
+                if (at < 0)
+                {
+                    shapes.Add(shape);
+                    merged.Add(request);
+                }
+                else
+                {
+                    merged[at] = MergedVariant(merged[at], request);
+                }
+            }
+            return merged;
+        }
+
+        // 같은 꼴의 두 요청을 하나로: a 의 사본에 b 의 최근 대사를 더한다 (a 에 이미 다 있으면 a 그대로). 넘겨받은 요청은 바꾸지 않는다
+        private static ReactionRequest MergedVariant(ReactionRequest a, ReactionRequest b)
+        {
+            var lines = a.RecentLines != null ? new List<string>(a.RecentLines) : new List<string>();
+            bool added = false;
+            foreach (string line in b.RecentLines ?? new List<string>())
+            {
+                if (!lines.Contains(line))
+                {
+                    lines.Add(line);
+                    added = true;
+                }
+            }
+            return added ? a.WithRecentLines(lines) : a;
+        }
+
+        // 작업의 변형들 (잠금 안에서 베낀다 — EnqueuePrefetch 가 더하는 동안 일꾼이 센다)
+        private List<ReactionRequest> VariantsOf(PrefetchJob job)
+        {
+            lock (gate)
+            {
+                return new List<ReactionRequest>(job.Variants);
             }
         }
 
@@ -1698,7 +1783,10 @@ namespace Jamkkaebi.Npc
                 {
                     return false;
                 }
-                ReactionRequest request = CopyForPrefetch(job);
+                // 작업의 변형 가운데 쓸 대사가 가장 적은 것을 만든다 — 첫 변형만 만들면 다른 변형(긴 닉네임·다른 방문 횟수)은 끝내 채워지지 않았다 (Copilot 리뷰)
+                List<ReactionRequest> variants = VariantsOf(job);
+                ReactionRequest variant = MostLacking(variants, job.IsTemplate, Math.Max(1, job.Count));
+                ReactionRequest request = CopyForPrefetch(job, variant);
                 TaskCompletionSource<bool> done = null; // 이 생성이 모델에 들어갔으면 끝날 때 알린다 (같은 상황의 요청이 기다린다)
                 using (var cts = new CancellationTokenSource())
                 {
@@ -1790,7 +1878,7 @@ namespace Jamkkaebi.Npc
                             job.Failures++;
                             return PrefetchJobDone(job);
                         }
-                        if (!result.IsSuccess || !(job.IsTemplate ? Cache.AddTemplate(job.Template, result, MaxLineLength(job.Template)) : Cache.Add(job.Template, result)))
+                        if (!result.IsSuccess || !(job.IsTemplate ? Cache.AddTemplate(CacheVariants(variant, variants), result, MaxLineLength(variant)) : Cache.Add(variant, result, RecentFor(variant))))
                         {
                             // 검사에 걸렸거나 보관한 대사·최근 대사와 90% 이상 겹침 → 다음 곁들일 거리·첫 낱말로 다시
                             job.Failures++;
@@ -1832,8 +1920,8 @@ namespace Jamkkaebi.Npc
             return PrefetchJobDone(job);
         }
 
-        // 그 작업을 끝낼지: 쓸 수 있는 대사가 목표 수만큼 찼거나, 잇달아 MaxPrefetchFailures 번 실패했다.
-        // 이 요청이 쓸 수 있는 것만 센다: 칸을 채우면 길이를 넘는 대사(긴 닉네임)는 세지 않고, 최근 띄운 대사와 겹쳐 꺼낼 때 버릴 대사는 버린 뒤 센다
+        // 그 작업을 끝낼지: <b>모든 변형</b>이 쓸 수 있는 대사가 목표 수만큼 찼거나, 잇달아 MaxPrefetchFailures 번 실패했다.
+        // 변형마다 그 요청이 쓸 수 있는 것만 센다: 칸을 채우면 길이를 넘는 대사(긴 닉네임)는 세지 않고, 최근 띄운 대사와 겹쳐 꺼낼 때 못 쓸 대사도 세지 않는다
         private bool PrefetchJobDone(PrefetchJob job)
         {
             return job.Failures >= MaxPrefetchFailures || UsableCount(job) >= job.Count;
@@ -1926,23 +2014,73 @@ namespace Jamkkaebi.Npc
         // 한 상황에서 검사에 걸리거나 겹쳐 버린 생성이 <b>잇달아</b> 이만큼 되면 그 작업은 그만둔다 (다음에 그 상황을 쓰면 다시 줄에 들어간다). 하나 보관하면 다시 센다
         private const int MaxPrefetchFailures = 3;
 
-        // 그 작업의 상황에 지금 쓸 수 있는 보관 대사 수. 최근 띄운 대사(그 시나리오 + 견본이 가져온 것)와 겹치는 대사는 버린 뒤 센다
+        // 그 작업의 상황에 지금 쓸 수 있는 보관 대사 수 — 변형마다 세어 가장 적은 것 (작업은 모든 변형이 차야 끝난다).
         // 목표 수(job.Count)까지만 센다 — 끝났는지·차례만 알면 된다 (남은 대사를 다시 검사하지 않는다)
         private int UsableCount(PrefetchJob job)
         {
-            return UsableCount(job.Template, job.IsTemplate, Math.Max(1, job.Count));
+            int limit = Math.Max(1, job.Count);
+            int least = int.MaxValue;
+            foreach (ReactionRequest variant in VariantsOf(job))
+            {
+                least = Math.Min(least, UsableCount(variant, job.IsTemplate, limit));
+            }
+            return least == int.MaxValue ? 0 : least;
         }
 
-        // 그 요청(견본)의 상황에 지금 쓸 수 있는 보관 대사 수 — 칸 있는 대사(isTemplate) 또는 서버 값까지 같은 대사. 꺼내기와 같은 판정이다 (NpcLineCache.Judge).
-        // limit 개를 세면 더 보지 않는다
-        private int UsableCount(ReactionRequest t, bool isTemplate, int limit)
+        // 변형 가운데 쓸 수 있는 대사가 가장 적은 것 (같으면 앞의 것 — 첫 요청부터 채운다)
+        private ReactionRequest MostLacking(List<ReactionRequest> variants, bool isTemplate, int limit)
+        {
+            ReactionRequest lacking = variants[0];
+            int least = int.MaxValue;
+            foreach (ReactionRequest variant in variants)
+            {
+                int usable = UsableCount(variant, isTemplate, limit);
+                if (usable < least)
+                {
+                    least = usable;
+                    lacking = variant;
+                }
+            }
+            return lacking;
+        }
+
+        // 보관함에 넣을 때 넘길 변형들 — 만든 변형이 첫째(칸은 그 값으로 만든다), 변형마다 꺼낼 때 견줄 최근 대사(RecentFor)와 함께
+        private List<NpcLineCache.Variant> CacheVariants(ReactionRequest maker, List<ReactionRequest> variants)
+        {
+            var list = new List<NpcLineCache.Variant> { new NpcLineCache.Variant(maker, RecentFor(maker)) };
+            foreach (ReactionRequest variant in variants)
+            {
+                if (!ReferenceEquals(variant, maker))
+                {
+                    list.Add(new NpcLineCache.Variant(variant, RecentFor(variant)));
+                }
+            }
+            return list;
+        }
+
+        // 그 요청이 꺼낼 때 견줄 최근 대사: 요청이 가져온 것 + 이 시나리오에서 최근 띄운 것 (세기·넣기·꺼내기가 같은 것을 본다)
+        private List<string> RecentFor(ReactionRequest t)
         {
             var recent = new List<string>();
             if (t.RecentLines != null)
             {
                 recent.AddRange(t.RecentLines);
             }
-            recent.AddRange(RecentLinesOf(t.RelicId, t.Input));
+            foreach (string line in RecentLinesOf(t.RelicId, t.Input))
+            {
+                if (!recent.Contains(line))
+                {
+                    recent.Add(line);
+                }
+            }
+            return recent;
+        }
+
+        // 그 요청(견본)의 상황에 지금 쓸 수 있는 보관 대사 수 — 칸 있는 대사(isTemplate) 또는 서버 값까지 같은 대사. 꺼내기와 같은 판정이다 (NpcLineCache.Judge).
+        // limit 개를 세면 더 보지 않는다. 세기는 어느 요청에도 못 쓰는 대사만 지운다 — 다른 변형·다른 요청의 답을 바꾸지 않는다
+        private int UsableCount(ReactionRequest t, bool isTemplate, int limit)
+        {
+            List<string> recent = RecentFor(t);
             if (!isTemplate)
             {
                 return Cache.Count(t, recent, limit);   // 30분짜리 보관함이라 파일에 남기지 않는다
@@ -1958,9 +2096,8 @@ namespace Jamkkaebi.Npc
 
         // 미리 만들 요청: 템플릿을 베끼고 곁들일 거리 번호를 바꾼다. 이미 보관한 대사와 그 시나리오의 최근 대사를 RecentLines 로 넣어
         // 출력 검사가 90% 이상 겹치는 대사를 거르게 한다 (프롬프트에는 싣지 않는다)
-        private ReactionRequest CopyForPrefetch(PrefetchJob job)
+        private ReactionRequest CopyForPrefetch(PrefetchJob job, ReactionRequest t)
         {
-            ReactionRequest t = job.Template;
             var copy = new ReactionRequest
             {
                 RequestId = NewId(),
@@ -1976,14 +2113,9 @@ namespace Jamkkaebi.Npc
                 Variation = job.NextVariation++,
                 Nickname = t.Nickname,
                 Intimacy = t.Intimacy,
-                RecentLines = new List<string>(),
+                RecentLines = RecentFor(t),
                 Background = true   // 백엔드가 플레이어의 일을 먼저 모델에 넣고, 이 생성은 나눠 읽다가 비켜 준다
             };
-            if (t.RecentLines != null)
-            {
-                copy.RecentLines.AddRange(t.RecentLines);
-            }
-            copy.RecentLines.AddRange(RecentLinesOf(t.RelicId, t.Input));
             copy.RecentLines.AddRange(job.IsTemplate ? Cache.TemplateLinesFor(t) : Cache.LinesFor(t));
             PickFreshStarter(copy, copy.RecentLines);
             return copy;
@@ -2125,6 +2257,25 @@ namespace Jamkkaebi.Npc
         private static string ScenarioKey(int relicId, string input)
         {
             return relicId + ":" + (input ?? "");
+        }
+
+        // 요청의 최근 대사에서 이 시나리오의 최근 대사(AttachRecent 가 붙인 것)를 뺀 사본
+        private List<string> WithoutScenarioRecent(ReactionRequest request)
+        {
+            var lines = new List<string>();
+            if (request.RecentLines == null)
+            {
+                return lines;
+            }
+            List<string> scenario = RecentLinesOf(request.RelicId, request.Input);
+            foreach (string line in request.RecentLines)
+            {
+                if (!scenario.Contains(line))
+                {
+                    lines.Add(line);
+                }
+            }
+            return lines;
         }
 
         // 이 시나리오(도깨비 + 선택지)의 최근 대사를 요청에 넣는다. 게임이 미리 넣어 둔 것은 그대로 두고 뒤에 붙인다

@@ -439,20 +439,13 @@ namespace Jamkkaebi.Npc
         public bool Background { get; set; }
 
         /// <summary>
-        /// 사실 하나의 값만 바꾼 사본 (나머지 값은 모두 그대로 — 속성을 하나씩 옮겨 적지 않고 통째로 복사해, 값이 늘어도 빠지지 않는다). 그 키의 사실이 없으면 그대로 사본.
-        /// 사실 목록만 새로 만들고 다른 목록은 함께 쓴다 — 읽기만 하는 데 쓴다.
+        /// 최근 대사만 바꾼 사본 (나머지 값은 모두 그대로 — 속성을 하나씩 옮겨 적지 않고 통째로 복사해, 값이 늘어도 빠지지 않는다).
+        /// 다른 목록은 함께 쓴다 — 읽기만 하는 데 쓴다 (미리 만들기가 같은 꼴의 변형들을 하나로 묶을 때, NpcRequestManager).
         /// </summary>
-        internal ReactionRequest WithFactValue(string key, string value)
+        internal ReactionRequest WithRecentLines(List<string> recentLines)
         {
             var copy = (ReactionRequest)MemberwiseClone();
-            if (Facts != null)
-            {
-                copy.Facts = new List<Fact>(Facts.Count);
-                foreach (Fact fact in Facts)
-                {
-                    copy.Facts.Add(fact != null && fact.Key == key ? new Fact(key, value) : fact);
-                }
-            }
+            copy.RecentLines = recentLines;
             return copy;
         }
 

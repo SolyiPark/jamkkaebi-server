@@ -26,7 +26,7 @@ namespace Jamkkaebi.Npc
             // 일꾼이 작업을 고를 때마다 세므로 같은 입력을 다시 검사하지 않는다. 입력이 하나라도 다르면 다시 검사한다
             public string RecheckedFor;
             public ReactionResult Rechecked;
-            // 다시 검사에 걸렸지만 이 요청의 이름 탓이라 두는 것(NotForThisRequest)의 입력 — 셀 때마다 두 번(이름·자리 표시) 검사하지 않게. 어느 요청에도 걸리는 것은 버리므로 남기지 않는다
+            // 다시 검사에 걸린 입력 (그 요청에만 못 쓴다 — NotForThisRequest). 같은 입력을 셀 때마다 다시 검사하지 않게
             public string RejectedFor;
         }
 
@@ -265,6 +265,39 @@ namespace Jamkkaebi.Npc
         /// </summary>
         public bool AddTemplate(ReactionRequest request, ReactionResult result, int maxLength)
         {
+            return AddTemplate(request, result, maxLength, null);
+        }
+
+        /// <summary>recent: 그 요청이 꺼낼 때 견줄 최근 대사 (세기·꺼내기와 같은 것). 쓸 수 있는지를 꺼내기와 같은 판정으로 본다.</summary>
+        public bool AddTemplate(ReactionRequest request, ReactionResult result, int maxLength, IEnumerable<string> recent)
+        {
+            return AddTemplate(new List<Variant> { new Variant(request, recent) }, result, maxLength);
+        }
+
+        /// <summary>같은 열쇠를 함께 쓰는 요청 하나와 그 요청이 꺼낼 때 견줄 최근 대사 — 미리 만들기 작업은 한 열쇠의 여러 변형(닉네임·방문 횟수가 다른 요청)을 함께 채운다.</summary>
+        public sealed class Variant
+        {
+            public Variant(ReactionRequest request, IEnumerable<string> recent)
+            {
+                Request = request;
+                Recent = recent;
+            }
+
+            public ReactionRequest Request { get; private set; }
+            public IEnumerable<string> Recent { get; private set; }
+        }
+
+        /// <summary>
+        /// 같은 열쇠의 변형들(variants — 첫째가 이 대사를 만든 요청이다, 칸은 그 값으로 만든다)이 함께 쓰는 칸에 넣는다.
+        /// <list type="bullet">
+        /// <item>겹침: 만든 요청이 쓸 수 있는 대사하고만 견준다 — 그 요청에 못 쓰는 대사와 겹친다고 막으면 그 요청은 끝내 채워지지 않는다.</item>
+        /// <item>꽉 찼으면 <b>어느 변형도</b> 쓰지 못하는 가장 오래된 대사를 비운다. 한 변형에 못 쓰는 것만 보면 다른 변형이 쓰던 대사를 비워, 변형끼리 서로의 대사를
+        /// 번갈아 비우며 끝없이 만들었다(첫 방문 손님의 "처음 왔구나"와 단골의 "또 왔구나"). 모두 쓰는 대사로 꽉 찼으면 넣지 않는다(작업은 실패로 세어 그만둔다).</item>
+        /// </list>
+        /// </summary>
+        public bool AddTemplate(IList<Variant> variants, ReactionResult result, int maxLength)
+        {
+            ReactionRequest request = variants != null && variants.Count > 0 && variants[0] != null ? variants[0].Request : null;
             if (request == null || result == null || !result.IsSuccess || string.IsNullOrEmpty(result.Line))
             {
                 return false;
@@ -275,39 +308,57 @@ namespace Jamkkaebi.Npc
                 return false;
             }
             string key = TemplateKeyOf(request);
-            SlotValues actual = SlotValues.FromRequest(request);
+            var users = new List<Variant>();
+            foreach (Variant variant in variants)
+            {
+                if (variant != null && variant.Request != null && TemplateKeyOf(variant.Request) == key)
+                {
+                    users.Add(variant);
+                }
+            }
             lock (gate)
             {
                 List<Entry> live = LiveForWrite(key);
-                // 꺼낼 때 버릴 대사(지금 규칙에 걸림 · 어떤 이름에도 반응하지 않는 지난 이름 짓기 대사 등)는 먼저 버린다 — 남겨 두면 겹침 검사에 끼어,
+                // 어느 요청에도 못 쓰는 대사(어떤 이름에도 반응하지 않는 지난 이름 짓기 대사 등)는 먼저 버린다 — 남겨 두면 겹침 검사에 끼어,
                 // 지난 "정말 마음에 들어!"가 새 "정말 마음에 들어, 보리야…"를 겹친다고 막아 다시 만들기가 잇단 실패로 멈췄다 (Copilot 리뷰). 꺼내기와 같은 판정(Judge)이다
-                var verdicts = new List<Verdict>(live.Count);
+                var usableByMaker = new List<bool>(live.Count);
+                var usableByAny = new List<bool>(live.Count);
                 for (int i = 0; i < live.Count; i++)
                 {
-                    Verdict verdict = Judge(live[i], request, actual, maxLength, null, true).Verdict;
-                    if (verdict == Verdict.Discard)
+                    bool discard = false;
+                    bool maker = false;
+                    bool any = false;
+                    for (int k = 0; k < users.Count && !discard; k++)
+                    {
+                        Verdict verdict = Judge(live[i], users[k].Request, SlotValues.FromRequest(users[k].Request), maxLength, users[k].Recent, true).Verdict;
+                        discard = verdict == Verdict.Discard;
+                        any |= verdict == Verdict.Usable;
+                        maker |= k == 0 && verdict == Verdict.Usable;
+                    }
+                    if (discard)
                     {
                         live.RemoveAt(i);
                         i--;
                         continue;
                     }
-                    verdicts.Add(verdict);
+                    usableByMaker.Add(maker);
+                    usableByAny.Add(any);
                 }
-                foreach (Entry entry in live)
+                for (int i = 0; i < live.Count; i++)
                 {
-                    if (PromptAssembler.SimilarLine(slotted, entry.Result.Line) != null)
+                    if (usableByMaker[i] && PromptAssembler.SimilarLine(slotted, live[i].Result.Line) != null)
                     {
                         return false;
                     }
                 }
                 if (live.Count >= MaxPerKey)
                 {
-                    int unusable = verdicts.IndexOf(Verdict.NotForThisRequest);
-                    if (unusable < 0)
+                    int unused = usableByAny.IndexOf(false);
+                    if (unused < 0)
                     {
                         return false;
                     }
-                    live.RemoveAt(unusable); // 이 요청에 못 쓰는 가장 오래된 것부터 (넣은 차례대로 들어 있다)
+                    live.RemoveAt(unused); // 어느 변형도 못 쓰는 가장 오래된 것부터 (넣은 차례대로 들어 있다)
                 }
                 live.Add(new Entry
                 {
@@ -320,7 +371,7 @@ namespace Jamkkaebi.Npc
 
         /// <summary>
         /// 그 상황으로 미리 만든 칸 있는 대사 하나를, 요청의 서버 값(시간대·호칭·방문 횟수)을 칸에 넣어 완성해 꺼낸다. 칸에 넣을 값이 없거나 넣은 뒤 시간대·호칭이
-        /// 규칙과 어긋나면 그 대사는 두고 다음 것을 본다. recent 와 90% 이상 겹치는 것은 버린다. 없으면 null. 결과의 Note 에 채운 칸이 적힌다.
+        /// 규칙과 어긋나면 그 대사는 두고 다음 것을 본다. recent 와 90% 이상 겹치는 것은 건너뛴다(최근 대사가 다른 요청을 위해 둔다). 없으면 null. 결과의 Note 에 채운 칸이 적힌다.
         /// </summary>
         public ReactionResult TryTakeTemplate(ReactionRequest request, IEnumerable<string> recent)
         {
@@ -369,12 +420,15 @@ namespace Jamkkaebi.Npc
         // 보관한 대사 하나를 이 요청에 꺼낼 수 있는지. 꺼내기(TryTake·TryTakeTemplate)·세기(Count·UsableTemplateCount)·넣기(AddTemplate 의 버리기·비우기)가
         // 모두 이 판정 하나(Judge·JudgeExact)를 쓴다 — 곳마다 따로 보아, 세기는 꺼낼 때 버릴 대사를 세고(로딩 화면이 '다 참'인데 빗나감), 넣기는 버릴 대사와
         // 겹친다고 새 대사를 막았다 (CodeRabbit·Copilot 리뷰)
-        // Discard 는 같은 열쇠의 모든 요청에 대한 말이라, 이 요청의 값(이름 등)을 채운 글 하나로 정하지 않는다 — 값에 달린 판정은 그 값을 빼고(이름 칸에 자리 표시) 다시 본다
+        // 버림(Discard)은 같은 열쇠의 <b>모든</b> 요청에 대한 말이다. 그래서 보관한 글(견본)과 열쇠에 든 값만으로 정하고, 요청이 넘긴 것(칸에 넣을 값·최근 대사·
+        // 다시 검사 — 검사기는 요청을 통째로 읽는다)을 읽은 판정은 모두 이 요청에만 못 씀(NotForThisRequest)이다. 그래야 세기가 대사를 지워도 다른 요청의 답이 바뀌지 않는다:
+        // 예전에는 최근 대사와 겹친 대사를 버려, 최근 대사가 [B]·[A]인 두 변형을 차례로 세면 둘째가 첫째의 대사를 지운 채 '다 참'이 됐고 (Copilot 리뷰),
+        // 다시 검사에 걸린 견본을 이름 칸만 비워 다시 보아 호칭 등 다른 칸 탓으로 걸린 것까지 버렸다 (Copilot 리뷰)
         private enum Verdict
         {
             Usable,              // 꺼내 쓸 수 있다
-            NotForThisRequest,   // 이 요청에만 못 쓴다 (칸을 채우면 길이·시간대·호칭·방문 기록이 어긋남, 이 이름에서만 반응하지 않거나 검사에 걸림) — 다른 요청을 위해 둔다
-            Discard              // 어느 요청에도 못 쓴다 (최근 대사와 겹침 · 이름과 상관없이 지금 규칙에 걸림 · 부탁 없음 · 어떤 이름에도 반응하지 않음) — 버린다
+            NotForThisRequest,   // 이 요청에만 못 쓴다 (칸을 채우면 길이·시간대·호칭·방문 기록이 어긋남, 최근 대사와 겹침, 다시 검사에 걸림, 이 이름에 반응하지 않음) — 다른 요청을 위해 둔다
+            Discard              // 어느 요청에도 못 쓴다 (견본이 어떤 이름에도 반응하지 않음 · 정화 부탁으로 나갈 대사에 부탁이 없음) — 버린다
         }
 
         private struct Judged
@@ -401,7 +455,7 @@ namespace Jamkkaebi.Npc
             }
             if (PromptAssembler.FindRepeat(filled, recent).HasValue)
             {
-                return Rejected(Verdict.Discard);
+                return Rejected(Verdict.NotForThisRequest); // 최근 대사는 시나리오마다 다르다 — 다른 요청은 쓸 수 있다
             }
             string names = NpcLineSlots.SlotNames(stored.Line);
             ReactionResult taken = ReactionResult.Success(stored.RequestId, stored.ActionId, stored.TargetId, filled, stored.Source,
@@ -411,18 +465,14 @@ namespace Jamkkaebi.Npc
                 string input = memo ? RecheckInput(request, taken) : null;
                 if (memo && entry.RejectedFor == input)
                 {
-                    return Rejected(Verdict.NotForThisRequest); // 앞서 이 입력에서 이름 탓으로 걸린 것 — 다시 검사하지 않는다
+                    return Rejected(Verdict.NotForThisRequest); // 앞서 이 입력으로 걸린 것 — 다시 검사하지 않는다
                 }
                 ReactionResult rechecked = memo && entry.RecheckedFor == input ? entry.Rechecked : recheck(request, taken);
                 if (rechecked == null)
                 {
-                    // 지금 규칙에 걸리는 대사. 버리는 것(Discard)은 같은 열쇠의 어느 요청에도 걸릴 때뿐이다 — 이 요청의 값을 채운 글이 걸렸다는 것만으로는 모른다.
-                    // 이름 칸이 있는 견본은 이름 값에 달려 걸렸을 수 있어(이름과 이어져 생긴 금칙어 등) 이름 칸에 자리 표시를 넣어 한 번 더 본다. 그때 통과하면
-                    // 이 이름에만 못 쓰는 것이라 다른 이름을 위해 둔다. 그래도 걸리면 이름과 상관없이 걸리는 것이라 버린다 (쓴 만큼 다시 만들기가 새로 채운다)
-                    if (!PassesWithNeutralName(stored, request, actual))
-                    {
-                        return Rejected(Verdict.Discard);
-                    }
+                    // 지금 규칙에 걸리는 대사. 검사기는 칸을 채운 글과 요청을 통째로 읽어, 걸린 까닭이 견본인지 이 요청의 값(이름·호칭·최근 대사…)인지 가를 수 없다 —
+                    // 어느 칸을 비워 다시 보든 다른 칸·값 탓은 남는다. 그래서 이 요청에만 못 쓴다고 두고, 칸이 꽉 차면 넣기(AddTemplate)가 어느 변형도 못 쓰는 것부터 비운다.
+                    // 규칙이 바뀌어 모든 요청에 걸리게 된 지난 대사는 파일의 버전(NpcLineStoreFormat.VersionOf — 금칙어·검사 규칙의 콘텐츠 버전)이 바뀌어 읽지 않는다
                     if (memo)
                     {
                         entry.RejectedFor = input;
@@ -438,44 +488,30 @@ namespace Jamkkaebi.Npc
                 // 다시 검사가 대사를 바꿨으면(다듬기·앞 문장) 바뀐 최종 대사로 최근 대사와 한 번 더 견준다 (CodeRabbit 리뷰)
                 if (taken.Line != filled && PromptAssembler.FindRepeat(taken.Line, recent).HasValue)
                 {
-                    return Rejected(Verdict.Discard);
+                    return Rejected(Verdict.NotForThisRequest);
                 }
             }
             if (MissingCareAsk(request, taken))
             {
-                // 정화 부탁으로 나갈 대사인데 부탁이 없다 — 다시 검사(Recheck)가 없는 관리자(SLM 없음)에서도 버린다
-                return Rejected(Verdict.Discard);
+                // 정화 부탁으로 나갈 대사인데 부탁이 없다. 다시 검사가 없는 관리자(SLM 없음)에서는 견본을 칸만 채운 글이라(칸은 부탁을 만들지도 지우지도 않는다)
+                // 열쇠에 든 선명도로 정해지는 일 — 어느 요청에도 못 쓴다. 다시 검사는 부탁이 없으면 코드의 부탁을 채우거나 거르므로 여기 오면 이 요청의 결과다
+                return Rejected(recheck == null ? Verdict.Discard : Verdict.NotForThisRequest);
             }
             return new Judged { Verdict = Verdict.Usable, Taken = taken };
         }
 
-        // 잠금 안에서 부른다. 이 요청에서 다시 검사에 걸린 견본이, 이름 칸에 자리 표시를 넣으면 통과하는지 — 그러면 걸린 까닭은 이 요청의 이름이다.
-        // 이름은 요청 안의 모든 곳에서 함께 바꾼다(사실 spirit_name · 최근 대사): 최근 대사에는 실제 이름이 들어 있어, 견본에만 자리 표시를 넣으면 최근 대사와 겹쳐 걸린 것이
-        // 통과로 보여 이름 탓으로 잘못 읽는다
-        private bool PassesWithNeutralName(ReactionResult stored, ReactionRequest request, SlotValues actual)
-        {
-            string name = string.IsNullOrEmpty(actual.SpiritName) ? null : actual.SpiritName.Trim();
-            string neutral = NpcLineSlots.HasNameSlot(stored.Line) && !string.IsNullOrEmpty(name) ? NeutralName(stored.Line, actual) : null;
-            if (neutral == null)
-            {
-                return false;
-            }
-            ReactionRequest neutralRequest = request.WithFactValue(NpcFactKeys.SpiritName, NpcNaming.Placeholder);
-            if (request.RecentLines != null)
-            {
-                neutralRequest.RecentLines = request.RecentLines.ConvertAll(line => line == null ? null : line.Replace(name, NpcNaming.Placeholder));
-            }
-            ReactionResult probe = ReactionResult.Success(stored.RequestId, stored.ActionId, stored.TargetId, neutral, stored.Source, stored.Note);
-            return recheck(neutralRequest, probe) != null;
-        }
-
-        // 서버 값까지 같은 대사의 판정 (같은 상황에서 만든 그대로 쓴다): 최근 대사와 겹치거나 부탁 없음이면 버린다
+        // 서버 값까지 같은 대사의 판정 (같은 상황에서 만든 그대로 쓴다). 부탁 없음은 열쇠에 든 선명도와 보관한 글로 정해져 버리고,
+        // 최근 대사와 겹침은 이 요청에만 못 쓴다 — 최근 대사는 시나리오마다 다르다
         private static Judged JudgeExact(Entry entry, ReactionRequest request, IEnumerable<string> recent)
         {
             ReactionResult result = entry.Result;
-            if (PromptAssembler.FindRepeat(result.Line, recent).HasValue || MissingCareAsk(request, result))
+            if (MissingCareAsk(request, result))
             {
                 return Rejected(Verdict.Discard);
+            }
+            if (PromptAssembler.FindRepeat(result.Line, recent).HasValue)
+            {
+                return Rejected(Verdict.NotForThisRequest);
             }
             return new Judged { Verdict = Verdict.Usable, Taken = result };
         }
@@ -493,9 +529,27 @@ namespace Jamkkaebi.Npc
         /// </summary>
         internal static string ValueOf(ReactionRequest request)
         {
+            return ValueOf(request, false);
+        }
+
+        /// <summary>
+        /// 요청의 꼴: 모든 값(<see cref="ValueOf"/>)에서 곁들일 거리 번호(Variation)와 최근 대사만 뺀 것. 미리 만들기가 넘겨받은 요청들을 변형으로 묶을 때 쓴다(NpcRequestManager).
+        /// <list type="bullet">
+        /// <item>번호: 나중에 올 요청의 번호를 미리 알 수 없다 — 게임은 요청마다 번호를 늘리고, 다시 만들기는 쓴 요청의 번호 + 1 로 넣는다. 견본의 번호는 나중 요청을 대표하지 못한다.</item>
+        /// <item>최근 대사: 같은 꼴끼리는 최근 대사를 <b>합쳐</b> 한 변형으로 본다. 합친 것으로 쓸 수 있는 대사는 어느 쪽 최근 대사로도 쓸 수 있어(겹침 검사는 더 많이 볼수록
+        /// 더 거른다) 묶은 변형이 찼으면 묶인 요청들이 모두 찬 것이다. 따로 두면 다시 만들기가 쓴 요청마다 변형이 늘었다.</item>
+        /// </list>
+        /// </summary>
+        internal static string ShapeOf(ReactionRequest request)
+        {
+            return ValueOf(request, true);
+        }
+
+        private static string ValueOf(ReactionRequest request, bool shapeOnly)
+        {
             var key = new KeyWriter("");
             key.Add(request.RelicId).Add(request.Nickname).Add(request.Intimacy).Add(request.Mode.ToString()).Add(request.Input).Add(request.Situation)
-               .Add(request.ContentVersion).Add(request.Variation).Add(request.Background);
+               .Add(request.ContentVersion).Add(shapeOnly ? 0 : request.Variation).Add(request.Background);
             key.AddList(request.Candidates, (k, candidate) =>
             {
                 k.Add(candidate == null ? null : candidate.ActionId);
@@ -511,13 +565,16 @@ namespace Jamkkaebi.Npc
                 }
                 k.Add(memory.DaysAgo).Add(memory.ActionId).Add(memory.Summary).Add(memory.Recalled);
             });
-            key.AddList(request.RecentLines, (k, line) => k.Add(line));
+            if (!shapeOnly)
+            {
+                key.AddList(request.RecentLines, (k, line) => k.Add(line));
+            }
             return key.ToString();
         }
 
         /// <summary>
         /// 그 상황의 칸 있는 대사 중 <b>이 요청이 쓸 수 있는</b> 수 — 꺼내기(TryTakeTemplate)와 같은 기준: 칸을 채운 뒤 길이·시간대·호칭·방문 기록이 맞고, 지금 규칙의
-        /// 다시 검사(Recheck)·그 뒤의 겹침·부탁 없음에 걸리지 않는 것. 걸려 꺼낼 때 버릴 대사는 여기서도 버린다(꺼내지는 않는다). 쓴 만큼 다시 만들기가 이것으로 모자란 수를 센다 —
+        /// 다시 검사(Recheck)·그 뒤의 겹침·부탁 없음에 걸리지 않는 것. 어느 요청에도 못 쓰는 대사는 여기서도 버린다(꺼내지는 않는다). 쓴 만큼 다시 만들기가 이것으로 모자란 수를 센다 —
         /// 긴 닉네임을 넣으면 길이를 넘는 대사만 남았을 때 "보관함이 찼다"고 보고 만들지 않던 것을 막는다 (CodeRabbit 리뷰).
         /// </summary>
         public int UsableTemplateCount(ReactionRequest request, int maxLength)
@@ -526,9 +583,11 @@ namespace Jamkkaebi.Npc
         }
 
         /// <summary>
-        /// recent(그 시나리오의 최근 띄운 대사)를 주면, 칸을 채운 뒤 그것과 90% 이상 겹치는 대사는 <b>버리고</b> 세지 않는다 — 꺼낼 때(TryTakeTemplate) 어차피 버릴 대사다.
+        /// recent(그 시나리오의 최근 띄운 대사)를 주면, 칸을 채운 뒤 그것과 90% 이상 겹치는 대사는 세지 않는다 — 이 요청은 꺼내지 못한다.
         /// 예전에는 세기만 해서, 파일에서 읽은 대사·앞서 만든 대사가 다른 장면에서 띄운 대사와 겹쳐 쓸 수 없게 되어도 "찼다"고 보고 새로 만들지 않았고,
         /// 요청 때 그 대사를 버리면서 빗나갔다 (2026-11-23 기기 시험: 미리 만들기를 하고도 반복 1의 적중이 13건 → 8건).
+        /// <para>세기는 어느 요청에도 못 쓰는 대사(Discard)만 지운다 — 이 요청에만 못 쓰는 것(최근 대사와 겹침 등)을 지우면 같은 열쇠의 다른 변형을 센 결과가
+        /// 뒤늦게 틀린다 (Copilot 리뷰). 그래서 몇 번을 어떤 차례로 세어도 결과가 같다.</para>
         /// </summary>
         public int UsableTemplateCount(ReactionRequest request, int maxLength, IEnumerable<string> recent)
         {
@@ -556,10 +615,10 @@ namespace Jamkkaebi.Npc
                     }
                     else if (verdict == Verdict.Discard)
                     {
-                        live.RemoveAt(i); // 꺼낼 때 어차피 버릴 대사
+                        live.RemoveAt(i); // 어느 요청에도 못 쓰는 대사 — 지워도 다른 요청의 답이 바뀌지 않는다
                         i--;
                     }
-                    // 버리지 않은 것은 이 요청에는 못 쓰지만 다른 요청(짧은 닉네임 등)은 쓸 수 있어 둔다
+                    // 버리지 않은 것은 이 요청에는 못 쓰지만 다른 요청(짧은 닉네임·다른 최근 대사 등)은 쓸 수 있어 둔다
                 }
                 return usable;
             }
@@ -589,18 +648,13 @@ namespace Jamkkaebi.Npc
             // 그 검사가 생기기 전에 만든 것일 수 있다 — 열쇠에 할 일이 없어 새 할 일로 만든 대사와 같은 열쇠에 섞인다
             if (NpcNaming.NotReacting(checkedText, request))
             {
-                // 버릴지는 이 요청의 이름을 채운 글이 아니라 견본으로 가른다 (NpcNaming.NotReactingToAnyName) — '날개'를 채우면 닮은 것으로 읽혀 이름이 없어 보이는
-                // 견본도 '날개별'에게는 쓸 수 있다 (CodeRabbit 리뷰). 고마워뿐 · 칸 없는 지난 대사에 '이름'이라는 말도 없음만 어느 이름에도 반응하지 않는다
-                obsolete = NpcNaming.NotReactingToAnyName(NeutralName(stored.Line, actual), NpcLineSlots.HasNameSlot(stored.Line));
+                // 버릴지는 이 요청의 값을 채운 글이 아니라 견본으로 가른다 (NpcNaming.NotReactingToAnyName) — '날개'를 채우면 닮은 것으로 읽혀 이름이 없어 보이는
+                // 견본도 '날개별'에게는 쓸 수 있다 (CodeRabbit 리뷰). 칸은 모두 정해 둔 값으로 채운다(FillNeutral): 이름 칸만 비우고 호칭 칸에 이 요청의 닉네임을 넣으면
+                // 판정이 닉네임에 달린다. 고마워뿐 · 칸 없는 지난 대사에 '이름'이라는 말도 없음만 어느 이름에도 반응하지 않는다
+                obsolete = NpcNaming.NotReactingToAnyName(NpcLineSlots.FillNeutral(stored.Line), NpcLineSlots.HasNameSlot(stored.Line));
                 return null;
             }
             return filled;
-        }
-
-        // 견본의 이름 칸에 자리 표시를 넣은 글 (나머지 칸은 이 요청의 값). 이름에 달린 판정을 이름 값과 상관없이 볼 때 쓴다
-        private static string NeutralName(string template, SlotValues actual)
-        {
-            return NpcLineSlots.Fill(template, actual.WithSpiritName(NpcNaming.Placeholder));
         }
 
         /// <summary>그 상황으로 보관된 대사 수 (오래된 것은 먼저 버린다).</summary>
@@ -610,8 +664,9 @@ namespace Jamkkaebi.Npc
         }
 
         /// <summary>
-        /// 이 요청이 꺼내 쓸 수 있는 수 — 꺼내기(TryTake)와 같은 판정(JudgeExact): recent 와 90% 이상 겹치거나 정화 부탁으로 나갈 대사에 부탁이 없으면 버리고 센다
-        /// (꺼낼 때 어차피 버린다). 예전에는 겹침만 보아, 부탁 없는 흐려진 안부("몸이 많이 흐려졌어.")를 세어 로딩 화면이 '다 참'인데 빗나갔다 (Copilot 리뷰).
+        /// 이 요청이 꺼내 쓸 수 있는 수 — 꺼내기(TryTake)와 같은 판정(JudgeExact): recent 와 90% 이상 겹치는 것은 세지 않고, 정화 부탁으로 나갈 대사에 부탁이 없으면 버린다.
+        /// 예전에는 겹침만 보아, 부탁 없는 흐려진 안부("몸이 많이 흐려졌어.")를 세어 로딩 화면이 '다 참'인데 빗나갔다 (Copilot 리뷰).
+        /// 겹치는 것은 지우지 않는다 — 최근 대사가 다른 요청은 쓸 수 있다 (UsableTemplateCount 와 같은 까닭).
         /// </summary>
         public int Count(ReactionRequest request, IEnumerable<string> recent)
         {
@@ -627,11 +682,12 @@ namespace Jamkkaebi.Npc
                 int usable = 0;
                 for (int i = 0; i < live.Count && usable < limit; i++)
                 {
-                    if (JudgeExact(live[i], request, recent).Verdict == Verdict.Usable)
+                    Verdict verdict = JudgeExact(live[i], request, recent).Verdict;
+                    if (verdict == Verdict.Usable)
                     {
                         usable++;
                     }
-                    else
+                    else if (verdict == Verdict.Discard)
                     {
                         live.RemoveAt(i);
                         i--;
@@ -677,6 +733,15 @@ namespace Jamkkaebi.Npc
         /// </summary>
         public bool Add(ReactionRequest request, ReactionResult result)
         {
+            return Add(request, result, null);
+        }
+
+        /// <summary>
+        /// recent: 그 요청이 꺼낼 때 견줄 최근 대사. 겹침은 이 요청이 쓸 수 있는 대사하고만 견주고, 꽉 찼으면 이 요청이 못 쓰는(최근 대사와 겹치는) 가장 오래된 대사를
+        /// 비우고 넣는다 — 세기·꺼내기가 겹치는 대사를 지우지 않으므로(다른 시나리오는 쓸 수 있다) 넣기가 자리를 만든다 (칸 있는 대사의 AddTemplate 과 같다).
+        /// </summary>
+        public bool Add(ReactionRequest request, ReactionResult result, IEnumerable<string> recent)
+        {
             if (request == null || result == null || !result.IsSuccess || string.IsNullOrEmpty(result.Line))
             {
                 return false;
@@ -685,16 +750,33 @@ namespace Jamkkaebi.Npc
             lock (gate)
             {
                 List<Entry> live = LiveForWrite(key);
-                if (live.Count >= MaxPerKey)
+                var usable = new List<bool>(live.Count);
+                for (int i = 0; i < live.Count; i++)
                 {
-                    return false;
+                    Verdict verdict = JudgeExact(live[i], request, recent).Verdict;
+                    if (verdict == Verdict.Discard)
+                    {
+                        live.RemoveAt(i);
+                        i--;
+                        continue;
+                    }
+                    usable.Add(verdict == Verdict.Usable);
                 }
-                foreach (Entry entry in live)
+                for (int i = 0; i < live.Count; i++)
                 {
-                    if (PromptAssembler.SimilarLine(result.Line, entry.Result.Line) != null)
+                    if (usable[i] && PromptAssembler.SimilarLine(result.Line, live[i].Result.Line) != null)
                     {
                         return false;
                     }
+                }
+                if (live.Count >= MaxPerKey)
+                {
+                    int unused = usable.IndexOf(false);
+                    if (unused < 0)
+                    {
+                        return false;
+                    }
+                    live.RemoveAt(unused);
                 }
                 live.Add(new Entry { Result = result, At = Now() });
                 return true;
@@ -702,7 +784,7 @@ namespace Jamkkaebi.Npc
         }
 
         /// <summary>
-        /// 그 상황으로 미리 만든 대사 하나를 꺼낸다 (가장 먼저 만든 것부터). recent(이미 띄운 최근 대사)와 90% 이상 겹치는 것은 건너뛰고 버린다.
+        /// 그 상황으로 미리 만든 대사 하나를 꺼낸다 (가장 먼저 만든 것부터). recent(이미 띄운 최근 대사)와 90% 이상 겹치는 것은 건너뛴다(최근 대사가 다른 요청을 위해 둔다).
         /// 없으면 null.
         /// </summary>
         public ReactionResult TryTake(ReactionRequest request, IEnumerable<string> recent)
@@ -715,14 +797,19 @@ namespace Jamkkaebi.Npc
             lock (gate)
             {
                 List<Entry> live = Live(key);
-                while (live.Count > 0)
+                for (int i = 0; i < live.Count; i++)
                 {
-                    Judged judged = JudgeExact(live[0], request, recent);
-                    live.RemoveAt(0); // 쓰든 버리든 뺀다
+                    Judged judged = JudgeExact(live[i], request, recent);
+                    if (judged.Verdict == Verdict.NotForThisRequest)
+                    {
+                        continue;
+                    }
+                    live.RemoveAt(i); // 쓰거나(Usable) 버린다(Discard)
                     if (judged.Verdict == Verdict.Usable)
                     {
                         return judged.Taken;
                     }
+                    i--;
                 }
                 return null;
             }

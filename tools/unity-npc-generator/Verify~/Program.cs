@@ -112,6 +112,7 @@ public static class Program
         Section("CheckReview1209", () => CheckReview1209(forbidden, personas, actions, lines));
         Section("CheckReview1209b", () => CheckReview1209b(forbidden, personas, actions, lines));
         Section("CheckReview1209c", () => CheckReview1209c(forbidden, personas, actions, lines));
+        Section("CheckReview1209d", () => CheckReview1209d(forbidden, personas, actions, lines));
         Section("CheckAwaken", () => CheckAwaken(forbidden, personas, actions, lines));
         Section("CheckPersonaStarters", () => CheckPersonaStarters(forbidden, personas, lines, expectedPath));
         Section("CheckSelfEmotion", () => CheckSelfEmotion(forbidden, personas, actions, expectedPath));
@@ -3557,7 +3558,8 @@ public static class Program
         sameContext.Facts.Add(new Fact(NpcFactKeys.Awakening, "각성"));
         Check(NpcLineCache.KeyOf(sameContext) == NpcLineCache.KeyOf(template), "열쇠에는 곁들일 거리 번호·각성 단계가 들어가지 않음");
         ReactionResult taken = cache.TryTake(sameContext, new[] { "왔구나, 순찰은 내가 했어!" });
-        Check(taken != null && taken.Line == "여기 왔어? 별일 없었지?" && cache.Count(template) == 1, "최근 대사와 90% 이상 겹치는 것은 건너뛰고 버림 ← " + (taken != null ? taken.Line : "null"));
+        Check(taken != null && taken.Line == "여기 왔어? 별일 없었지?" && cache.Count(template) == 2 && cache.Count(template, new[] { "왔구나, 순찰은 내가 했어!" }) == 1,
+                "최근 대사와 90% 이상 겹치는 것은 건너뛰고 남김 — 최근 대사가 다른 요청은 쓴다 (Copilot 리뷰) ← " + (taken != null ? taken.Line : "null"));
         clock = clock.AddMinutes(31);
         Check(cache.Count(template) == 0 && cache.TotalCount == 0, "30분이 지난 대사는 버림 (시간대가 바뀔 수 있다)");
 
@@ -4162,17 +4164,17 @@ public static class Program
         staleCount.Cache.AddTemplate(faded9, ReactionResult.Success("old", careAction, NpcTargets.Player, "화면 너머로 닦아 줘서 고마워!", ReactionSource.Slm, null));
         Check(staleCount.Cache.TemplateCount(faded9) == 1, "전제: 지금 규칙에 걸리는 대사가 보관함에 있음");
         NpcPrefetchProgress staleProgress = staleCount.PrefetchProgressOf(new[] { faded12 });
-        Check(staleProgress.Ready == 0 && !staleProgress.AllReady && staleCount.Cache.TemplateCount(faded12) == 0,
-                "진행률은 꺼낼 때 버릴 대사를 세지 않고 버림 ← " + staleProgress + ", 남은 대사 " + staleCount.Cache.TemplateCount(faded12));
+        Check(staleProgress.Ready == 0 && !staleProgress.AllReady && staleCount.Cache.TemplateCount(faded12) == 1,
+                "진행률은 다시 검사에 걸리는 대사를 세지 않음 (지우지는 않는다 — 칸이 차면 어느 변형도 못 쓰는 것부터 비운다) ← " + staleProgress + ", 남은 대사 " + staleCount.Cache.TemplateCount(faded12));
         staleCount.Cache.AddTemplate(faded9, ReactionResult.Success("ok", careAction, NpcTargets.Player, "오랜만에 닦아 줘서 개운해, 고마워!", ReactionSource.Slm, null));
-        Check(staleCount.PrefetchProgressOf(new[] { faded12 }).Ready == 1 && staleCount.Cache.UsableTemplateCount(faded12, int.MaxValue) == 1 && staleCount.Cache.TemplateCount(faded12) == 1,
+        Check(staleCount.PrefetchProgressOf(new[] { faded12 }).Ready == 1 && staleCount.Cache.UsableTemplateCount(faded12, int.MaxValue) == 1 && staleCount.Cache.TemplateCount(faded12) == 2,
                 "지금 규칙을 지키는 대사는 세고, 세어도 꺼내지 않음");
         var stale = new NpcRequestManager(slm2, rule) { SlmTimeout = TimeSpan.FromSeconds(5) };
         stale.Cache.AddTemplate(faded9, ReactionResult.Success("old", careAction, NpcTargets.Player, "화면 너머로 닦아 줘서 고마워!", ReactionSource.Slm, null));
         int callsBefore = backend2.Calls;
         NpcResponse rechecked = Ask(stale, faded12);
-        Check(rechecked.Note != NpcRequestManager.PrefetchedNote && backend2.Calls == callsBefore + 1 && stale.Cache.TemplateCount(faded12) == 0,
-                "지금 규칙에 걸리는 남은 대사는 꺼내지 않고 버린 뒤 새로 만듦 ← " + rechecked.Note);
+        Check(rechecked.Note != NpcRequestManager.PrefetchedNote && backend2.Calls == callsBefore + 1 && stale.Cache.UsableTemplateCount(faded12, int.MaxValue) == 0,
+                "지금 규칙에 걸리는 남은 대사는 꺼내지 않고 새로 만듦 ← " + rechecked.Note);
         // 흐려진 안부: 코드가 붙인 앞 문장("마지막 관리가 9일 전이었어.")도 날 수 칸으로 남고, 다시 검사해도 앞 문장이 두 번 붙지 않는다
         ReactionRequest askFaded9 = builder.Build(Owner(8, NpcInputs.AskStatus, "FADED", 9)).Request;
         ReactionRequest askFaded12 = builder.Build(Owner(8, NpcInputs.AskStatus, "FADED", 12)).Request;
@@ -4345,8 +4347,8 @@ public static class Program
         // 다시 검사가 바꾼 최종 대사로 최근 대사와 견준다
         var recheckCache = new NpcLineCache { Recheck = (req, res) => ReactionResult.Success(res.RequestId, res.ActionId, res.TargetId, "반가워, 또 왔구나!", res.Source, res.Note) };
         recheckCache.AddTemplate(shortNick, ReactionResult.Success("c1", "greet", NpcTargets.Player, "왔구나, 순찰 중이었어!", ReactionSource.Slm, null));
-        Check(recheckCache.TryTakeTemplate(shortNick, new[] { "반가워, 또 왔구나!" }) == null && recheckCache.TemplateCount(shortNick) == 0,
-                "다시 검사가 돌려준 대사가 최근 대사와 같으면 쓰지 않고 버림");
+        Check(recheckCache.TryTakeTemplate(shortNick, new[] { "반가워, 또 왔구나!" }) == null && recheckCache.TemplateCount(shortNick) == 1 && recheckCache.UsableTemplateCount(shortNick, int.MaxValue) == 1,
+                "다시 검사가 돌려준 대사가 최근 대사와 같으면 쓰지 않음 (최근 대사가 다른 요청을 위해 남김)");
         // 읽어 넣을 때 지난 것을 먼저 쓸어 내 칸을 비운다
         DateTime importClock = DateTime.UtcNow;
         var expiredCache = new NpcLineCache { MaxPerKey = 1, Now = () => importClock };
@@ -4878,11 +4880,11 @@ public static class Program
         pruneCache.AddTemplate(pruneTap, ReactionResult.Success("p1", "greet", NpcTargets.Player, "도윤, 어서 와 줘서 고마워!", ReactionSource.Slm, null));
         pruneCache.AddTemplate(pruneTap, ReactionResult.Success("p2", "greet", NpcTargets.Player, "왔구나, 순찰 중이었어!", ReactionSource.Slm, null));
         Check(pruneCache.UsableTemplateCount(pruneTap, 40) == 2 && pruneCache.UsableTemplateCount(pruneTap, 40, new[] { "도윤, 어서 와 줘서 고마워!" }) == 1
-                && pruneCache.TemplateCount(pruneTap) == 1,
-                "최근 대사와 겹치는 보관 대사는 버리고 셈 (최근 대사를 주지 않으면 예전처럼 셈)");
+                && pruneCache.TemplateCount(pruneTap) == 2,
+                "최근 대사와 겹치는 보관 대사는 빼고 셈 — 지우지 않아 세는 차례가 답을 바꾸지 않음 (최근 대사를 주지 않으면 예전처럼 셈)");
         var pruneKeyCache = new NpcLineCache();
         pruneKeyCache.Add(pruneTap, ReactionResult.Success("k1", "greet", NpcTargets.Player, "왔구나, 순찰 중이었어!", ReactionSource.Slm, null));
-        Check(pruneKeyCache.Count(pruneTap, new[] { "왔구나, 순찰 중이었어!" }) == 0 && pruneKeyCache.Count(pruneTap) == 0, "서버 값 열쇠의 보관함도 최근 대사와 겹치는 것은 버리고 셈");
+        Check(pruneKeyCache.Count(pruneTap, new[] { "왔구나, 순찰 중이었어!" }) == 0 && pruneKeyCache.Count(pruneTap) == 1, "서버 값 열쇠의 보관함도 최근 대사와 겹치는 것은 빼고 셈 (지우지 않음)");
         // 미리 만들기: 보관한 대사가 모두 최근 대사와 겹치면 새로 만든다
         var pruneBackend = new FakeBackend();
         var pruneSlm = new SlmReactionGenerator(pruneBackend, assembler, validator);
@@ -6597,7 +6599,8 @@ public static class Program
         var probeGen = new PacedGenerator { DelayMs = 400 };
         var probe = new NpcRequestManager(probeGen, rule)
         {
-            SlmTimeout = TimeSpan.FromMilliseconds(200), PrefetchIdleDelay = TimeSpan.Zero, RefillAfterUse = true, RefillTarget = r => 0,
+            // 다시 채우는 요청이어야 건너뛴다 (RefillTarget 1 — 0 이면 채우지 않아 건너뛰지 않는다, CheckReview1209d). 뒤에서 채우기는 시작하지 않게 쉬는 시간을 길게
+            SlmTimeout = TimeSpan.FromMilliseconds(200), PrefetchIdleDelay = TimeSpan.FromHours(1), RefillAfterUse = true, RefillTarget = r => 1,
             SlowProbeInterval = TimeSpan.FromMilliseconds(300)
         };
         Check(Ask(probe, tapAt(1)).UsedFallback && probe.LiveTooSlow, "전제: 채우는 설정에서 시간 초과 한 번이면 느린 기기");
@@ -6851,6 +6854,174 @@ public static class Program
         throw new InvalidOperationException("시험이 바꿀 줄 모르는 값: " + type.Name);
     }
 
+    // ---------- 2026-12-09 Copilot 리뷰 (fix/name, PR #59) — 지적마다 근본 원인을 고친다 ----------
+    // ① 고마워뿐의 낱말 목록에 '와아'와 '와'+'아'가 함께 있어 '와아'가 거듭되면 정규식이 갈래를 거듭 되짚었다(보관함 잠금 안에서도 돈다) → 조각마다 한 번만 보는 자리 셈(OnlyThanks)
+    // ② 다시 검사에 걸린 견본을 이름 칸만 비워 다시 보아, 이름 칸이 없거나 호칭 칸 탓으로 걸린 견본까지 버렸다 → 버림은 요청과 상관없는 것(견본 글·열쇠)으로만 정한다
+    // ③ 고마워 뒤의 꾸밈말('고마워, 정말!')을 받지 않아 고마워뿐을 놓쳤다 → 낱말의 차례를 묻지 않고, 고마움 낱말이 하나라도 있으면 고마워뿐
+    // ④ 부르는 호칭('발굴자'·닉네임)을 내용으로 읽어 '이름 고마워 발굴자'가 고마워뿐을 빠져나갔다 → 호칭은 빼고 본다 (그 자리 검사·보관 견본 모두)
+    // ⑤ 고치기 전후 문장을 문장끼리 짝지어 두 고친 문장이 같은 고치기 전 문장을 가졌다 → 글자로 짝지어 한 글자는 한 고친 문장에만 (SourcePieces)
+    // ⑥ 느린 기기가 다시 채우지 않을 요청(기억이 든 요청·채울 수 0)까지 그 자리 생성을 건너뛰었다 → 건너뛰기와 채우기가 한 판정(RefillCountFor)
+    // ⑦ 같은 열쇠의 미리 만들기 작업이 첫 요청(견본)만 남겨 다른 변형은 채우지 않았다 → 작업이 변형을 모두 갖고 가장 모자란 변형부터 만든다
+    // ⑧ 세기가 최근 대사와 겹친 대사를 지워, 변형을 차례로 세면 뒤 변형이 앞 변형의 대사를 지웠다 → 세기는 어느 요청에도 못 쓰는 대사만 지운다
+    // ⑨ '내 이름은 역시 묘작이야'(되돌림)는 부르는 말이 아니다 — 꾸밈말을 낀 알리는 말 (12-09 둘째에서 고친 것을 되돌림 이름으로 끝까지 확인)
+    // 고침을 하나씩 끄면 아래 해당 검사가 실패한다
+    private static void CheckReview1209d(ForbiddenCatalog forbidden, PersonaCatalog personas, ActionCatalog actions, DefaultLineCatalog lines)
+    {
+        Console.WriteLine("=== 2026-12-09 Copilot 리뷰 (PR #59): 되짚기·요청과 상관없는 버림·꾸밈말 차례·호칭·글자 짝·느린 기기·변형 채우기·지우지 않는 세기·되돌림 ===");
+        var filter = new NpcLineFilter(forbidden);
+        var builder = new NpcContextBuilder(personas) { NameFilter = filter };
+        var validator = new NpcOutputValidator(filter, personas);
+        var rule = new RuleBasedReactionGenerator(lines, new Random(7));
+        Func<string, string> json = line => "{\"line\":\"" + line + "\"}";
+        Func<string, string> calledAfter = name => (name[name.Length - 1] - 0xAC00) % 28 != 0 ? "이라는" : "라는";
+        Func<string, ReactionRequest> tapAt = tag =>
+        {
+            ReactionRequest request = Tap(8);
+            request.Situation = "주인이 탭했다 " + tag;   // 상황마다 보관함이 따로
+            return request;
+        };
+        Func<ReactionRequest, string, ReactionRequest> familiar = (request, nickname) =>
+        {
+            request.Nickname = nickname;
+            request.Intimacy = NpcAddress.NicknameLevel;
+            return request;
+        };
+        ReactionRequest bori = builder.Build(Naming(5, "보리", "구름결")).Request;
+
+        // ① '와아'를 거듭 써도 고마워뿐 판정이 곧 끝난다 (예전에는 갈래가 2^n 으로 늘었다)
+        foreach (string tail in new[] { "!", " 정말!", " 고마워!" })
+        {
+            string waa = NpcNaming.Placeholder + ", " + string.Concat(Enumerable.Repeat("와아", 40).ToArray()) + tail;
+            string verdict = null;
+            Task judging = Task.Run(() => verdict = NpcNaming.ThanksOnlyIn(waa, true));
+            bool quick = judging.Wait(3000);
+            Check(quick && (tail == " 고마워!" ? verdict != null : verdict == null),
+                    "'와아' 40번 뒤 '" + tail.Trim() + "': 3초 안에 판정 (고마움 낱말이 있어야 고마워뿐) ← " + (quick ? verdict ?? "null" : "시간 초과"));
+        }
+
+        // ③ 고마워 뒤의 꾸밈말: 그 자리 검사와 보관 견본 모두 고마워뿐
+        NpcContextInput namingScreen = Owner(5, NpcInputs.Tap, "CLEAR", 2);
+        namingScreen.PreviousSpiritName = "구름결";
+        ReactionRequest plainTemplate = builder.PrefetchNamingTemplates(namingScreen).First(t => t.FindFact(NpcFactKeys.NameHook) == null);
+        string sample = plainTemplate.FindFact(NpcFactKeys.SpiritName);
+        Check(NpcLineCache.TemplateKeyOf(plainTemplate) == NpcLineCache.TemplateKeyOf(bori), "전제: 보통 견본과 '보리'는 같은 열쇠");
+        foreach (string thanks in new[] { "보리, 고마워, 정말!", "보리, 고마워 정말 진짜!", "보리, 고마워, 와아!" })
+        {
+            Expect(validator, json(thanks), bori, OutputProblem.ThanksOnly, "고마워 뒤에 꾸밈말이 와도 고마워뿐: " + thanks);
+        }
+        // ④ 부르는 호칭은 빼고 본다: '이름, 고마워, 발굴자!'는 고마워뿐 — 닉네임으로 부르는 요청도 같다
+        Expect(validator, json("보리라는 이름, 고마워, 발굴자!"), bori, OutputProblem.ThanksOnly, "호칭('발굴자')은 내용이 아님: 보리라는 이름, 고마워, 발굴자!");
+        ReactionRequest boriNick = familiar(builder.Build(Naming(5, "보리", "구름결")).Request, "하늘");
+        Expect(validator, json("보리라는 이름, 고마워, 하늘!"), boriNick, OutputProblem.ThanksOnly, "닉네임 호칭('하늘')도 내용이 아님: 보리라는 이름, 고마워, 하늘!");
+        OutputCheck spoken = validator.Check(json("보리라는 이름, 하늘처럼 맑아서 고마워!"), boriNick);
+        Check(spoken.Problem != OutputProblem.ThanksOnly, "호칭과 같은 말이라도 이름에 대한 말('하늘처럼 맑아서')이면 고마워뿐이 아님 ← " + spoken.Problem + " " + spoken.Detail);
+        foreach (string stored in new[] { sample + ", 고마워, 정말!", sample + calledAfter(sample) + " 이름, 고마워, 발굴자!" })
+        {
+            var thanksCache = new NpcLineCache();
+            thanksCache.AddTemplate(plainTemplate, ReactionResult.Success("t", NpcActions.LikeName, NpcTargets.Player, stored, ReactionSource.Slm, null));
+            Check(thanksCache.TemplateCount(bori) == 1 && thanksCache.UsableTemplateCount(bori, int.MaxValue) == 0 && thanksCache.TemplateCount(bori) == 0,
+                    "보관 견본도 고마워뿐이면 어느 이름에도 못 써 버림: " + stored);
+        }
+
+        // ② 다시 검사가 호칭 칸('하늘') 탓으로 걸린 견본(이름 칸 없음)은 버리지 않는다 — 다른 호칭의 요청이 쓴다. 세는 차례와 상관없다
+        ReactionRequest stranger = tapAt("호칭");
+        ReactionRequest haneul = familiar(tapAt("호칭"), "하늘");
+        ReactionRequest bada = familiar(tapAt("호칭"), "바다");
+        Check(NpcLineCache.TemplateKeyOf(stranger) == NpcLineCache.TemplateKeyOf(haneul) && NpcLineCache.TemplateKeyOf(stranger) == NpcLineCache.TemplateKeyOf(bada),
+                "전제: 호칭만 다른 요청은 같은 열쇠");
+        var addressCache = new NpcLineCache();
+        Check(addressCache.AddTemplate(stranger, ReactionResult.Success("a", NpcActions.Greet, NpcTargets.Player, "발굴자, 어서 와!", ReactionSource.Slm, null))
+                && addressCache.TemplateCount(stranger) == 1, "전제: '{호칭}, 어서 와!' 견본이 들어감");
+        addressCache.Recheck = (request, result) => result.Line.Contains("하늘") ? null : result;
+        int haneulCount = addressCache.UsableTemplateCount(haneul, int.MaxValue);
+        ReactionResult forHaneul = addressCache.TryTakeTemplate(haneul, null);
+        ReactionResult forBada = addressCache.TryTakeTemplate(bada, null);
+        Check(haneulCount == 0 && forHaneul == null && forBada != null && forBada.Line == "바다, 어서 와!",
+                "호칭 탓으로 걸린 견본은 '하늘'에는 안 쓰고 버리지도 않아 '바다'에게 씀 ← " + (forBada != null ? forBada.Line : "null"));
+        //    다시 검사에 걸려 어느 변형도 못 쓰는 견본은 칸이 차면 먼저 비운다 — 지우지 않아도 칸을 막지 않는다
+        var fullCache = new NpcLineCache { MaxPerKey = 1 };
+        fullCache.AddTemplate(stranger, ReactionResult.Success("f1", NpcActions.Greet, NpcTargets.Player, "발굴자, 어서 와!", ReactionSource.Slm, null));
+        fullCache.Recheck = (request, result) => result.Line.Contains("어서 와") ? null : result;
+        Check(fullCache.AddTemplate(haneul, ReactionResult.Success("f2", NpcActions.Greet, NpcTargets.Player, "오늘도 반가워!", ReactionSource.Slm, null))
+                && fullCache.TemplateCount(haneul) == 1 && fullCache.UsableTemplateCount(haneul, int.MaxValue) == 1, "칸이 차면 아무도 못 쓰는 견본부터 비우고 넣음");
+
+        // ⑤ 글자로 짝짓기: 남긴 뒤 문장의 고치기 전 글은 그 문장에서 온 글자만 — 버린 앞 문장('네 이름')이 들어오지 않는다
+        string p = NpcNaming.Placeholder;
+        List<string> kept = NpcOutputValidator.SourcesOfKept(p + ", 네 이름 소리가 정말 예뻐! " + p + ", 소리가 예쁩니다, 감사합니다!",
+                p + ", 네 이름 소리가 정말 예뻐! " + p + ", 소리가 예뻐! 고마워!", p + ", 소리가 예뻐!");
+        Check(kept.Count == 1 && kept[0] == p + ", 소리가 예쁩니다, 감사합니다!", "남긴 문장은 버린 문장의 글을 받지 않음 ← " + string.Join(" / ", kept.ToArray()));
+        List<string> split = NpcOutputValidator.SourcesOfKept("네 이름 참 좋아, 히힛 고마워 " + p + "!", "네 이름 참 좋아! 고마워 " + p + "!", "고마워 " + p + "!");
+        Check(split.Count == 1 && split[0] == "히힛 고마워 " + p + "!", "다듬기가 한 문장을 둘로 나누면 글자가 간 자리에서 나눠 줌 ← " + string.Join(" / ", split.ToArray()));
+        List<string> rewritten = NpcOutputValidator.SourcesOfKept(p + ", 반갑습니다. 네 이름 정말 예뻐!", p + ", 반가워. 이름 정말 예뻐!", "이름 정말 예뻐!");
+        Check(rewritten.Count == 1 && rewritten[0] == "네 이름 정말 예뻐!", "남긴 문장 안에서 다듬기가 지운 말('네')은 그 문장의 고치기 전 글에 남음 ← " + string.Join(" / ", rewritten.ToArray()));
+        OutputCheck reviewLine = validator.Check(json("보리, 네 이름 소리가 정말 예뻐! 보리, 소리가 예쁩니다, 감사합니다!"), bori);
+        Check(reviewLine.Problem != OutputProblem.WrongSubject,
+                "리뷰의 대사: 남긴 문장이 버린 문장의 '네 이름'에 걸리지 않음 ← " + reviewLine.Problem + " " + reviewLine.Detail + " / " + reviewLine.Line);
+
+        // ⑥ 느린 기기: 다시 채울 요청만 그 자리 생성을 건너뛴다 — 기억이 든 요청·채울 수가 0 인 요청은 그 자리에서 만들어 본다
+        var slowGen = new PacedGenerator { DelayMs = 400 };
+        var slow = new NpcRequestManager(slowGen, rule)
+        {
+            SlmTimeout = TimeSpan.FromMilliseconds(200), PrefetchIdleDelay = TimeSpan.FromHours(1), RefillAfterUse = true, SlowProbeInterval = TimeSpan.FromHours(1),
+            RefillTarget = r => r.Situation != null && r.Situation.EndsWith("채우지 않음", StringComparison.Ordinal) ? 0 : 1
+        };
+        Check(Ask(slow, tapAt("느림 1")).UsedFallback && slow.LiveTooSlow && slowGen.Started == 1, "전제: 시간 초과 한 번이면 느린 기기");
+        NpcResponse skipped = Ask(slow, tapAt("느림 2"));
+        Check(skipped.Note != null && skipped.Note.StartsWith(NpcRequestManager.SlowDeviceNote, StringComparison.Ordinal) && slowGen.Started == 1,
+                "전제: 다시 채울 요청은 그 자리 생성을 건너뜀 ← " + skipped.Note);
+        NpcResponse zeroTarget = Ask(slow, tapAt("느림 채우지 않음"));
+        Check(slowGen.Started == 2 && (zeroTarget.Note == null || !zeroTarget.Note.StartsWith(NpcRequestManager.SlowDeviceNote, StringComparison.Ordinal)),
+                "채울 수가 0 인 요청은 느린 기기에서도 그 자리에서 만들어 봄 ← " + zeroTarget.Note);
+        ReactionRequest remembered = tapAt("느림 기억");
+        remembered.Memory.Add(new MemoryEntry(1, NpcActions.Greet, "함께 순찰을 돌았다"));
+        NpcResponse recalled = Ask(slow, remembered);
+        Check(slowGen.Started == 3 && (recalled.Note == null || !recalled.Note.StartsWith(NpcRequestManager.SlowDeviceNote, StringComparison.Ordinal)),
+                "기억이 든 요청(다시 채우지 않음)은 느린 기기에서도 그 자리에서 만들어 봄 ← " + recalled.Note);
+
+        // ⑦ 같은 열쇠의 두 변형(발굴자·'하늘')을 함께 넣으면 작업은 둘 다 쓸 대사가 찰 때까지 만든다
+        var gate = new TaskCompletionSource<bool>();
+        var variantGen = new PacedGenerator { Gate = gate, LineFor = n => n == 1 ? "발굴자, 반가워!" : "오늘도 반가워, 잘 지냈지?" };
+        var variantManager = new NpcRequestManager(variantGen, rule)
+        {
+            SlmTimeout = TimeSpan.FromSeconds(5), PrefetchTimeout = TimeSpan.FromSeconds(5), PrefetchIdleDelay = TimeSpan.Zero, PrefetchSwitchIdleDelay = TimeSpan.Zero
+        };
+        variantManager.Cache.Recheck = (request, result) => result.Line.Contains("하늘") ? null : result;   // '하늘'을 넣은 대사만 거르는 규칙
+        ReactionRequest strangerVariant = tapAt("변형");
+        ReactionRequest haneulVariant = familiar(tapAt("변형"), "하늘");
+        variantManager.PrefetchTemplate(strangerVariant, 1);
+        variantManager.PrefetchTemplate(haneulVariant, 1);
+        gate.TrySetResult(true);
+        bool finished = variantManager.PrefetchCompletion.Wait(5000);
+        NpcPrefetchProgress both = variantManager.PrefetchProgressOf(new[] { strangerVariant, haneulVariant });
+        Check(finished && both.AllReady && variantGen.Started == 2,
+                "둘째 변형('하늘' — 첫 대사 '{호칭}, 반가워!'를 못 씀)도 채운 뒤 끝냄 ← " + both + ", 만든 수 " + variantGen.Started);
+
+        // ⑧ 최근 대사가 [B]·[A]인 두 요청: 차례로 세어도 서로의 대사를 지우지 않아 둘 다 꺼낼 수 있다
+        var probing = new NpcRequestManager(new PacedGenerator(), rule) { SlmTimeout = TimeSpan.FromSeconds(5), PrefetchIdleDelay = TimeSpan.FromHours(1) };
+        ReactionRequest lineMaker = tapAt("세기");
+        const string lineA = "오늘도 반가워, 잘 지냈지?";
+        const string lineB = "어서 와, 기다리고 있었어!";
+        Check(probing.Cache.AddTemplate(lineMaker, ReactionResult.Success("A", NpcActions.Greet, NpcTargets.Player, lineA, ReactionSource.Slm, null))
+                && probing.Cache.AddTemplate(lineMaker, ReactionResult.Success("B", NpcActions.Greet, NpcTargets.Player, lineB, ReactionSource.Slm, null)), "전제: 대사 A·B");
+        ReactionRequest sawB = tapAt("세기");
+        sawB.RecentLines = new List<string> { lineB };
+        ReactionRequest sawA = tapAt("세기");
+        sawA.RecentLines = new List<string> { lineA };
+        NpcPrefetchProgress probed = probing.PrefetchProgressOf(new[] { sawB, sawA });
+        Check(probed.AllReady && probing.Cache.TemplateCount(lineMaker) == 2, "세기는 대사를 지우지 않음: 둘 다 꺼낼 수 있음 ← " + probed + ", 남은 대사 " + probing.Cache.TemplateCount(lineMaker));
+        ReactionResult takenB = probing.Cache.TryTakeTemplate(sawB, sawB.RecentLines);
+        ReactionResult takenA = probing.Cache.TryTakeTemplate(sawA, sawA.RecentLines);
+        Check(takenB != null && takenB.Line == lineA && takenA != null && takenA.Line == lineB, "세어 본 뒤 두 요청이 각자 겹치지 않는 대사를 꺼냄");
+
+        // ⑨ 되돌림: '내 이름은 역시 묘작이야!'는 이름을 알리는 말 — 부르는 말로 거르지 않는다 (모델 출력 그대로 전체 검사)
+        ReactionRequest restore = builder.Build(Naming(9, "묘작이", "보리", true)).Request;
+        Check(NpcNaming.IsNaming(restore) && NpcNaming.SpokenName(restore) == "묘작이", "전제: 묘작이로 되돌림 ← " + NpcNaming.SpokenName(restore));
+        OutputProblem misuse;
+        Check(NpcNaming.NameMisuseIn("내 이름은 역시 묘작이야!", "묘작이", false, out misuse) == null, "'내 이름은 역시 묘작이야!'는 알리는 말 ← " + misuse);
+        OutputCheck restored = validator.Check(json("내 이름은 역시 묘작이야!"), restore);
+        Check(restored.IsValid && restored.Line == "내 이름은 역시 묘작이야!", "되돌림 대사가 검사를 지남 ← " + restored.Problem + " " + restored.Detail + " / " + restored.Line);
+    }
+
     // ---------- 2026-12-09 CodeRabbit 리뷰 (fix/name, 셋째) — 지적마다 근본 원인을 고친다 ----------
     // ① 열쇠: 값을 구분 글자('|'·',')로 이어 값의 경계가 사라졌다 → 열쇠 셋(KeyOf·TemplateKeyOf·ValueOf)을 값마다 길이를 적는 한 방법(KeyWriter)으로만 짓는다
     // ② 진행률의 같은 변형 가리기: 판정이 읽는 값의 일부(KeyOf — 최근 대사 빠짐)로 가렸다 → 요청의 모든 값(ValueOf)으로
@@ -6984,7 +7155,9 @@ public static class Program
             }
             else
             {
-                Check(boriCount == 0 && forHaneul == null && rechecking.TemplateCount(haneul) == 0, "이름과 상관없이 다시 검사에 걸리는 견본은 버림");
+                // 걸린 까닭이 견본인지 요청의 값인지 검사기 밖에서는 가를 수 없어 지우지는 않는다 — 세지도 꺼내지도 않고, 칸이 차면 먼저 비운다 (CheckReview1209d)
+                Check(boriCount == 0 && forHaneul == null && rechecking.TemplateCount(haneul) == 1 && rechecking.UsableTemplateCount(haneul, int.MaxValue) == 0,
+                        "이름과 상관없이 다시 검사에 걸리는 견본은 어느 이름에도 세지도 꺼내지도 않음");
             }
         }
 

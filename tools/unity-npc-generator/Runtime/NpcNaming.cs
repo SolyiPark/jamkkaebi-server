@@ -398,34 +398,78 @@ namespace Jamkkaebi.Npc
         // ② 이름이 든 낱말은 이름을 빼고 남은 것이 격조사·인용 조사뿐이면(NameCaseParticle) 통째로 뺀다 — 이름에 붙은 문법 표지일 뿐 말한 내용이 아니다.
         //    '이라니'·'이야'·'이네'처럼 이름에 대한 느낌을 싣는 끝은 남긴다 ("보리라니, 지어 줘서 고마워!"·"이제 내 이름은 몽실이야, 고마워"는 통과)
         // ③ 남은 낱말이 꾸밈말(Modifiers)·감탄사·'이름'·'지어/돌려 줘서'와, 고맙다는 말('고마'·'고맙'·'감사'로 시작하는 낱말 — 끝은 도깨비 말투마다 달라 줄기로 본다)뿐이고
-        //    고맙다는 말로 끝나면 걸린다
+        //    고맙다는 말이 하나라도 있으면 걸린다 — 곁들이는 말이 고맙다는 말 뒤에 와도("고마워, 정말!") 반응의 내용이 없기는 같다 (Copilot 리뷰)
+        // ③' 플레이어를 부르는 말(호칭 '발굴자'·닉네임)도 이름처럼 뺀다 — 부르는 말일 뿐 반응의 내용이 아니다 (Copilot 리뷰: "보리라는 이름, 고마워, 발굴자!")
         // ④ 이름 아닌 말의 띄어쓰기에 기대지 않는다 — 낱말 안에서도 곁들이는 말과 고맙다는 말이 붙어 있으면 나눠 본다("이름지어줘서"·"정말고마워").
         //    작은 모델은 띄어쓰기를 자주 빼먹어, 띄어 쓴 꼴만 알면 띄어쓰기를 뺀 같은 말("보리, 이름지어줘서 정말 고마워!")을 놓쳤다 (CodeRabbit 리뷰).
         //    이름의 경계는 ②의 낱말 단위 그대로라 이름 뒤 조사가 '이름'의 '이'를 먹지 않는다
         private static readonly Regex NameCaseParticle = new Regex(
                 "^(?:이|가|은|는|을|를|과|와|의|에|에게|한테|께|에서|으로|로|이랑|랑|하고|처럼|같이|보다|까지|부터|도|만|이라는|라는|이란|란|이라고|라고)?(?:도|는|만)?$",
                 RegexOptions.CultureInvariant);
-        private const string ThanksFiller = "(?:" + Modifiers + "|와|오|아|우와|와아"
+        // ③의 곁들이는 말 한 마디. 다른 마디를 이어 붙인 꼴('와아' = '와'+'아')은 따로 두지 않는다 — 마디는 띄어쓰기 없이도 이어 읽는다(OnlyThanks)
+        private const string ThanksFiller = "(?:" + Modifiers + "|와|오|아|우와"
                 + "|호호|히힛|히히|헤헤|킁킁|끼끼|어흠|아이고|후훗|야호|앗|어머|흐흥"
                 + "|이름(?:을|도|으로)?|(?:지어|돌려|되돌려) ?(?:줘서|주어서|준 ?것|준 ?거|준))";
-        // 고맙다는 말: '고마운/감사한 마음(을) 전할게'처럼 이어지는 말까지 한 덩어리로, 아니면 그 줄기로 시작하는 한 낱말(끝은 네 글자까지 — 띄어 쓰지 않은 "고마워정말좋아"를 삼키지 않게)
-        private const string ThanksWord = "(?:(?:고마운|감사한) ?마음(?:을|이)?(?: ?(?:전할게|담아|가득해|이야|뿐이야))?|(?:고마|고맙|감사)[가-힣]{0,4})(?= |$)";
-        private static readonly Regex ThanksOnlyCore = new Regex("^(?:(?:" + ThanksFiller + " ?)*" + ThanksWord + " ?)+$", RegexOptions.CultureInvariant);
+        // 고맙다는 말: '고마운/감사한 마음(을) 전할게'처럼 이어지는 말까지 한 덩어리로, 아니면 그 줄기로 시작하는 한 낱말(끝은 네 글자까지 — 띄어 쓰지 않은 "고마워정말좋아"를 삼키지 않게).
+        // 낱말 끝(띄어쓰기·글 끝)에서만 끝난다
+        private const string ThanksWord = "(?:(?:고마운|감사한) ?마음(?:을|이)?(?: ?(?:전할게|담아|가득해|이야|뿐이야))?|(?:고마|고맙|감사)[가-힣]{0,4})";
+        private static readonly Regex FillerPiece = new Regex("^" + ThanksFiller + "$", RegexOptions.CultureInvariant);
+        private static readonly Regex ThanksPiece = new Regex("^" + ThanksWord + "$", RegexOptions.CultureInvariant);
+        // 마디 하나의 최대 글자 수 (띄어쓰기 포함). 위 두 꼴의 가장 긴 것('감사한 마음을 뿐이야' 12자)보다 넉넉하게
+        private const int MaxPieceChars = 20;
         private const string WordQuotes = "\"'‘’“”「」『』《》〈〉()";
+
+        // 고마워뿐을 볼 때 플레이어를 부르는 말(호칭)을 잠시 바꿔 두는 낱말. 대사에 나올 일이 없는 드문 낱말이다(자리 표시와 다르다)
+        private const string AddressMark = "누리벗";
+        // 호칭 뒤에 붙어도 부르는 말일 뿐인 끝: 부르는 말(아·야·님). 격조사·인용 조사는 이름과 같다(NameCaseParticle)
+        private static readonly Regex AddressVocative = new Regex("^(?:님)?(?:아|야)?$", RegexOptions.CultureInvariant);
 
         /// <summary>
         /// 이름을 빼면 고맙다는 말뿐인 대사면 그 대사 (없으면 null). maskedLine 은 받은 이름을 자리 표시로 가린 대사다.
-        /// nameMasked: 자리 표시가 가린 이름인지 (<see cref="SaysName"/>) — 아니면 '도래솔'도 모델이 쓴 낱말이라 빼지 않는다.
+        /// 요청에서 가린 이름이 있는지(<see cref="NameMasked"/>)와 플레이어를 부르는 말(<see cref="AddressWords"/>)을 읽는다 — 부르는 말은 이름처럼 반응의 내용이 아니다.
+        /// "보리라는 이름, 고마워, 발굴자!"는 '발굴자'가 남아 고마워뿐으로 보이지 않았다 (Copilot 리뷰).
+        /// </summary>
+        public static string ThanksOnlyIn(string maskedLine, ReactionRequest request)
+        {
+            return ThanksOnlyIn(maskedLine, NameMasked(request), AddressWords(request));
+        }
+
+        /// <summary>
+        /// 요청 없이 본다 (견본·시험). nameMasked: 자리 표시가 가린 이름인지 (<see cref="SaysName"/>) — 아니면 '도래솔'도 모델이 쓴 낱말이라 빼지 않는다.
+        /// 부르는 말은 친밀하지 않은 상대의 호칭('발굴자')만 안다 — 견본의 호칭 칸은 그것으로 채운다(<see cref="NpcLineSlots.FillNeutral"/>).
         /// </summary>
         public static string ThanksOnlyIn(string maskedLine, bool nameMasked)
+        {
+            return ThanksOnlyIn(maskedLine, nameMasked, new[] { NpcAddress.Stranger });
+        }
+
+        // 요청의 플레이어를 부르는 말: 친밀하지 않은 상대의 호칭과 닉네임 (어느 쪽으로 불렀든 부르는 말이다 — 호칭이 맞는지는 다른 검사가 본다)
+        private static string[] AddressWords(ReactionRequest request)
+        {
+            string nickname = request == null ? null : Clean(request.Nickname);
+            return nickname == null ? new[] { NpcAddress.Stranger } : new[] { NpcAddress.Stranger, nickname };
+        }
+
+        private static string ThanksOnlyIn(string maskedLine, bool nameMasked, string[] addresses)
         {
             if (string.IsNullOrEmpty(maskedLine))
             {
                 return null;
             }
+            // 부르는 말은 글자로 찾아 바꿔 둔다 — 닉네임에 한글이 아닌 글자가 들면 낱말로 나눈 뒤에는 찾지 못한다. 긴 것부터 (닉네임이 '발굴자'를 품을 수 있다)
+            string text = maskedLine;
+            var sorted = new List<string>(addresses);
+            sorted.Sort((a, b) => b.Length.CompareTo(a.Length));
+            foreach (string address in sorted)
+            {
+                if (!string.IsNullOrEmpty(address))
+                {
+                    text = text.Replace(address, AddressMark);
+                }
+            }
             var words = new List<string>();
             var word = new System.Text.StringBuilder();
-            foreach (char c in maskedLine + " ")
+            foreach (char c in text + " ")
             {
                 if (IsHangul(c))
                 {
@@ -435,6 +479,15 @@ namespace Jamkkaebi.Npc
                 {
                     string w = word.ToString();
                     word.Length = 0;
+                    if (w.StartsWith(AddressMark, StringComparison.Ordinal))
+                    {
+                        string rest = w.Substring(AddressMark.Length);
+                        if (AddressVocative.IsMatch(rest) || NameCaseParticle.IsMatch(rest))
+                        {
+                            continue; // 부르는 말뿐인 낱말 ("발굴자", "도윤아", "발굴자에게")
+                        }
+                    }
+                    w = w.Replace(AddressMark, "");
                     if (!nameMasked)
                     {
                         words.Add(w);
@@ -448,7 +501,46 @@ namespace Jamkkaebi.Npc
                 }
             }
             words.RemoveAll(w => w.Length == 0);
-            return words.Count > 0 && ThanksOnlyCore.IsMatch(string.Join(" ", words.ToArray())) ? maskedLine.Trim() : null;
+            return words.Count > 0 && OnlyThanks(string.Join(" ", words.ToArray())) ? maskedLine.Trim() : null;
+        }
+
+        /// <summary>
+        /// 낱말들(띄어쓰기로 이은 글)이 곁들이는 말과 고맙다는 말로만 되어 있고 고맙다는 말이 하나 이상인지 — 차례는 상관없다("고마워, 정말!"도 고마워뿐이다, Copilot 리뷰).
+        /// <para>정규식 하나로 '(곁들이는 말)* 고맙다는 말'을 보면, 같은 글을 마디로 나누는 길이 여럿일 때('와아' = '와아'·'와'+'아') 맞지 않는 글에서 그 길을 모두 되짚어
+        /// 글 길이에 지수로 늘었다 — 모델이 낸 "와아와아…"가 보관함 잠금을 쥔 채 멈췄다 (Copilot 리뷰). 그래서 자리마다 닿을 수 있는지만 적어 가며 한 번 훑는다:
+        /// 나누는 길이 몇이든 한 자리는 한 번만 보므로 글 길이 × 마디 길이(<see cref="MaxPieceChars"/>)를 넘지 않는다. 낱말 목록이 늘어도 그대로다.</para>
+        /// </summary>
+        private static bool OnlyThanks(string text)
+        {
+            int n = text.Length;
+            // reach[i]: text[0..i) 를 마디로 다 나눌 수 있는지 — 1 이면 고맙다는 말 없이, 2 면 고맙다는 말을 지나
+            var reach = new int[n + 1];
+            reach[0] = 1;
+            for (int i = 0; i < n; i++)
+            {
+                if (reach[i] == 0)
+                {
+                    continue;
+                }
+                if (text[i] == ' ')
+                {
+                    reach[i + 1] |= reach[i]; // 마디 사이의 띄어쓰기
+                    continue;
+                }
+                for (int end = i + 1; end <= n && end - i <= MaxPieceChars; end++)
+                {
+                    string piece = text.Substring(i, end - i);
+                    if (FillerPiece.IsMatch(piece))
+                    {
+                        reach[end] |= reach[i];
+                    }
+                    if ((end == n || text[end] == ' ') && ThanksPiece.IsMatch(piece))
+                    {
+                        reach[end] |= 2;
+                    }
+                }
+            }
+            return (reach[n] & 2) != 0;
         }
 
         /// <summary>
@@ -457,7 +549,7 @@ namespace Jamkkaebi.Npc
         /// </summary>
         public static bool NotReacting(string maskedLine, ReactionRequest request)
         {
-            return IsNaming(request) && (ThanksOnlyIn(maskedLine, NameMasked(request)) != null || MissingNameIn(maskedLine, request) != null);
+            return IsNaming(request) && (ThanksOnlyIn(maskedLine, request) != null || MissingNameIn(maskedLine, request) != null);
         }
 
         /// <summary>
@@ -465,7 +557,8 @@ namespace Jamkkaebi.Npc
         /// 버려야 할 지난 대사가 남아 새 대사를 겹친다고 막지 않게 버리고 (Copilot 리뷰), 다른 이름에는 쓸 수 있는 견본은 두어야 한다.
         /// <para>요청의 이름을 받지 않는다 — 판정이 이름 값에 달리면 '모든 요청'에 대한 답이 아니다. 이름 '날개'를 채운 "내 날개가 마음에 들어!"는 닮은 것('내 날개')이라
         /// 가리지 않아 받은 이름이 없다고 보지만, 같은 견본에 '날개별'을 채우면 이름을 말한다 — 채운 글로 가르면 '날개별'에게 쓸 견본까지 버렸다 (CodeRabbit 리뷰).</para>
-        /// <para>neutralLine: 견본의 이름 칸을 자리 표시로 채운 글. withNameSlot: 견본에 이름 칸이 있는지 — 이름은 견본의 칸으로 알고 글에서 찾지 않는다.
+        /// <para>neutralLine: 견본의 칸을 모두 정해 둔 값으로 채운 글(<see cref="NpcLineSlots.FillNeutral"/> — 이름 칸은 자리 표시, 호칭 칸은 '발굴자'). 판정이 견본의 글에만 달려
+        /// 어느 요청이 물어도 같다. withNameSlot: 견본에 이름 칸이 있는지 — 이름은 견본의 칸으로 알고 글에서 찾지 않는다.
         /// 이름 칸이 있으면 어떤 이름이든 그 이름을 말하므로 고마워뿐일 때만 걸린다. 없으면(칸 없는 지난 대사) 고마워뿐이거나 '이름'이라는 말도 없을 때 걸린다 —
         /// '이름'만 말한 대사는 부를 수 없는 이름(이름 칸이 없어 같은 열쇠다)에는 맞는 말이다.</para>
         /// </summary>
