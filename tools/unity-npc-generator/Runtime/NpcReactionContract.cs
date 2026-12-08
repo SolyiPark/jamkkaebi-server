@@ -438,6 +438,17 @@ namespace Jamkkaebi.Npc
         /// </summary>
         public bool Background { get; set; }
 
+        /// <summary>
+        /// 최근 대사만 바꾼 사본 (나머지 값은 모두 그대로 — 속성을 하나씩 옮겨 적지 않고 통째로 복사해, 값이 늘어도 빠지지 않는다).
+        /// 다른 목록은 함께 쓴다 — 읽기만 하는 데 쓴다 (미리 만들기가 같은 꼴의 변형들을 하나로 묶을 때, NpcRequestManager).
+        /// </summary>
+        internal ReactionRequest WithRecentLines(List<string> recentLines)
+        {
+            var copy = (ReactionRequest)MemberwiseClone();
+            copy.RecentLines = recentLines;
+            return copy;
+        }
+
         /// <summary>키에 맞는 사실의 값. 없으면 null.</summary>
         public string FindFact(string key)
         {
