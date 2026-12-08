@@ -297,7 +297,9 @@ namespace Jamkkaebi.Npc
         /// 대사 속 이름을 자리 표시(<see cref="Placeholder"/>)로 가린 글. 이름은 사용자가 지은 것이라 대사를 보는 검사에 넣지 않는다 — 이름 밖의 모델의 말은 그대로 본다.
         /// 이름이 없으면(null·빈 글) 그대로.
         /// <para>echoThing: 닮음 거리의 닮은 것(사실 name_echo). 있으면 나의 것을 가리키는 말("내 날개")은 이름이 아니라 그 것이라 가리지 않는다 — 이름이 닮은 것과
-        /// 같으면('날개') "날개, 내 날개랑 닮아서 좋아!"의 둘째 '날개'까지 가려 "내 도래솔랑"을 남처럼 쓴 이름으로 보았다 (Copilot 리뷰).</para>
+        /// 같으면('날개') "날개, 내 날개랑 닮아서 좋아!"의 둘째 '날개'까지 가려 "내 도래솔랑"을 남처럼 쓴 이름으로 보았다 (Copilot 리뷰).
+        /// '내 …'를 건너뛰는 것은 이름이 닮은 것 안에 들어 있을 때('날개'·'날개'·'구름'·'구름 무늬')뿐이다 — 그때만 '내 이름'이 그 것을 가리킬 수 있다.
+        /// 이름이 닮은 것보다 길면('날개별'·'날개') "내 날개별이 마음에 들어!"의 '날개별'은 이름이다. 건너뛰면 이름이 있는데도 받은 이름이 없다(NameMissing)고 걸렀다 (CodeRabbit 리뷰).</para>
         /// </summary>
         public static string Masked(string line, string name, string echoThing = null)
         {
@@ -306,7 +308,8 @@ namespace Jamkkaebi.Npc
             {
                 return line;
             }
-            if (Clean(echoThing) == null)
+            string thing = Clean(echoThing);
+            if (thing == null || !thing.Replace(" ", "").Contains(clean.Replace(" ", "")))
             {
                 return line.Replace(clean, Placeholder);
             }
@@ -365,10 +368,13 @@ namespace Jamkkaebi.Npc
 
         // 이름을 빼면 고맙다는 말뿐인 꼴 ("몽실이, 고마워!", "예쁜 이름 지어 줘서 정말 고마워") — 관리 감사("정성껏 닦아 줘서 고마워")와 같은 꼴이다.
         // 이름 뒤의 조사('몽실이라는')·꾸밈말·감탄사·'이름 지어 줘서'를 걷어 내고 고맙다는 말만 남으면 걸린다. "몽실이라니, 신나!"·"이제 내 이름은 몽실이야, 고마워"는 통과
-        private static readonly Regex NameParticle = new Regex(Placeholder + "(?:이라는|라는|이란|란|을|를|이|가|은|는|도)?", RegexOptions.CultureInvariant);
+        // 이름을 감싼 닫는 따옴표 뒤의 조사도 걷는다 ("'몽실이'라는 이름 지어 줘서 고마워!" — 따옴표에 막혀 '라는'이 남아 고마워뿐으로 보지 못했다, CodeRabbit 리뷰).
+        // 따옴표·닫는 괄호만 건너뛴다 — 쉼표·느낌표까지 건너뛰면 "몽실이! 이름 지어 줘서 고마워"의 '이름'의 '이'를 조사로 먹어 고마워뿐을 놓친다
+        private static readonly Regex NameParticle = new Regex(Placeholder + "[\"'’”」』》〉)]*(?:이라는|라는|이란|란|을|를|이|가|은|는|도)?", RegexOptions.CultureInvariant);
+        // 되돌림의 "원래 이름으로 돌려줘서 고마워"도 고맙다는 말뿐이다 — 되돌린 일에 고마워할 뿐 원래 이름에 대한 마음이 없다 (CodeRabbit 리뷰. 할 일에서 뺀 '돌려 줘서 고마운 마음'과 같은 꼴)
         private static readonly Regex ThanksOnlyCore = new Regex(
-                "^(?:(?:정말|진짜|너무|참|많이|무척|와|오|아|우와|와아|이제|벌써|예쁜|멋진|좋은|고운|근사한|새|이|그|호호|히힛|히히|헤헤|킁킁|끼끼|어흠|아이고|후훗|야호|앗|어머|흐흥)*"
-                + "(?:이름(?:을|도)?)?(?:지어(?:줘서|주어서|준것|준거|준))?(?:정말|진짜|너무|참|많이|무척)*"
+                "^(?:(?:정말|진짜|너무|참|많이|무척|와|오|아|우와|와아|이제|벌써|예쁜|멋진|좋은|고운|근사한|새|원래|다시|이|그|호호|히힛|히히|헤헤|킁킁|끼끼|어흠|아이고|후훗|야호|앗|어머|흐흥)*"
+                + "(?:이름(?:을|도|으로)?)?(?:(?:지어|돌려|되돌려)(?:줘서|주어서|준것|준거|준))?(?:정말|진짜|너무|참|많이|무척)*"
                 + "(?:고마워|고마와|고맙다|고맙네|고마운걸|고맙습니다|고마운마음(?:을|이)?(?:전할게|담아|가득해|이야|뿐이야)?)(?:요)?)+$", RegexOptions.CultureInvariant);
 
         /// <summary>이름을 빼면 고맙다는 말뿐인 대사면 그 대사 (없으면 null). maskedLine 은 받은 이름을 자리 표시로 가린 대사다.</summary>
@@ -388,6 +394,43 @@ namespace Jamkkaebi.Npc
                 }
             }
             return hangul.Length > 0 && ThanksOnlyCore.IsMatch(hangul.ToString()) ? maskedLine.Trim() : null;
+        }
+
+        /// <summary>
+        /// 이름 짓기 대사를 한 문장으로 줄일 때 남길 문장. kept 는 한 문장 줄이기(<see cref="NpcLineChecks.KeepOneSentence"/>)가 고른 것이다 — 그것은 고마움이 든 문장을 남겨
+        /// "구름이, 소리가 참 좋아! 이름 지어 줘서 고마워!"에서 둘째 문장을 골랐고, 그 문장은 받은 이름이 없어(NameMissing) 첫 문장까지 버려졌다 (CodeRabbit 리뷰).
+        /// kept 가 이름을 지어 준 일에 반응한 말(<see cref="MissingNameIn"/>·<see cref="ThanksOnlyIn"/>을 통과)이면 그대로, 아니면 앞에서부터 처음 반응한 문장
+        /// (짧으면 한 문장 줄이기처럼 이웃 문장과 함께), 그런 문장이 없으면 kept. line·kept 는 받은 이름을 자리 표시로 가린 대사다. 이름 짓기가 아니면 kept.
+        /// </summary>
+        public static string KeepReactingSentence(string line, string kept, ReactionRequest request)
+        {
+            if (!IsNaming(request) || string.IsNullOrEmpty(line) || ReactsToName(kept, request))
+            {
+                return kept;
+            }
+            List<string> sentences = NpcLineChecks.Sentences(line);
+            if (sentences.Count <= 1)
+            {
+                return kept;
+            }
+            for (int i = 0; i < sentences.Count; i++)
+            {
+                string candidate = sentences[i];
+                if (NpcLineChecks.Core(candidate).Length < 5)
+                {
+                    candidate = i > 0 ? sentences[i - 1] + " " + candidate : candidate + " " + sentences[1];
+                }
+                if (ReactsToName(candidate, request))
+                {
+                    return candidate;
+                }
+            }
+            return kept;
+        }
+
+        private static bool ReactsToName(string maskedLine, ReactionRequest request)
+        {
+            return !string.IsNullOrEmpty(maskedLine) && MissingNameIn(maskedLine, request) == null && ThanksOnlyIn(maskedLine) == null;
         }
 
         /// <summary>이름 짓기 대사가 상황을 잘못 읽은 곳(이미 불러 준 것처럼 말함 · 할 일 문장을 옮김). 없으면 null. 기본 대사도 이 검사를 지킨다(Verify).</summary>

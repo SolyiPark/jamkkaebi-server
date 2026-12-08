@@ -1097,12 +1097,14 @@ namespace Jamkkaebi.Npc
         // 고르는 차례 (2026-12-08):
         //  1) 보관함이 비어 요청이 빗나간 상황(UrgentSeq) — 가장 최근에 빗나간 것. 플레이어가 지금 보는 도깨비의 비어 있는 상황이다
         //  2) 보관한 대사가 가장 적은 상황 — 모든 상황에 1개 → 2개 → … 로 넓게 채운다. 예전에는 한 상황을 목표 수까지 다 채운 뒤에야 다음 상황으로 넘어가,
-        //     로딩이 짧으면 앞 상황만 차고 나머지('안부 묻기' 등)는 비었다
+        //     로딩이 짧으면 앞 상황만 차고 나머지('안부 묻기' 등)는 비었다. 수는 그 요청이 꺼내 쓸 수 있는 것만 센다(UsableCount — 작업이 끝났는지 보는 것과 같다).
+        //     보관된 수를 그대로 세면, 지금 규칙에 걸리는 지난 견본 3개가 남은 이름 짓기 열쇠(쓸 수 있는 것 0)를 쓸 수 있는 것 1개인 열쇠보다 늦게 만들었다 (CodeRabbit 리뷰)
         //  3) 같은 수면 모델이 시스템 메시지를 읽어 둔 도깨비 — 도깨비를 바꾸면 시스템 메시지를 다시 읽는다 (PrefetchSwitchIdleDelay 참고)
         //  4) 선택지 차례 (InputRank: 이름 짓기 > 탭 인사·안부 > 손님 관람 > 정화), 5) 넣은 차례
         // 단, 고른 것이 다른 도깨비로 넘어가는 작업인데 아직 넘어가면 안 되는 때(PrefetchSwitchIdleDelay)이고 지금 도깨비의 작업이 있으면 그것을 먼저 만든다 —
         // 쉬는 동안 손 놓고 기다리지 않게 (예전처럼 지금 도깨비의 작업을 이어 만든다)
-        private PrefetchJob NextJob()
+        // stocked: 잠금 밖에서 센 작업마다의 쓸 수 있는 대사 수 (StockOf). 그 뒤에 줄에 들어온 작업은 여기서 센다
+        private PrefetchJob NextJob(Dictionary<PrefetchJob, int> stocked)
         {
             if (prefetchJobs.Count == 0)
             {
@@ -1110,10 +1112,12 @@ namespace Jamkkaebi.Npc
             }
             PrefetchJob best = null;
             PrefetchJob bestSame = null;
-            var stocked = new Dictionary<PrefetchJob, int>();
             foreach (PrefetchJob job in prefetchJobs)
             {
-                stocked[job] = Cache.CountForKey(job.Key);
+                if (!stocked.ContainsKey(job))
+                {
+                    stocked[job] = UsableCount(job);
+                }
             }
             foreach (PrefetchJob job in prefetchJobs)
             {
@@ -1131,6 +1135,23 @@ namespace Jamkkaebi.Npc
                 return bestSame;
             }
             return best;
+        }
+
+        // 줄의 작업마다 쓸 수 있는 대사 수 (NextJob 의 차례 2). 잠금 밖에서 센다 — 세기는 남은 대사를 지금 규칙으로 다시 검사해(UsableCount) 잠금 안에서 하면
+        // 그동안 요청이 기다린다. 줄은 잠금 안에서 베낀다
+        private Dictionary<PrefetchJob, int> StockOf()
+        {
+            List<PrefetchJob> jobs;
+            lock (gate)
+            {
+                jobs = new List<PrefetchJob>(prefetchJobs);
+            }
+            var stocked = new Dictionary<PrefetchJob, int>();
+            foreach (PrefetchJob job in jobs)
+            {
+                stocked[job] = UsableCount(job);
+            }
+            return stocked;
         }
 
         // gate 안에서 부른다. a 를 b 보다 먼저 만드는지 (NextJob 의 차례 1~4. 같으면 false — 넣은 차례대로 앞의 것이 남는다)
@@ -1487,9 +1508,10 @@ namespace Jamkkaebi.Npc
                 {
                     // 기다리는 동안에도 다시 고른다 — 그 사이 플레이어가 다른 도깨비를 확대하면 그 도깨비의 작업이 먼저다 (NextJob)
                     PrefetchJob job;
+                    Dictionary<PrefetchJob, int> stocked = StockOf();
                     lock (gate)
                     {
-                        job = NextJob();
+                        job = NextJob(stocked);
                         if (job == null)
                         {
                             prefetchRunning = false;
@@ -1651,12 +1673,14 @@ namespace Jamkkaebi.Npc
                             prefetchGenerating = false;
                             preempted = prefetchPreempted;
                             prefetchPreempted = false;
-                            if (result.FailReason != FailReason.Cancelled)
+                            // 모델이 답을 낸 생성(통과·검사 실패)만 잰다 — 그 자리 생성(RecordLiveAttempt)과 같은 기준. 모델에 닿지 않고 끝난 실패(페르소나 없는 도깨비의
+                            // Unsupported·오류)는 0ms 남짓이라 남기면 느린 기기의 중앙값이 내려가 LiveTooSlow 가 풀렸다 ([12000×5] → [12000,12000,0,0,0], CodeRabbit 리뷰)
+                            if (result.IsSuccess || result.FailReason == FailReason.InvalidOutput)
                             {
                                 RecordPrefetchDuration(generating.ElapsedMilliseconds); // 끝까지 돈 생성만 (AdaptiveIdleDelay)
                                 RecordGenerationLocked(generating.ElapsedMilliseconds); // 기기가 느린지 (LiveTooSlow)
                             }
-                            else if (!preempted && generating.ElapsedMilliseconds >= Millis(PrefetchTimeout) * UnfinishedBudgetShare)
+                            else if (result.FailReason == FailReason.Cancelled && !preempted && generating.ElapsedMilliseconds >= Millis(PrefetchTimeout) * UnfinishedBudgetShare)
                             {
                                 RecordGenerationLocked(UnfinishedSample); // PrefetchTimeout 안에 끝내지 못했다
                             }

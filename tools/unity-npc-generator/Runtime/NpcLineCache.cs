@@ -22,6 +22,10 @@ namespace Jamkkaebi.Npc
             public ReactionResult Result;
             public DateTime At;
             public bool FromStore;   // 파일에서 읽어 넣은 대사 (ImportTemplates)
+            // 세기(UsableTemplateCount)가 다시 검사(Recheck)를 통과시킨 것: 어떤 요청·칸 채운 글로 봤는지와 그 결과. 로딩 화면이 0.5초마다, 일꾼이 작업을 고를 때마다 세므로
+            // 같은 것을 다시 검사하지 않는다. 걸린 것은 버리므로 남기지 않는다. 꺼내기(TryTakeTemplate)는 늘 다시 검사한다
+            public string RecheckedFor;
+            public ReactionResult Rechecked;
         }
 
         private int takenFromStore;
@@ -61,7 +65,21 @@ namespace Jamkkaebi.Npc
         /// 칸을 채운 대사를 꺼내기 전에 한 번 더 보는 검사. null 이면 보지 않는다. 걸러야 하면 null, 쓸 수 있으면 (다듬어진) 결과를 돌려준다.
         /// NpcRequestManager 가 SLM 생성기의 출력 검사기로 채운다 — 파일에 오래 남은 대사는 그 뒤에 바뀐 규칙(금칙어 등)을 모르고 만들어졌을 수 있다.
         /// </summary>
-        public Func<ReactionRequest, ReactionResult, ReactionResult> Recheck { get; set; }
+        public Func<ReactionRequest, ReactionResult, ReactionResult> Recheck
+        {
+            get { return recheck; }
+            set
+            {
+                lock (gate)
+                {
+                    recheck = value;
+                    recheckVersion++; // 세기가 남긴 다시 검사 결과(Entry.Rechecked)는 이전 검사기의 것이다
+                }
+            }
+        }
+
+        private Func<ReactionRequest, ReactionResult, ReactionResult> recheck;
+        private int recheckVersion;
 
         /// <summary>지금 시각. 시험에서 바꿔 쓴다.</summary>
         public Func<DateTime> Now { get; set; }
@@ -286,46 +304,16 @@ namespace Jamkkaebi.Npc
                 List<Entry> live = Live(key);
                 for (int i = 0; i < live.Count; i++)
                 {
-                    ReactionResult stored = live[i].Result;
-                    string filled = FilledIfUsable(stored, request, actual, maxLength);
-                    if (filled == null)
+                    bool discard;
+                    ReactionResult taken = Takeable(live[i], request, actual, maxLength, recent, false, out discard);
+                    if (taken == null)
                     {
-                        continue; // 이 요청에는 못 쓰는 대사 — 다른 요청을 위해 둔다
-                    }
-                    if (PromptAssembler.FindRepeat(filled, recent).HasValue)
-                    {
-                        live.RemoveAt(i);
-                        i--;
-                        continue;
-                    }
-                    string names = NpcLineSlots.SlotNames(stored.Line);
-                    ReactionResult taken = ReactionResult.Success(stored.RequestId, stored.ActionId, stored.TargetId, filled, stored.Source,
-                            names.Length > 0 ? "칸 채움: " + names : stored.Note);
-                    if (Recheck != null)
-                    {
-                        ReactionResult rechecked = Recheck(request, taken);
-                        if (rechecked == null)
-                        {
-                            // 지금 규칙에 걸리는 대사 — 다른 요청에도 걸릴 수 있어 버린다 (쓴 만큼 다시 만들기가 새로 채운다)
-                            live.RemoveAt(i);
-                            i--;
-                            continue;
-                        }
-                        taken = ReactionResult.Success(stored.RequestId, rechecked.ActionId, rechecked.TargetId, rechecked.Line, stored.Source, taken.Note);
-                        // 다시 검사가 대사를 바꿨으면(다듬기·앞 문장) 바뀐 최종 대사로 최근 대사와 한 번 더 견준다 (CodeRabbit 리뷰)
-                        if (taken.Line != filled && PromptAssembler.FindRepeat(taken.Line, recent).HasValue)
+                        if (discard)
                         {
                             live.RemoveAt(i);
                             i--;
-                            continue;
                         }
-                    }
-                    if (MissingCareAsk(request, taken))
-                    {
-                        // 정화 부탁으로 나갈 대사인데 부탁이 없다 — 다시 검사(Recheck)가 없는 관리자(SLM 없음)에서도 버린다
-                        live.RemoveAt(i);
-                        i--;
-                        continue;
+                        continue; // 버리지 않은 것은 이 요청에는 못 쓰는 대사 — 다른 요청을 위해 둔다
                     }
                     if (live[i].FromStore)
                     {
@@ -338,8 +326,63 @@ namespace Jamkkaebi.Npc
             }
         }
 
+        // 잠금 안에서 부른다. 그 대사를 이 요청에 꺼내면 띄울 결과 (칸을 채우고 지금 규칙으로 다시 검사한 것), 못 꺼내면 null.
+        // 꺼내기(TryTakeTemplate)와 세기(UsableTemplateCount)가 같은 기준을 쓴다 — 세기가 다시 검사·그 뒤의 겹침·부탁 없음을 보지 않아, 꺼낼 때 버릴 대사
+        // (파일에 남은 "화면 너머로 닦아 줘서 고마워!")를 세어 로딩 화면이 '다 참'(AllReady)으로 끝났는데 다음 요청은 빗나갔다 (CodeRabbit 리뷰).
+        // discard: 다른 요청에도 못 쓰는 대사라 버려야 하는지 (최근 대사와 겹침 · 지금 규칙에 걸림 · 부탁 없음). false 면 이 요청에만 못 쓰는 것(길이·호칭 등) — 둔다.
+        // memo: 다시 검사가 통과시킨 결과를 그 대사에 남겨 같은 요청·글이면 다시 검사하지 않는다 (세기만 — 자주 센다)
+        private ReactionResult Takeable(Entry entry, ReactionRequest request, SlotValues actual, int maxLength, IEnumerable<string> recent, bool memo, out bool discard)
+        {
+            discard = false;
+            ReactionResult stored = entry.Result;
+            string filled = FilledIfUsable(stored, request, actual, maxLength);
+            if (filled == null)
+            {
+                return null;
+            }
+            if (PromptAssembler.FindRepeat(filled, recent).HasValue)
+            {
+                discard = true;
+                return null;
+            }
+            string names = NpcLineSlots.SlotNames(stored.Line);
+            ReactionResult taken = ReactionResult.Success(stored.RequestId, stored.ActionId, stored.TargetId, filled, stored.Source,
+                    names.Length > 0 ? "칸 채움: " + names : stored.Note);
+            if (recheck != null)
+            {
+                string memoKey = memo ? recheckVersion + "\n" + KeyOf(request) + "\n" + filled : null;
+                ReactionResult rechecked = memo && entry.RecheckedFor == memoKey ? entry.Rechecked : recheck(request, taken);
+                if (rechecked == null)
+                {
+                    // 지금 규칙에 걸리는 대사 — 다른 요청에도 걸릴 수 있어 버린다 (쓴 만큼 다시 만들기가 새로 채운다)
+                    discard = true;
+                    return null;
+                }
+                if (memo)
+                {
+                    entry.RecheckedFor = memoKey;
+                    entry.Rechecked = rechecked;
+                }
+                taken = ReactionResult.Success(stored.RequestId, rechecked.ActionId, rechecked.TargetId, rechecked.Line, stored.Source, taken.Note);
+                // 다시 검사가 대사를 바꿨으면(다듬기·앞 문장) 바뀐 최종 대사로 최근 대사와 한 번 더 견준다 (CodeRabbit 리뷰)
+                if (taken.Line != filled && PromptAssembler.FindRepeat(taken.Line, recent).HasValue)
+                {
+                    discard = true;
+                    return null;
+                }
+            }
+            if (MissingCareAsk(request, taken))
+            {
+                // 정화 부탁으로 나갈 대사인데 부탁이 없다 — 다시 검사(Recheck)가 없는 관리자(SLM 없음)에서도 버린다
+                discard = true;
+                return null;
+            }
+            return taken;
+        }
+
         /// <summary>
-        /// 그 상황의 칸 있는 대사 중 <b>이 요청이 쓸 수 있는</b> 수 (칸을 채운 뒤 길이·시간대·호칭·방문 기록이 맞는 것). 쓴 만큼 다시 만들기가 이것으로 모자란 수를 센다 —
+        /// 그 상황의 칸 있는 대사 중 <b>이 요청이 쓸 수 있는</b> 수 — 꺼내기(TryTakeTemplate)와 같은 기준: 칸을 채운 뒤 길이·시간대·호칭·방문 기록이 맞고, 지금 규칙의
+        /// 다시 검사(Recheck)·그 뒤의 겹침·부탁 없음에 걸리지 않는 것. 걸려 꺼낼 때 버릴 대사는 여기서도 버린다(꺼내지는 않는다). 쓴 만큼 다시 만들기가 이것으로 모자란 수를 센다 —
         /// 긴 닉네임을 넣으면 길이를 넘는 대사만 남았을 때 "보관함이 찼다"고 보고 만들지 않던 것을 막는다 (CodeRabbit 리뷰).
         /// </summary>
         public int UsableTemplateCount(ReactionRequest request, int maxLength)
@@ -365,18 +408,17 @@ namespace Jamkkaebi.Npc
                 List<Entry> live = Live(TemplateKeyOf(request));
                 for (int i = 0; i < live.Count; i++)
                 {
-                    string filled = FilledIfUsable(live[i].Result, request, actual, maxLength);
-                    if (filled == null)
+                    bool discard;
+                    if (Takeable(live[i], request, actual, maxLength, recent, true, out discard) != null)
                     {
-                        continue; // 이 요청에는 못 쓰지만 다른 요청(짧은 닉네임 등)은 쓸 수 있어 둔다
+                        usable++;
                     }
-                    if (recent != null && PromptAssembler.FindRepeat(filled, recent).HasValue)
+                    else if (discard)
                     {
-                        live.RemoveAt(i);
+                        live.RemoveAt(i); // 꺼낼 때 어차피 버릴 대사
                         i--;
-                        continue;
                     }
-                    usable++;
+                    // 버리지 않은 것은 이 요청에는 못 쓰지만 다른 요청(짧은 닉네임 등)은 쓸 수 있어 둔다
                 }
                 return usable;
             }
@@ -615,15 +657,6 @@ namespace Jamkkaebi.Npc
             lock (gate)
             {
                 entries.Clear();
-            }
-        }
-
-        /// <summary>그 열쇠(KeyOf·TemplateKeyOf)로 보관된 대사 수 (지난 것은 버린 뒤). 요청 관리자가 다음에 만들 상황을 고를 때 쓴다 — 열쇠를 다시 만들지 않게.</summary>
-        internal int CountForKey(string key)
-        {
-            lock (gate)
-            {
-                return key != null ? Live(key).Count : 0;
             }
         }
 

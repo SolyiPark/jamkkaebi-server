@@ -108,6 +108,7 @@ public static class Program
         CheckNamingCodeRabbit(forbidden, personas);
         CheckNamingCopilot(forbidden, personas);
         CheckNamingReactsToName(forbidden, personas, actions, lines);
+        CheckReview1209(forbidden, personas, actions, lines);
         CheckAwaken(forbidden, personas, actions, lines);
         CheckPersonaStarters(forbidden, personas, lines, expectedPath);
         CheckSelfEmotion(forbidden, personas, actions, expectedPath);
@@ -138,9 +139,13 @@ public static class Program
         }
         else if (args.Length > 3 && args[3] == "--live-name")
         {
+            // 주소·모델은 '--' 로 시작하지 않는 앞의 두 값, 선택(--format·--no-prefetch·--react-only)은 자리와 상관없이 읽는다 —
+            // 예전에는 주소·모델 자리에서 읽어 "--live-name --react-only"가 '--react-only'를 주소로 읽었다 (CodeRabbit 리뷰)
+            List<string> rest = args.Skip(4).ToList();
+            List<string> values = rest.Where(a => !a.StartsWith("--", StringComparison.Ordinal)).ToList();
             CheckLiveName(forbidden, personas, actions, lines,
-                    args.Length > 4 ? args[4] : "http://127.0.0.1:1234", args.Length > 5 ? args[5] : "google/gemma-4-e2b",
-                    args.Skip(6).Contains("--format"), !args.Skip(6).Contains("--no-prefetch"), args.Skip(6).Contains("--react-only"));
+                    values.Count > 0 ? values[0] : "http://127.0.0.1:1234", values.Count > 1 ? values[1] : "google/gemma-4-e2b",
+                    rest.Contains("--format"), !rest.Contains("--no-prefetch"), rest.Contains("--react-only"));
         }
         else if (args.Length > 3 && args[3] == "--live")
         {
@@ -3754,7 +3759,8 @@ public static class Program
         NpcResponse missed = Ask(urgent, Tap(8));   // 모델이 아직 안 올라옴 → 기본 대사, 빗나간 탭 인사를 다시 만들 줄에 넣는다
         Check(missed.ShouldShow && missed.UsedFallback, "빗나감 시험: 모델이 안 올라와 기본 대사 ← " + missed.Note);
         urgentGen.Ready = true;
-        Check(SpinWait.SpinUntil(() => Volatile.Read(ref urgentGen.Started) >= 2, 5000), "빗나감 시험: 만들기 시작");
+        // 둘째 생성의 차례가 적힐 때까지 기다린다 (Started 만 보면 차례를 적기 전의 틈에 하나만 든 차례를 읽을 수 있다 — CodeRabbit 리뷰). 둘째가 없으면 시간이 넘어 실패한다
+        Check(SpinWait.SpinUntil(() => urgentGen.OrderSnapshot().Count >= 2, 5000), "빗나감 시험: 만들기 시작 (둘째 생성의 차례까지 적힘)");
         urgent.CancelPrefetch();
         got = string.Join(",", urgentGen.OrderSnapshot());
         Check(got.StartsWith("8:tap,", StringComparison.Ordinal), "빗나간 탭 인사를 먼저 만들고(먼저 넣은 안부·정화보다) 하나 채운 뒤 차례대로 ← " + got);
@@ -3922,6 +3928,7 @@ public static class Program
         public int DelayMs;                                   // 한 번 만드는 시간 (Volatile 로 읽고 쓴다)
         public TaskCompletionSource<bool> Gate;               // 있으면 첫 생성이 이것을 기다린다
         public Func<int, string> LineFor;                     // n 번째 생성의 대사 (null 을 돌려주면 검사 실패). 없으면 서로 다른 대사
+        public Func<ReactionRequest, ReactionResult> ResultFor; // 있으면 먼저 본다: null 이 아니면 기다리지 않고 바로 그 결과 (모델에 닿지 않고 끝나는 Unsupported 따위)
         public int Started;
         public int Running;
         public int Cancelled;
@@ -3961,10 +3968,17 @@ public static class Program
 
         public async Task<ReactionResult> GenerateAsync(ReactionRequest request, CancellationToken ct)
         {
-            int n = Interlocked.Increment(ref Started);
+            // 차례를 먼저 적고 Started 를 올린다 — Started 를 보고 OrderSnapshot 을 읽는 시험이 그 틈에 적히지 않은 차례를 보지 않게 (CodeRabbit 리뷰)
+            int n;
             lock (order)
             {
                 order.Add(request.RelicId + ":" + request.Input);
+                n = Interlocked.Increment(ref Started);
+            }
+            ReactionResult immediate = ResultFor != null ? ResultFor(request) : null;
+            if (immediate != null)
+            {
+                return immediate;
             }
             Interlocked.Increment(ref Running);
             try
@@ -4140,6 +4154,16 @@ public static class Program
         Check(new NpcRequestManager(slm2, rule).LoadStore(new MemoryLineStore(memory.Text), "v2") == 0, "버전(콘텐츠·모델)이 바뀌면 파일의 대사를 쓰지 않음");
 
         // 6) 꺼낼 때 지금 규칙으로 다시 검사: 규칙이 바뀌기 전에 남긴 대사(지금은 금칙어 '화면')는 쓰지 않고 버린다
+        //    세기(로딩 화면 진행률)도 같은 기준이다 — 다시 검사를 보지 않고 세어 '다 참'(AllReady)으로 끝났는데 다음 요청이 빗나갔다 (2026-12-09 CodeRabbit 리뷰)
+        var staleCount = new NpcRequestManager(slm2, rule) { SlmTimeout = TimeSpan.FromSeconds(5) };
+        staleCount.Cache.AddTemplate(faded9, ReactionResult.Success("old", careAction, NpcTargets.Player, "화면 너머로 닦아 줘서 고마워!", ReactionSource.Slm, null));
+        Check(staleCount.Cache.TemplateCount(faded9) == 1, "전제: 지금 규칙에 걸리는 대사가 보관함에 있음");
+        NpcPrefetchProgress staleProgress = staleCount.PrefetchProgressOf(new[] { faded12 });
+        Check(staleProgress.Ready == 0 && !staleProgress.AllReady && staleCount.Cache.TemplateCount(faded12) == 0,
+                "진행률은 꺼낼 때 버릴 대사를 세지 않고 버림 ← " + staleProgress + ", 남은 대사 " + staleCount.Cache.TemplateCount(faded12));
+        staleCount.Cache.AddTemplate(faded9, ReactionResult.Success("ok", careAction, NpcTargets.Player, "오랜만에 닦아 줘서 개운해, 고마워!", ReactionSource.Slm, null));
+        Check(staleCount.PrefetchProgressOf(new[] { faded12 }).Ready == 1 && staleCount.Cache.UsableTemplateCount(faded12, int.MaxValue) == 1 && staleCount.Cache.TemplateCount(faded12) == 1,
+                "지금 규칙을 지키는 대사는 세고, 세어도 꺼내지 않음");
         var stale = new NpcRequestManager(slm2, rule) { SlmTimeout = TimeSpan.FromSeconds(5) };
         stale.Cache.AddTemplate(faded9, ReactionResult.Success("old", careAction, NpcTargets.Player, "화면 너머로 닦아 줘서 고마워!", ReactionSource.Slm, null));
         int callsBefore = backend2.Calls;
@@ -6224,7 +6248,8 @@ public static class Program
             OutputCheck check = validator.Check("{\"line\":\"" + third + "\"}", target);
             Check(!check.IsValid, "자기 이름을 화제로 세워 제 마음을 남 얘기하듯 말하면 거름: " + third + " ← " + check.Problem + " " + check.Line);
         }
-        foreach (string fine in new[] { "보리는 정말 예쁜 이름이야.", "보리가 마음에 들어서 기뻐.", "원래 이름으로 돌려줘서 고마워." })
+        // "원래 이름으로 돌려줘서 고마워."는 2026-12-09 부터 고마워뿐(ThanksOnly)으로 거른다 (CheckReview1209) — 원래 이름도 좋다는 말로 바꿨다
+        foreach (string fine in new[] { "보리는 정말 예쁜 이름이야.", "보리가 마음에 들어서 기뻐.", "원래 이름도 정말 좋아!" })
         {
             ReactionRequest target = fine.StartsWith("원래") ? catBack : builder.Build(Naming(9, "보리", "몽몽이")).Request;
             OutputCheck check = validator.Check("{\"line\":\"" + fine + "\"}", target);
@@ -6401,6 +6426,117 @@ public static class Program
         cache.AddTemplate(template, ReactionResult.Success("n1", NpcActions.LikeName, NpcTargets.Player, sample + ", 소리가 참 좋아!", ReactionSource.Slm, null));
         ReactionResult taken = cache.TryTakeTemplate(real, null);
         Check(taken != null && taken.Line == "보리, 소리가 참 좋아!", "이름이 든 견본은 실제 이름으로 채워 꺼냄 ← " + (taken != null ? taken.Line : "null"));
+    }
+
+    // ---------- 2026-12-09 CodeRabbit 리뷰 (fix/name) ----------
+    // ① 닮음 거리에서 이름이 닮은 것보다 길면('날개별'·'날개') '내 날개별'의 이름을 가린다 — 가리지 않아 받은 이름이 없다(NameMissing)고 걸렀다
+    // ② 이름을 감싼 따옴표 뒤의 조사도 걷어 고마워뿐을 가린다 ("'몽실이'라는 이름 지어 줘서 고마워!") — 출력 검사와 보관함 둘 다
+    // ③ 되돌림의 "원래 이름으로 돌려줘서 고마워."도 고마워뿐
+    // ④ 두 문장이면 고마움이 든 문장보다 이름에 반응한 문장을 남긴다 ("구름이, 소리가 참 좋아! 이름 지어 줘서 고마워!")
+    // ⑤ 다음에 만들 상황은 쓸 수 있는 대사 수로 고른다 (지금 규칙에 걸리는 지난 대사는 세지 않는다)
+    // ⑥ 모델에 닿지 않고 끝난 미리 만들기(Unsupported)는 기기 속도로 재지 않는다
+    // 고침을 하나씩 끄면 아래 해당 검사가 실패한다
+    private static void CheckReview1209(ForbiddenCatalog forbidden, PersonaCatalog personas, ActionCatalog actions, DefaultLineCatalog lines)
+    {
+        Console.WriteLine("=== 2026-12-09 리뷰: 이름 가리기·따옴표·되돌림 고마워뿐·남길 문장·쓸 수 있는 수로 차례·속도 표본 ===");
+        var filter = new NpcLineFilter(forbidden);
+        var builder = new NpcContextBuilder(personas) { NameFilter = filter };
+        var validator = new NpcOutputValidator(filter, personas);
+
+        // ①
+        ReactionRequest wingStar = builder.Build(Naming(5, "날개별", "구름결")).Request;
+        Check(wingStar.FindFact(NpcFactKeys.NameEcho) == "날개" && NpcNaming.SpokenName(wingStar) == "날개별", "전제: '날개별'은 날개를 닮은 이름 ← " + wingStar.FindFact(NpcFactKeys.NameEcho));
+        Check(NpcNaming.Masked("내 날개별이 마음에 들어!", "날개별", "날개") == "내 " + NpcNaming.Placeholder + "이 마음에 들어!",
+                "이름이 닮은 것보다 길면 '내 이름'도 이름으로 가림 ← " + NpcNaming.Masked("내 날개별이 마음에 들어!", "날개별", "날개"));
+        Check(NpcNaming.Masked("날개, 내 날개랑 닮아서 좋아!", "날개", "날개") == NpcNaming.Placeholder + ", 내 날개랑 닮아서 좋아!",
+                "이름이 닮은 것과 같으면 '내 날개'는 그 것이라 가리지 않음 (예전 Copilot 리뷰)");
+        Check(NpcNaming.Masked("구름, 내 구름 무늬랑 닮았어!", "구름", "구름 무늬") == NpcNaming.Placeholder + ", 내 구름 무늬랑 닮았어!",
+                "이름이 닮은 것 안에 들면 '내 …'는 그 것이라 가리지 않음");
+        OutputCheck wing = validator.Check("{\"line\":\"내 날개별이 마음에 들어!\"}", wingStar);
+        Check(wing.IsValid && wing.Line == "내 날개별이 마음에 들어!", "'내 날개별이 마음에 들어!'는 받은 이름을 말한 것 ← " + wing.Problem + " " + wing.Detail);
+
+        // ②
+        ReactionRequest mongsil = builder.Build(Naming(5, "몽실이", "구름결")).Request;
+        Expect(validator, "{\"line\":\"'몽실이'라는 이름 지어 줘서 고마워!\"}", mongsil, OutputProblem.ThanksOnly, "따옴표로 감싼 이름 뒤의 조사도 걷어 고마워뿐을 가림");
+        Expect(validator, "{\"line\":\"‘몽실이’라는 이름 지어 줘서 고마워!\"}", mongsil, OutputProblem.ThanksOnly, "둥근 따옴표도 같음");
+        Check(NpcNaming.ThanksOnlyIn(NpcNaming.Placeholder + "! 이름 지어 줘서 고마워!") != null, "느낌표 뒤의 '이름'의 '이'를 조사로 먹지 않음 (따옴표만 건너뜀)");
+        OutputCheck quoted = validator.Check("{\"line\":\"'몽실이'라는 이름, 소리가 참 좋아!\"}", mongsil);
+        Check(quoted.IsValid, "따옴표로 감싼 이름에 반응한 말은 통과 ← " + quoted.Problem + " " + quoted.Detail);
+        NpcContextInput screen = Owner(5, NpcInputs.Tap, "CLEAR", 2);
+        screen.PreviousSpiritName = "구름결";
+        ReactionRequest template = builder.PrefetchNamingTemplates(screen).First(t => t.FindFact(NpcFactKeys.NameHook) == null);
+        ReactionRequest real = builder.Build(Naming(5, "보리", "구름결")).Request;
+        string sample = template.FindFact(NpcFactKeys.SpiritName);
+        string called = (sample[sample.Length - 1] - 0xAC00) % 28 != 0 ? "이라는" : "라는";   // 견본 이름의 받침에 맞는 조사 (칸 만들기가 조사도 칸으로 만든다)
+        var cache = new NpcLineCache();
+        Check(cache.AddTemplate(template, ReactionResult.Success("q1", NpcActions.LikeName, NpcTargets.Player, "'" + sample + "'" + called + " 이름 지어 줘서 고마워!", ReactionSource.Slm, null))
+                && cache.TemplateCount(real) == 1, "전제: 따옴표로 감싼 이름의 고마워뿐 견본이 보관함에 들어감");
+        Check(cache.UsableTemplateCount(real, int.MaxValue) == 0 && cache.TryTakeTemplate(real, null) == null, "보관함도 따옴표로 감싼 이름의 고마워뿐 견본을 쓰지 않음");
+        cache = new NpcLineCache();   // 앞 견본과 칸('{이름}' 따위)이 같아 겹친다고 보지 않게 따로
+        bool reactingAdded = cache.AddTemplate(template, ReactionResult.Success("q2", NpcActions.LikeName, NpcTargets.Player, "'" + sample + "'" + called + " 이름, 소리가 참 좋아!", ReactionSource.Slm, null));
+        ReactionResult quotedTaken = cache.TryTakeTemplate(real, null);
+        Check(reactingAdded, "전제: 따옴표로 감싼 이름에 반응한 견본이 보관함에 들어감");
+        Check(quotedTaken != null && quotedTaken.Line.StartsWith("'보리'", StringComparison.Ordinal) && quotedTaken.Line.EndsWith("소리가 참 좋아!", StringComparison.Ordinal),
+                "따옴표로 감싼 이름에 반응한 견본은 실제 이름으로 채워 꺼냄 ← " + (quotedTaken != null ? quotedTaken.Line : "null"));
+
+        // ③
+        ReactionRequest restore = builder.Build(Naming(5, null, "보리", true)).Request;
+        Expect(validator, "{\"line\":\"원래 이름으로 돌려줘서 고마워.\"}", restore, OutputProblem.ThanksOnly, "되돌림: 돌려 줘서 고맙다는 말뿐");
+        Expect(validator, "{\"line\":\"원래 이름으로 되돌려 줘서 정말 고마워!\"}", restore, OutputProblem.ThanksOnly, "되돌림: '되돌려 줘서'도 같음");
+        foreach (string fine in new[] { "원래 이름도 정말 좋아!", "원래 이름으로 돌아오니 마음이 편해, 고마워." })
+        {
+            OutputCheck check = validator.Check("{\"line\":\"" + fine + "\"}", restore);
+            Check(check.IsValid, "되돌림: 원래 이름에 대한 마음이 있으면 통과: " + fine + " ← " + check.Problem + " " + check.Detail);
+        }
+
+        // ④
+        ReactionRequest first = builder.Build(Naming(5, "구름이", "구름결")).Request;
+        const string two = "구름이, 소리가 참 좋아! 이름 지어 줘서 고마워!";
+        Check(NpcLineChecks.KeepOneSentence(two, false) == "이름 지어 줘서 고마워!", "전제: 한 문장 줄이기만으로는 고마움이 든 둘째 문장을 남김");
+        OutputCheck kept = validator.Check("{\"line\":\"" + two + "\"}", first);
+        Check(kept.IsValid && kept.Line == "구름이, 소리가 참 좋아!", "두 문장이면 이름에 반응한 문장을 남김 ← " + kept.Problem + " " + kept.Line);
+        OutputCheck care = validator.Check("{\"action\":\"thank_joyful\",\"line\":\"몸이 반짝반짝해져서 기뻐! 닦아 줘서 고마워!\"}", builder.Build(Owner(5, NpcInputs.Care, "FADED", 9)).Request);
+        Check(care.IsValid && care.Line.Contains("고마워"), "이름 짓기가 아니면 예전처럼 고마움이 든 문장 ← " + care.Problem + " " + care.Line);
+
+        // ⑤ 지금 규칙에 걸리는 지난 대사 3개가 남은 탭 인사(쓸 수 있는 것 0)를, 쓸 수 있는 대사 1개가 있는 안부보다 먼저 만든다. 보관된 수로 세면 안부(1 < 3)가 먼저였다
+        var rule = new RuleBasedReactionGenerator(lines, new Random(7));
+        var rankGen = new PacedGenerator { Ready = false };
+        var rank = new NpcRequestManager(rankGen, rule) { SlmTimeout = TimeSpan.FromSeconds(5), PrefetchIdleDelay = TimeSpan.Zero };
+        rank.Cache.Recheck = (request, result) => result.Line.StartsWith("낡은", StringComparison.Ordinal) ? null : result;
+        bool staleAdded = true;
+        foreach (string old in new[] { "낡은 가가가가가가!", "낡은 나나나나나나!", "낡은 다다다다다다!" })
+        {
+            staleAdded &= rank.Cache.AddTemplate(Tap(8), ReactionResult.Success("s", NpcActions.Greet, NpcTargets.Player, old, ReactionSource.Slm, null));
+        }
+        staleAdded &= rank.Cache.AddTemplate(PacingAsk(8), ReactionResult.Success("a", NpcActions.AnswerStatus, NpcTargets.Player, "라라라라라라!", ReactionSource.Slm, null));
+        Check(staleAdded && rank.Cache.TemplateCount(Tap(8)) == 3 && rank.Cache.TemplateCount(PacingAsk(8)) == 1, "전제: 탭 인사에 지난 대사 3개, 안부에 쓸 수 있는 대사 1개");
+        rank.PrefetchTemplate(PacingAsk(8), 3);
+        rank.PrefetchTemplate(Tap(8), 3);
+        rankGen.Ready = true;
+        Check(SpinWait.SpinUntil(() => rankGen.OrderSnapshot().Count >= 1, 5000), "차례 시험: 첫 생성이 시작됨");
+        rank.CancelPrefetch();
+        string firstJob = rankGen.OrderSnapshot()[0];
+        Check(firstJob == "8:tap", "쓸 수 있는 대사가 없는 상황(지난 대사만 남은 탭 인사)을 먼저 만듦 ← " + firstJob);
+
+        // ⑥ 느린 기기(생성 400ms > SlmTimeout 200ms)에서 페르소나 없는 도깨비(10)의 미리 만들기가 바로 Unsupported 로 끝나도 느린 기기로 남는다.
+        //    재면 [400,400,400,0,0] 의 중앙값 0 으로 느리지 않다고 보아, 다음 빗나감이 쓸데없이 그 자리에서 만들어 보며 기다렸다
+        var speedGen = new PacedGenerator
+        {
+            DelayMs = 400,
+            ResultFor = request => request.RelicId == 10 ? ReactionResult.Failed(request.RequestId, FailReason.Unsupported, ReactionSource.Slm) : null
+        };
+        var speed = new NpcRequestManager(speedGen, rule)
+        {
+            SlmTimeout = TimeSpan.FromMilliseconds(200), PrefetchTimeout = TimeSpan.FromSeconds(5), PrefetchIdleDelay = TimeSpan.Zero, PrefetchSwitchIdleDelay = TimeSpan.Zero
+        };
+        speed.PrefetchTemplate(Tap(8), 3);
+        Check(speed.PrefetchCompletion.Wait(8000) && speed.LiveTooSlow, "전제: 생성 400ms 를 세 번 재어 느린 기기");
+        speed.PrefetchTemplate(Tap(10), 3);
+        Check(speed.PrefetchCompletion.Wait(5000), "페르소나 없는 도깨비의 미리 만들기가 끝남");
+        int unsupported = speedGen.OrderSnapshot().Count(o => o.StartsWith("10:", StringComparison.Ordinal));
+        Check(unsupported == 3, "전제: 페르소나 없는 도깨비의 생성이 세 번 Unsupported 로 끝남 ← " + unsupported + "번");
+        Check(speed.LiveTooSlow, "모델에 닿지 않고 끝난 생성은 기기 속도로 재지 않아 느린 기기로 남음");
+        speed.CancelPrefetch();
     }
 
     // ---------- 실제 LM Studio 로 이름 짓기 반응 시나리오 (--live-name) ----------

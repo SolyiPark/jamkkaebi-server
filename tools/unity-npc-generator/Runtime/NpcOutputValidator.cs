@@ -448,7 +448,8 @@ namespace Jamkkaebi.Npc
             {
                 // 부탁 문장을 남길지는 모델이 고른 행동으로 본다 (정화 부탁 AsksCare 와 같은 판정)
                 bool asksCare = NpcActions.AsksCare(request, action);
-                fixedLine = NpcLineChecks.KeepOneSentence(fixedLine, asksCare);
+                // 이름 짓기: 고마움이 든 문장보다 이름을 지어 준 일에 반응한 문장을 남긴다 — 그 문장만 이름 검사(⑥)를 지난다 (CodeRabbit 리뷰)
+                fixedLine = NpcNaming.KeepReactingSentence(fixedLine, NpcLineChecks.KeepOneSentence(fixedLine, asksCare), request);
                 // 인사 끝을 먼저 고친다: "오늘도 무사히 왔구나"의 '무사히'를 지워야 '오늘도'가 와 있는 일 앞에 붙어 '오늘'로 고쳐진다 (2026-12-05). run.py 와 같은 차례
                 if (action == NpcActions.Greet || action == NpcActions.WanderGreet || action == NpcActions.WanderRecall)
                 {
