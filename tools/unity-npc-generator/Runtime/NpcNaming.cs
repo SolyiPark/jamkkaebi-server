@@ -16,6 +16,8 @@ namespace Jamkkaebi.Npc
     /// <item>이름은 모델이 제 말로 부른다(프롬프트의 '받은 이름'). 2026-11-30 Kanana 시험에서 모델은 거의 늘 이름을 스스로 넣었고, 코드가 붙이던 앞 문장("새 이름, '…'!")은
     /// 같은 이름을 두 번 말하게 해 어색했다 — 그래서 뺐다. 검사는 그 이름을 자리 표시(<see cref="Placeholder"/>)로 바꿔 보고 띄울 때 되돌린다.</item>
     /// <item>원래 이름으로 되돌리면 반가운 인사("다시 만나서 반가워")가 아니라 원래 이름도 좋다는 마음을 말한다 — 인사 낱말은 출력 검사가 거른다(<see cref="GreetingIn"/>).</item>
+    /// <item>이름을 지어 준 일 자체에 반응한다(2026-12-08): 할 일·첫 낱말에 고마움을 주지 않고, 받은 이름을 입에 올리지 않은 대사(<see cref="MissingNameIn"/>)와
+    /// 이름을 빼면 고맙다는 말뿐인 대사(<see cref="ThanksOnlyIn"/>)는 거른다 — 관리 감사("고마워, 덕분에 맑아졌어")와 구분되지 않았다.</item>
     /// <item>이름을 받은 일은 대화 기억에 남기지 않는다 — 안부에서 지난 대화로 꺼내지 않는다(2026-11-30 결정).</item>
     /// <item>서버가 저장한 이름은 부른다. 날씨·작별 같은 대사 품질용 금칙어에 닿는 이름('소나기')도 사용자가 지은 이름이라 부른다.
     /// 부르지 않는 것(<see cref="Usable"/>)은 서버와 목록이 어긋나 해로운 말이 든 이름이 왔을 때, 따옴표·꺾쇠·제어 문자가 있을 때뿐이다 — 그때도 이름 없이 기뻐한다.</item>
@@ -186,7 +188,7 @@ namespace Jamkkaebi.Npc
         // '기뻐해'·'기뻐한다'는 할 일의 감정 움직씨를 옮겨 제 기분을 남 얘기하듯 말한 꼴이다 (N04 "까망이가 마음에 들어서 기뻐해.")
         // 할 일의 감정 낱말 + '마음'도 옮긴 것이다 ("이 이름도 소중한 마음을 담아 줘서" — 다섯째 판 N12, 할 일 "원래 이름도 소중한 마음을 …"). '기쁜'·'고마운 마음'은 흔한 말이라 뺀다
         private static readonly Regex TaskEcho = new Regex("다는[^.!?…~,]{0,8}마음|드는기쁜마음|생긴기쁜마음|마음을한문장|기뻐(?:해|한다)(?=[.!?…~,]|$)"
-                + "|(?:설레는|신나는|싶은|편안한|소중한)마음", RegexOptions.CultureInvariant);
+                + "|(?:설레는|신나는|싶은|편안한|소중한|뿌듯한|즐거운)마음", RegexOptions.CultureInvariant);   // 뿌듯한·즐거운: 2026-12-08 할 일에 넣은 감정 낱말
 
         // 제 기분을 설명문(해라체 '-ㄴ다/-는다')으로 말한 꼴 ("…맴돌며 설렘을 느낀다." — 다섯째 판 N15). '좋다!'·'근사하다!'(그림씨)는 말로 하는 감탄이라 통과.
         // 마침표·말줄임으로 끝나거나 부호 없이 끝날 때만 본다 — 느낌표·물결로 끝나는 "와, 신난다!"·"새 이름이라 설렌다!"는 말로 하는 감탄이다 (Copilot 리뷰)
@@ -333,6 +335,61 @@ namespace Jamkkaebi.Npc
             return match.Success ? match.Value : null;
         }
 
+        /// <summary>
+        /// 이름을 지어 준 일에 반응하지 않은 대사의 까닭 (없으면 null, 2026-12-08). maskedLine 은 받은 이름을 자리 표시(<see cref="Placeholder"/>)로 가린 대사다.
+        /// <list type="bullet">
+        /// <item>처음 지어 줌·바꿈이고 부를 수 있는 이름이면 그 이름을 입에 올려야 한다 — 플레이어가 친 이름에 반응했다는 것이 드러나는 유일한 자리다.
+        /// '이름'이라는 말만으로는 미리 정해 둔 대사("새 이름 좋아!")와 다를 바가 없다.</item>
+        /// <item>되돌림(받은 이름이 원래 이름)·부를 수 없는 이름은 그 이름이나 '이름'이라는 말이 있으면 된다.</item>
+        /// </list>
+        /// 이름 짓기 요청이 아니면 null.
+        /// </summary>
+        public static string MissingNameIn(string maskedLine, ReactionRequest request)
+        {
+            if (!IsNaming(request) || string.IsNullOrEmpty(maskedLine))
+            {
+                return null;
+            }
+            string core = NpcLineFilter.Normalize(maskedLine);
+            if (core.Contains(Placeholder))
+            {
+                return null;
+            }
+            bool mustSayName = SpokenName(request) != null && !IsRestore(request);
+            if (mustSayName)
+            {
+                return "받은 이름 '" + SpokenName(request) + "'을(를) 말하지 않음 — 지어 준 이름에 반응한 말이 아니다";
+            }
+            return core.Contains("이름") ? null : "이름 이야기가 없음 — 이름을 지어 준 일에 반응한 말이 아니다";
+        }
+
+        // 이름을 빼면 고맙다는 말뿐인 꼴 ("몽실이, 고마워!", "예쁜 이름 지어 줘서 정말 고마워") — 관리 감사("정성껏 닦아 줘서 고마워")와 같은 꼴이다.
+        // 이름 뒤의 조사('몽실이라는')·꾸밈말·감탄사·'이름 지어 줘서'를 걷어 내고 고맙다는 말만 남으면 걸린다. "몽실이라니, 신나!"·"이제 내 이름은 몽실이야, 고마워"는 통과
+        private static readonly Regex NameParticle = new Regex(Placeholder + "(?:이라는|라는|이란|란|을|를|이|가|은|는|도)?", RegexOptions.CultureInvariant);
+        private static readonly Regex ThanksOnlyCore = new Regex(
+                "^(?:(?:정말|진짜|너무|참|많이|무척|와|오|아|우와|와아|이제|벌써|예쁜|멋진|좋은|고운|근사한|새|이|그|호호|히힛|히히|헤헤|킁킁|끼끼|어흠|아이고|후훗|야호|앗|어머|흐흥)*"
+                + "(?:이름(?:을|도)?)?(?:지어(?:줘서|주어서|준것|준거|준))?(?:정말|진짜|너무|참|많이|무척)*"
+                + "(?:고마워|고마와|고맙다|고맙네|고마운걸|고맙습니다|고마운마음(?:을|이)?(?:전할게|담아|가득해|이야|뿐이야)?)(?:요)?)+$", RegexOptions.CultureInvariant);
+
+        /// <summary>이름을 빼면 고맙다는 말뿐인 대사면 그 대사 (없으면 null). maskedLine 은 받은 이름을 자리 표시로 가린 대사다.</summary>
+        public static string ThanksOnlyIn(string maskedLine)
+        {
+            if (string.IsNullOrEmpty(maskedLine))
+            {
+                return null;
+            }
+            string rest = NameParticle.Replace(NpcLineFilter.Normalize(maskedLine), "");
+            var hangul = new System.Text.StringBuilder(rest.Length);
+            foreach (char c in rest)
+            {
+                if (IsHangul(c))
+                {
+                    hangul.Append(c);
+                }
+            }
+            return hangul.Length > 0 && ThanksOnlyCore.IsMatch(hangul.ToString()) ? maskedLine.Trim() : null;
+        }
+
         /// <summary>이름 짓기 대사가 상황을 잘못 읽은 곳(이미 불러 준 것처럼 말함 · 할 일 문장을 옮김). 없으면 null. 기본 대사도 이 검사를 지킨다(Verify).</summary>
         public static string MisreadIn(string line)
         {
@@ -372,37 +429,58 @@ namespace Jamkkaebi.Npc
             {
                 return null;
             }
-            string[] tasks = request.FindFact(NpcFactKeys.NameChange) == Restore ? RestoreTasks : SpokenName(request) != null ? NamedTasks : UnnamedTasks;
+            string change = request.FindFact(NpcFactKeys.NameChange);
+            string[] tasks = change == Restore ? RestoreTasks
+                    : SpokenName(request) == null ? UnnamedTasks
+                    : change == Rename ? RenameTasks : FirstTasks;
             int pick = ((request.Variation + request.RelicId) % tasks.Length + tasks.Length) % tasks.Length;
             return tasks[pick];
         }
 
-        // 처음 지어 줌·바꿈. '불리고 싶은'은 앞으로 그 이름으로 불러 달라는 말로 이어진다 — 다시 찾아와 부를 거리가 된다 ('불러 줘서'처럼 이미 부른 일이 아니다)
-        private static readonly string[] NamedTasks =
+        // 할 일은 '이름을 지어 준 일' 자체에 반응하게 쓴다 (2026-12-08). 예전 여섯 가지는 기쁜·설레는·고마운 마음처럼 감정만 달라, 모델이 "정말 고마워, 기뻐!"처럼
+        // 관리 감사와 같은 꼴로 말해 플레이어가 지은 이름에 반응했는지 드러나지 않았다. 그래서
+        // ① '지어 줘서 고마운 마음'은 뺐다 — 관리 감사("닦아 줘서 고마워")와 같은 꼴이다. 고마움은 이름 이야기에 곁들일 수 있어도 할 일로 주지 않는다
+        // ② 이름이 생겼다·내 이름이 됐다는 일, 그 이름의 소리·어울림처럼 '이름'에만 있는 거리를 준다. 모두 '그 이름'·'내 이름'으로 이름을 가리켜, 옮겨 써도 받은 이름이 들어간다
+        //    (출력 검사가 받은 이름이 없는 대사를 거른다 — MissingNameIn)
+        // ③ 처음 지어 줌과 바꿈을 가른다 — "처음으로 내 이름이 생겨"는 바꿈에 맞지 않는다
+        // 옮겨 써도 말이 되게 쓴다: "이제 그 이름이 내 이름이 되어 뿌듯한 마음" → "이제 몽실이가 내 이름이 되어 뿌듯해", "그 이름의 소리가 좋아 즐거운 마음" → "몽실이, 소리가 좋아 즐거워".
+        // '불리고 싶은'은 앞으로 그 이름으로 불러 달라는 말로 이어진다 — 다시 찾아와 부를 거리가 된다 ('불러 줘서'처럼 이미 부른 일이 아니다)
+        private static readonly string[] FirstTasks =
         {
-            "그 이름이 마음에 드는 기쁜 마음을 한 문장으로 말한다",
-            "그 이름을 받아 설레는 마음을 한 문장으로 말한다",
-            "그 이름이 잘 어울려 신나는 마음을 한 문장으로 말한다",
-            "그 이름을 지어 줘서 고마운 마음을 한 문장으로 말한다",
+            "이제 그 이름이 내 이름이 되어 뿌듯한 마음을 한 문장으로 말한다",
+            "처음으로 내 이름이 생겨 설레는 마음을 한 문장으로 말한다",
+            "그 이름이 나와 잘 어울려 신나는 마음을 한 문장으로 말한다",
+            "그 이름의 소리가 좋아 즐거운 마음을 한 문장으로 말한다",
             "그 이름으로 불리고 싶은 마음을 한 문장으로 말한다",
             "그 이름을 오래 아끼고 싶은 마음을 한 문장으로 말한다"
         };
 
-        // 원래 이름으로 되돌림: 반가운 인사가 아니라 원래 이름도 좋다는 마음 ('다시'는 다시 만난 인사로 이어져 쓰지 않는다)
+        private static readonly string[] RenameTasks =
+        {
+            "이제 그 이름이 내 새 이름이 되어 설레는 마음을 한 문장으로 말한다",
+            "새로 받은 그 이름이 나와 잘 어울려 신나는 마음을 한 문장으로 말한다",
+            "그 이름의 소리가 좋아 즐거운 마음을 한 문장으로 말한다",
+            "새 이름이 그 이름이라 뿌듯한 마음을 한 문장으로 말한다",
+            "그 이름으로 불리고 싶은 마음을 한 문장으로 말한다",
+            "그 이름을 오래 아끼고 싶은 마음을 한 문장으로 말한다"
+        };
+
+        // 원래 이름으로 되돌림: 반가운 인사가 아니라 원래 이름도 좋다는 마음 ('다시'는 다시 만난 인사로 이어져 쓰지 않는다).
+        // '원래 이름으로 돌려 줘서 고마운 마음'은 뺐다 (2026-12-08) — 첫 지어 줌·바꿈과 같은 까닭(관리 감사와 같은 꼴)
         private static readonly string[] RestoreTasks =
         {
             "원래 이름이 마음에 드는 기쁜 마음을 한 문장으로 말한다",
             "익숙한 원래 이름이 편안한 마음을 한 문장으로 말한다",
             "원래 이름도 소중한 마음을 한 문장으로 말한다",
-            "원래 이름으로 돌려 줘서 고마운 마음을 한 문장으로 말한다"   // '지켜 줘서'는 되돌린 일과 맞지 않았다 — 옮겨 "원래 이름을 지켜줘서 고마워"(일곱째 판 N12)
+            "원래 이름이 역시 내 이름 같아 뿌듯한 마음을 한 문장으로 말한다"
         };
 
-        // 부를 수 없는 이름 — '그 이름'을 가리키지 않는다
+        // 부를 수 없는 이름 — '그 이름'을 가리키지 않는다. '이름'이라는 말은 들어간다 (MissingNameIn)
         private static readonly string[] UnnamedTasks =
         {
             "이름이 생긴 기쁜 마음을 한 문장으로 말한다",
             "새 이름을 받아 설레는 마음을 한 문장으로 말한다",
-            "이름을 지어 줘서 고마운 마음을 한 문장으로 말한다"
+            "앞으로 불릴 이름이 생겨 뿌듯한 마음을 한 문장으로 말한다"
         };
 
         // ---------- 기뻐할 거리 ----------

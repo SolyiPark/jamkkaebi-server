@@ -36,7 +36,9 @@ namespace Jamkkaebi.Npc
         TaskCopy,       // 이름 짓기: 할 일 문장을 설명문으로 옮겼다 ("원래 이름도 좋다는 묘작이의 마음", "…마음에 들어서 기뻐해.") (NpcNaming.TaskEchoIn)
         NameMisuse,     // 이름 짓기: 자기 이름을 남처럼("달님과 함께라면")·부르는 말처럼("…, 불꽃이.") 썼다 (NpcNaming.NameMisuseIn)
         NameCompare,    // 이름 짓기: 이름끼리 견줘 다른 이름을 깎아내렸다 ("원래 이름이 더 좋아서") (NpcNaming.NameMisuseIn)
-        Narration       // 이름 짓기: 제 기분을 설명문으로 말했다 ("설렘을 느낀다.") (NpcNaming.NarrationIn)
+        Narration,      // 이름 짓기: 제 기분을 설명문으로 말했다 ("설렘을 느낀다.") (NpcNaming.NarrationIn)
+        NameMissing,    // 이름 짓기: 받은 이름(되돌림·부를 수 없는 이름이면 '이름'이라는 말)이 대사에 없다 ("정말 기뻐, 고마워!") — 무엇에 반응하는지 드러나지 않는다 (NpcNaming.MissingNameIn)
+        ThanksOnly      // 이름 짓기: 이름을 빼면 고맙다는 말뿐이다 ("몽실이, 고마워!", "이름 지어 줘서 고마워") — 관리 감사와 구분되지 않는다 (NpcNaming.ThanksOnlyIn)
     }
 
     /// <summary>모델 출력 한 건의 검사 결과.</summary>
@@ -267,6 +269,7 @@ namespace Jamkkaebi.Npc
         //    거르지 않는다 — 사용자가 지은 이름이다('소나기'는 날씨 이야기가 아니다)
         // ③ 반복: 최근에 띄운 대사는 이름이 든 대사다 — 되돌린 대사로 견준다
         // ④ 주인은 이름을 지어 줬을 뿐 아직 부르지 않았다 — 불러 준 것처럼 고마워하지 않는다 (CalledBefore). 할 일 문장을 옮긴 설명문도 거른다 (TaskCopy)
+        // ⑥ 이름을 지어 준 일에 대한 반응이어야 한다 — 받은 이름이 없거나(NameMissing) 고맙다는 말뿐이면(ThanksOnly) 거른다
         private OutputCheck NameCheck(OutputCheck check, string spoken, ReactionRequest request)
         {
             // ①~④는 이름을 가린 대사로 본다 — 이름은 사용자가 지은 것이라 모델의 말이 아니다. 이름 '설레는마음'이 할 일 옮김(TaskCopy)에 걸렸다 (CodeRabbit 리뷰)
@@ -305,6 +308,18 @@ namespace Jamkkaebi.Npc
                 {
                     return new OutputCheck(misuse, misused, check.ActionId, check.TargetId, check.Line, check.FullLine, check.Truncated);
                 }
+            }
+            // ⑥ 이름을 지어 준 일에 대한 반응인지 (2026-12-08): 받은 이름을 입에 올리고(되돌림·부를 수 없는 이름이면 '이름'이라는 말), 이름을 빼면 고맙다는 말뿐이 아니다.
+            //    "정말 기뻐, 고마워!"·"몽실이, 고마워!"는 관리 감사("고마워, 덕분에 맑아졌어")와 구분되지 않아, 플레이어가 지은 이름에 반응했는지 드러나지 않았다
+            string missing = NpcNaming.MissingNameIn(masked, request);
+            if (missing != null)
+            {
+                return new OutputCheck(OutputProblem.NameMissing, missing, check.ActionId, check.TargetId, check.Line, check.FullLine, check.Truncated);
+            }
+            string thanksOnly = NpcNaming.ThanksOnlyIn(masked);
+            if (thanksOnly != null)
+            {
+                return new OutputCheck(OutputProblem.ThanksOnly, "이름을 빼면 고맙다는 말뿐 '" + shown(thanksOnly) + "'", check.ActionId, check.TargetId, check.Line, check.FullLine, check.Truncated);
             }
             if (spoken == null)
             {
