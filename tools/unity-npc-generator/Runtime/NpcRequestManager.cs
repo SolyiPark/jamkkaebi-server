@@ -1345,7 +1345,10 @@ namespace Jamkkaebi.Npc
                     variants[templateKey] = new List<ReactionRequest>();
                     order.Add(templateKey);
                 }
-                if (seenVariants.Add(templateKey + "|" + NpcLineCache.KeyOf(t)))
+                // 같은 변형은 한 번만 본다. 같다는 것은 판정(CanServe — 꺼내기와 같은 판정)이 읽는 값이 모두 같다는 것이라 요청의 모든 값(ValueOf)으로 가른다.
+                // 보관함 열쇠(KeyOf)는 최근 대사를 빼고 지어, 최근 대사만 다른 요청(꺼낼 대사가 그 요청의 최근 대사와 겹침)을 앞 요청과 같다고 보고 건너뛰어
+                // 그 요청은 빗나가는데 '다 참'으로 끝났다 (CodeRabbit 리뷰)
+                if (seenVariants.Add(NpcLineCache.ValueOf(t)))
                 {
                     variants[templateKey].Add(t);
                 }

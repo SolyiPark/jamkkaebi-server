@@ -74,63 +74,65 @@ public static class Program
             return DeviceRun.Run(args.Skip(4).ToArray(), ReadText(Path.Combine(testDataDir, "scenes.json")), personas, actions, lines, forbidden);
         }
 
-        CheckData(packageDir, testDataDir, lines, personas);
-        CheckGenerator(lines, scenes);
-        CheckStories(lines);
-        CheckFilter(forbidden, lines, personas);
-        CheckPrompts(personas, actions, scenes, labels, expectedPath);
-        CheckOutput(forbidden, personas, actions, lines, scenes);
-        CheckManager(forbidden, personas, actions, lines);
-        CheckEnforcement(forbidden, personas, actions, lines);
-        CheckDeviceFindings(forbidden, personas, actions, lines, scenes, ReadText(Path.Combine(packageDir, "Runtime", "Resources", "Npc", "personas.json")));
-        CheckServerContext(forbidden, personas, actions, lines);
-        CheckQuality(forbidden, personas, actions, lines);
-        CheckRound3(forbidden, personas, actions, lines);
-        CheckLatency(forbidden, personas, actions, lines, scenes, labels);
-        CheckRound5(forbidden, personas, actions, lines);
-        CheckRound6(forbidden, personas, actions, lines);
-        CheckPrefetch(forbidden, personas, actions, lines);
-        CheckPrefetchPacing(lines);
-        CheckSpeechFix(expectedPath);
-        CheckLmStudio(forbidden, personas, actions, lines);
-        CheckLlmUnity(forbidden, personas, actions, lines);
-        CheckTestScenes(ReadText(Path.Combine(testDataDir, "scenes.json")), scenes, personas, actions, labels);
-        CheckContextBuilder(personas, actions, lines, forbidden);
-        CheckStoryReturn(personas, actions, lines, forbidden);
-        CheckReviewCases(forbidden, personas, actions, lines);
-        CheckVer8Greetings(forbidden, personas);
-        CheckVer8Rules(forbidden, personas, actions, lines);
-        CheckVer9Rules(forbidden, personas, actions, lines);
-        CheckNaming(forbidden, personas, actions, lines);
-        CheckNamingCache(forbidden, personas, actions, lines);
-        CheckNamingRound5(forbidden, personas, actions, lines);
-        CheckNamingReview(forbidden, personas);
-        CheckNamingCodeRabbit(forbidden, personas);
-        CheckNamingCopilot(forbidden, personas);
-        CheckNamingReactsToName(forbidden, personas, actions, lines);
-        CheckReview1209(forbidden, personas, actions, lines);
-        CheckReview1209b(forbidden, personas, actions, lines);
-        CheckAwaken(forbidden, personas, actions, lines);
-        CheckPersonaStarters(forbidden, personas, lines, expectedPath);
-        CheckSelfEmotion(forbidden, personas, actions, expectedPath);
-        CheckCareAsk(forbidden, personas, actions, lines);
-        CheckCareAskScenarios(forbidden, personas, actions, lines);
-        CheckKananaReview1204(forbidden, personas, actions);
-        CheckRecallPrompt(personas, actions, forbidden);
-        CheckGreetRotation(personas, actions);
-        CheckReview1657(personas, actions, forbidden);
-        CheckReview1958(personas, actions, forbidden);
-        CheckReview2359(personas, actions, forbidden);
-        CheckReview1205(personas, actions, forbidden);
-        CheckReview1205b(personas, forbidden);
-        CheckReview1205c(personas, forbidden);
-        CheckReview1205d(personas, forbidden);
-        CheckReview1205e(personas, forbidden, actions);
-        CheckReview1205f(personas, forbidden, actions);
-        CheckReview1205g(personas, forbidden, actions, lines);
-        CheckReview1205h(personas, forbidden);
-        CheckReview1205i(personas, forbidden);
-        CheckReview1205j(personas);
+        // 묶음마다 Section 으로 돌린다 — 한 묶음이 예외로 멈춰도 실패로 세고 나머지 묶음의 결과를 본다
+        Section("CheckData", () => CheckData(packageDir, testDataDir, lines, personas));
+        Section("CheckGenerator", () => CheckGenerator(lines, scenes));
+        Section("CheckStories", () => CheckStories(lines));
+        Section("CheckFilter", () => CheckFilter(forbidden, lines, personas));
+        Section("CheckPrompts", () => CheckPrompts(personas, actions, scenes, labels, expectedPath));
+        Section("CheckOutput", () => CheckOutput(forbidden, personas, actions, lines, scenes));
+        Section("CheckManager", () => CheckManager(forbidden, personas, actions, lines));
+        Section("CheckEnforcement", () => CheckEnforcement(forbidden, personas, actions, lines));
+        Section("CheckDeviceFindings", () => CheckDeviceFindings(forbidden, personas, actions, lines, scenes, ReadText(Path.Combine(packageDir, "Runtime", "Resources", "Npc", "personas.json"))));
+        Section("CheckServerContext", () => CheckServerContext(forbidden, personas, actions, lines));
+        Section("CheckQuality", () => CheckQuality(forbidden, personas, actions, lines));
+        Section("CheckRound3", () => CheckRound3(forbidden, personas, actions, lines));
+        Section("CheckLatency", () => CheckLatency(forbidden, personas, actions, lines, scenes, labels));
+        Section("CheckRound5", () => CheckRound5(forbidden, personas, actions, lines));
+        Section("CheckRound6", () => CheckRound6(forbidden, personas, actions, lines));
+        Section("CheckPrefetch", () => CheckPrefetch(forbidden, personas, actions, lines));
+        Section("CheckPrefetchPacing", () => CheckPrefetchPacing(lines));
+        Section("CheckSpeechFix", () => CheckSpeechFix(expectedPath));
+        Section("CheckLmStudio", () => CheckLmStudio(forbidden, personas, actions, lines));
+        Section("CheckLlmUnity", () => CheckLlmUnity(forbidden, personas, actions, lines));
+        Section("CheckTestScenes", () => CheckTestScenes(ReadText(Path.Combine(testDataDir, "scenes.json")), scenes, personas, actions, labels));
+        Section("CheckContextBuilder", () => CheckContextBuilder(personas, actions, lines, forbidden));
+        Section("CheckStoryReturn", () => CheckStoryReturn(personas, actions, lines, forbidden));
+        Section("CheckReviewCases", () => CheckReviewCases(forbidden, personas, actions, lines));
+        Section("CheckVer8Greetings", () => CheckVer8Greetings(forbidden, personas));
+        Section("CheckVer8Rules", () => CheckVer8Rules(forbidden, personas, actions, lines));
+        Section("CheckVer9Rules", () => CheckVer9Rules(forbidden, personas, actions, lines));
+        Section("CheckNaming", () => CheckNaming(forbidden, personas, actions, lines));
+        Section("CheckNamingCache", () => CheckNamingCache(forbidden, personas, actions, lines));
+        Section("CheckNamingRound5", () => CheckNamingRound5(forbidden, personas, actions, lines));
+        Section("CheckNamingReview", () => CheckNamingReview(forbidden, personas));
+        Section("CheckNamingCodeRabbit", () => CheckNamingCodeRabbit(forbidden, personas));
+        Section("CheckNamingCopilot", () => CheckNamingCopilot(forbidden, personas));
+        Section("CheckNamingReactsToName", () => CheckNamingReactsToName(forbidden, personas, actions, lines));
+        Section("CheckReview1209", () => CheckReview1209(forbidden, personas, actions, lines));
+        Section("CheckReview1209b", () => CheckReview1209b(forbidden, personas, actions, lines));
+        Section("CheckReview1209c", () => CheckReview1209c(forbidden, personas, actions, lines));
+        Section("CheckAwaken", () => CheckAwaken(forbidden, personas, actions, lines));
+        Section("CheckPersonaStarters", () => CheckPersonaStarters(forbidden, personas, lines, expectedPath));
+        Section("CheckSelfEmotion", () => CheckSelfEmotion(forbidden, personas, actions, expectedPath));
+        Section("CheckCareAsk", () => CheckCareAsk(forbidden, personas, actions, lines));
+        Section("CheckCareAskScenarios", () => CheckCareAskScenarios(forbidden, personas, actions, lines));
+        Section("CheckKananaReview1204", () => CheckKananaReview1204(forbidden, personas, actions));
+        Section("CheckRecallPrompt", () => CheckRecallPrompt(personas, actions, forbidden));
+        Section("CheckGreetRotation", () => CheckGreetRotation(personas, actions));
+        Section("CheckReview1657", () => CheckReview1657(personas, actions, forbidden));
+        Section("CheckReview1958", () => CheckReview1958(personas, actions, forbidden));
+        Section("CheckReview2359", () => CheckReview2359(personas, actions, forbidden));
+        Section("CheckReview1205", () => CheckReview1205(personas, actions, forbidden));
+        Section("CheckReview1205b", () => CheckReview1205b(personas, forbidden));
+        Section("CheckReview1205c", () => CheckReview1205c(personas, forbidden));
+        Section("CheckReview1205d", () => CheckReview1205d(personas, forbidden));
+        Section("CheckReview1205e", () => CheckReview1205e(personas, forbidden, actions));
+        Section("CheckReview1205f", () => CheckReview1205f(personas, forbidden, actions));
+        Section("CheckReview1205g", () => CheckReview1205g(personas, forbidden, actions, lines));
+        Section("CheckReview1205h", () => CheckReview1205h(personas, forbidden));
+        Section("CheckReview1205i", () => CheckReview1205i(personas, forbidden));
+        Section("CheckReview1205j", () => CheckReview1205j(personas));
         if (args.Length > 3 && args[3] == "--live-store")
         {
             int liveRepeat;
@@ -6464,7 +6466,7 @@ public static class Program
         ReactionRequest mongsil = builder.Build(Naming(5, "몽실이", "구름결")).Request;
         Expect(validator, "{\"line\":\"'몽실이'라는 이름 지어 줘서 고마워!\"}", mongsil, OutputProblem.ThanksOnly, "따옴표로 감싼 이름 뒤의 조사도 걷어 고마워뿐을 가림");
         Expect(validator, "{\"line\":\"‘몽실이’라는 이름 지어 줘서 고마워!\"}", mongsil, OutputProblem.ThanksOnly, "둥근 따옴표도 같음");
-        Check(NpcNaming.ThanksOnlyIn(NpcNaming.Placeholder + "! 이름 지어 줘서 고마워!") != null, "느낌표 뒤의 '이름'의 '이'를 조사로 먹지 않음 (따옴표만 건너뜀)");
+        Check(NpcNaming.ThanksOnlyIn(NpcNaming.Placeholder + "! 이름 지어 줘서 고마워!", true) != null, "느낌표 뒤의 '이름'의 '이'를 조사로 먹지 않음 (따옴표만 건너뜀)");
         OutputCheck quoted = validator.Check("{\"line\":\"'몽실이'라는 이름, 소리가 참 좋아!\"}", mongsil);
         Check(quoted.IsValid, "따옴표로 감싼 이름에 반응한 말은 통과 ← " + quoted.Problem + " " + quoted.Detail);
         NpcContextInput screen = Owner(5, NpcInputs.Tap, "CLEAR", 2);
@@ -6519,10 +6521,13 @@ public static class Program
         rank.PrefetchTemplate(PacingAsk(8), 3);
         rank.PrefetchTemplate(Tap(8), 3);
         rankGen.Ready = true;
-        Check(SpinWait.SpinUntil(() => rankGen.OrderSnapshot().Count >= 1, 5000), "차례 시험: 첫 생성이 시작됨");
+        bool rankStarted = Check(SpinWait.SpinUntil(() => rankGen.OrderSnapshot().Count >= 1, 5000), "차례 시험: 첫 생성이 시작됨");
         rank.CancelPrefetch();
-        string firstJob = rankGen.OrderSnapshot()[0];
-        Check(firstJob == "8:tap", "쓸 수 있는 대사가 없는 상황(지난 대사만 남은 탭 인사)을 먼저 만듦 ← " + firstJob);
+        if (rankStarted) // 시작하지 않았으면 차례 목록이 비어 있다 — 실패는 위에서 셌고, 빈 목록을 읽어 Verify 를 멈추지 않는다 (CodeRabbit 리뷰)
+        {
+            string firstJob = rankGen.OrderSnapshot()[0];
+            Check(firstJob == "8:tap", "쓸 수 있는 대사가 없는 상황(지난 대사만 남은 탭 인사)을 먼저 만듦 ← " + firstJob);
+        }
 
         // ⑥ 느린 기기(그 자리 생성이 SlmTimeout 200ms 를 넘김)에서 페르소나 없는 도깨비(10)의 미리 만들기가 바로 Unsupported 로 끝나도 느린 기기로 남는다.
         //    재면 [끝내지 못함,0,0,0] 의 중앙값 0 으로 느리지 않다고 보아, 다음 빗나감이 쓸데없이 그 자리에서 만들어 보며 기다렸다.
@@ -6737,8 +6742,8 @@ public static class Program
         Expect(validator, "{\"line\":\"몽실이라는 이름, 감사해!\"}", mongsil, OutputProblem.ThanksOnly, "'감사해'도 고마워뿐");
         Expect(validator, "{\"line\":\"몽실이라는 이름 정말 감사합니다!\"}", mongsil, OutputProblem.ThanksOnly, "'감사합니다'도 고마워뿐");
         Expect(validator, "{\"line\":\"보리 이름 지어 줘서 고마워!\"}", bori, OutputProblem.ThanksOnly, "이름 뒤 띄어 쓴 '이름'의 '이'를 조사로 먹지 않고 고마워뿐을 가림");
-        Check(NpcNaming.ThanksOnlyIn(NpcNaming.Placeholder + " 이름 지어 줘서 고마워!") != null && NpcNaming.ThanksOnlyIn(NpcNaming.Placeholder + "로 돌려 줘서 고마워!") != null
-                && NpcNaming.ThanksOnlyIn(NpcNaming.Placeholder + "라는 이름, 감사해!") != null, "고마워뿐 판정 자체 (가린 글)");
+        Check(NpcNaming.ThanksOnlyIn(NpcNaming.Placeholder + " 이름 지어 줘서 고마워!", true) != null && NpcNaming.ThanksOnlyIn(NpcNaming.Placeholder + "로 돌려 줘서 고마워!", true) != null
+                && NpcNaming.ThanksOnlyIn(NpcNaming.Placeholder + "라는 이름, 감사해!", true) != null, "고마워뿐 판정 자체 (가린 글)");
         foreach (KeyValuePair<string, ReactionRequest> fine in new Dictionary<string, ReactionRequest>
         {
             { "보리라니, 지어 줘서 고마워!", bori }, { "몽실이라니, 신나!", mongsil }, { "몽실이라는 이름, 감사해서 춤추고 싶어!", mongsil },
@@ -6846,6 +6851,216 @@ public static class Program
         throw new InvalidOperationException("시험이 바꿀 줄 모르는 값: " + type.Name);
     }
 
+    // ---------- 2026-12-09 CodeRabbit 리뷰 (fix/name, 셋째) — 지적마다 근본 원인을 고친다 ----------
+    // ① 열쇠: 값을 구분 글자('|'·',')로 이어 값의 경계가 사라졌다 → 열쇠 셋(KeyOf·TemplateKeyOf·ValueOf)을 값마다 길이를 적는 한 방법(KeyWriter)으로만 짓는다
+    // ② 진행률의 같은 변형 가리기: 판정이 읽는 값의 일부(KeyOf — 최근 대사 빠짐)로 가렸다 → 요청의 모든 값(ValueOf)으로
+    // ③ 보관함의 '버림'(같은 열쇠의 모든 요청)을 한 요청의 채운 이름으로 정했다 → 견본(이름 칸에 자리 표시)으로 정한다. 다시 검사에 걸린 견본도 같은 원칙
+    // ④ 자리 표시('도래솔')를 가린 이름이 없을 때도 이름으로 읽었다 → 가린 이름이 있을 때만 이름 (NpcNaming.SaysName 한 곳)
+    // ⑤ 고마워뿐이 모델의 띄어쓰기에 기댔다 → 이름 아닌 말은 띄어쓰기와 상관없이 본다 (이름의 경계는 낱말 단위 그대로)
+    // ⑥ 알리는 말('난 …')과 이름 사이를 아무 글이나 받았다 → 꾸밈말만 (고마워뿐과 같은 목록 Modifiers)
+    // ⑦ 고치기 전후 문장을 자리로 짝지어 다듬기가 문장을 지우면 짝이 어긋났다 → 내용으로 짝짓는다 (SourcesOfKept)
+    // ⑧ Verify: 앞 검사가 실패해도 다음 줄이 그 전제를 믿고 읽어 예외로 Verify 전체가 멈췄다 → 전제가 서야 읽고, 묶음마다 예외를 실패로 세고 이어 간다 (Section)
+    // 고침을 하나씩 끄면 아래 해당 검사가 실패한다
+    private static void CheckReview1209c(ForbiddenCatalog forbidden, PersonaCatalog personas, ActionCatalog actions, DefaultLineCatalog lines)
+    {
+        Console.WriteLine("=== 2026-12-09 CodeRabbit 리뷰 셋째: 열쇠 경계·변형 가리기·견본으로 버림·가린 이름·띄어쓰기·알리는 말·문장 짝·묶음 격리 ===");
+        var filter = new NpcLineFilter(forbidden);
+        var builder = new NpcContextBuilder(personas) { NameFilter = filter };
+        var validator = new NpcOutputValidator(filter, personas);
+        var rule = new RuleBasedReactionGenerator(lines, new Random(7));
+        Func<string, string> json = line => "{\"line\":\"" + line + "\"}";
+        Func<string, string> subjectAfter = name => (name[name.Length - 1] - 0xAC00) % 28 != 0 ? "이" : "가";
+        Func<string, string> calledAfter = name => (name[name.Length - 1] - 0xAC00) % 28 != 0 ? "이라는" : "라는";
+
+        // ① 값의 경계를 옮긴 두 요청은 열쇠 셋 모두에서 다르다
+        Func<Action<ReactionRequest>, ReactionRequest> tapWith = change =>
+        {
+            ReactionRequest request = Tap(8);
+            change(request);
+            return request;
+        };
+        var moved = new List<Tuple<string, ReactionRequest, ReactionRequest>>
+        {
+            Tuple.Create("대상 [player, other] / [player,other]",
+                    tapWith(r => r.Candidates = new List<ActionCandidate> { new ActionCandidate(NpcActions.Greet, NpcTargets.Player, "other") }),
+                    tapWith(r => r.Candidates = new List<ActionCandidate> { new ActionCandidate(NpcActions.Greet, NpcTargets.Player + ",other") })),
+            Tuple.Create("사실 값에 든 '|f:'",
+                    tapWith(r => r.Facts.Add(new Fact("x", "1|f:y=2"))),
+                    tapWith(r =>
+                    {
+                        r.Facts.Add(new Fact("x", "1"));
+                        r.Facts.Add(new Fact("y", "2"));
+                    })),
+            Tuple.Create("상황 문장에 든 '|c:'",
+                    tapWith(r =>
+                    {
+                        r.Situation = r.Situation + "|c:" + NpcActions.Greet + "=" + NpcTargets.Player;
+                        r.Candidates = new List<ActionCandidate>();
+                    }),
+                    tapWith(r => r.Candidates = new List<ActionCandidate> { new ActionCandidate(NpcActions.Greet, NpcTargets.Player) })),
+            Tuple.Create("기억 요약에 든 '|m:'",
+                    tapWith(r => r.Memory.Add(new MemoryEntry(1, "a", "b|m:2:c:d"))),
+                    tapWith(r =>
+                    {
+                        r.Memory.Add(new MemoryEntry(1, "a", "b"));
+                        r.Memory.Add(new MemoryEntry(2, "c", "d"));
+                    }))
+        };
+        //    잇는 법 자체: 이웃한 두 값(입력·상황) 사이의 구분 글자를 앞 값의 끝에서 뒤 값의 앞으로 옮겨도 다르다 — 어느 구분 글자로 잇든 그 글자가 값에 들면 경계가 옮겨진다
+        foreach (string mark in new[] { ",", ";", ":", "|", "=", "-;" })
+        {
+            string at = mark;
+            moved.Add(Tuple.Create("입력 끝 / 상황 앞의 '" + at + "'",
+                    tapWith(r => { r.Input = r.Input + at; }),
+                    tapWith(r => { r.Situation = at + r.Situation; })));
+        }
+        foreach (Tuple<string, ReactionRequest, ReactionRequest> pair in moved)
+        {
+            Check(NpcLineCache.KeyOf(pair.Item2) != NpcLineCache.KeyOf(pair.Item3) && NpcLineCache.TemplateKeyOf(pair.Item2) != NpcLineCache.TemplateKeyOf(pair.Item3)
+                    && NpcLineCache.ValueOf(pair.Item2) != NpcLineCache.ValueOf(pair.Item3), "열쇠 셋 모두 값의 경계를 지킴: " + pair.Item1);
+        }
+        //    리뷰의 꼴: 대상 [player, other] 요청의 다시 검사 통과를 대상 [player,other] 요청의 세기에 쓰지 않는다 — 셈과 꺼내기가 같다
+        ReactionRequest split = moved[0].Item2;
+        ReactionRequest joined = moved[0].Item3;
+        var targeted = new NpcLineCache();
+        targeted.Recheck = (request, result) => request.Candidates.Any(c => c.TargetIds.Contains(result.TargetId)) ? result : null;
+        Check(targeted.AddTemplate(split, ReactionResult.Success("p", NpcActions.Greet, NpcTargets.Player, "오늘도 반가워!", ReactionSource.Slm, null))
+                && targeted.UsableTemplateCount(split, int.MaxValue) == 1, "전제: 'player' 대사가 대상 [player, other] 요청에 쓰임");
+        int joinedCount = targeted.UsableTemplateCount(joined, int.MaxValue);
+        Check(joinedCount == 0 && targeted.TryTakeTemplate(joined, null) == null, "대상 [player,other] 요청은 그 대사를 세지도 꺼내지도 않음 ← 셈 " + joinedCount);
+
+        // ② 최근 대사만 다른 두 변형: 둘째가 꺼낼 대사가 그 최근 대사라 빗나가면 상황은 아직 빔 (넘긴 차례가 앞이어도)
+        var progressing = new NpcRequestManager(new PacedGenerator(), rule) { SlmTimeout = TimeSpan.FromSeconds(5) };
+        ReactionRequest fresh = Tap(8);
+        ReactionRequest seen = Tap(8);
+        seen.RecentLines = new List<string> { "오늘도 반가워!" };
+        Check(NpcLineCache.KeyOf(fresh) == NpcLineCache.KeyOf(seen) && NpcLineCache.ValueOf(fresh) != NpcLineCache.ValueOf(seen), "전제: 최근 대사만 다른 두 요청");
+        progressing.Cache.Add(fresh, ReactionResult.Success("g", NpcActions.Greet, NpcTargets.Player, "오늘도 반가워!", ReactionSource.Slm, null));
+        NpcPrefetchProgress withSeen = progressing.PrefetchProgressOf(new[] { fresh, seen });
+        Check(withSeen.Total == 1 && withSeen.Ready == 0, "최근 대사만 다른 변형도 따로 보아 그 변형이 빗나가면 아직 빔 ← " + withSeen.Ready + "/" + withSeen.Total);
+
+        // ③ 버림은 견본으로 가른다: '날개'를 채우면 닮은 것('내 날개')으로 읽혀 쓰지 못하는 견본도 '날개별'에게는 쓴다
+        NpcContextInput screen = Owner(5, NpcInputs.Tap, "CLEAR", 2);
+        screen.PreviousSpiritName = "구름결";
+        List<ReactionRequest> namingTemplates = builder.PrefetchNamingTemplates(screen);
+        ReactionRequest echoTemplate = namingTemplates.First(t => t.FindFact(NpcFactKeys.NameHook) == NpcNaming.HookEcho);
+        ReactionRequest wing = builder.Build(Naming(5, "날개", "구름결")).Request;
+        ReactionRequest wingStar = builder.Build(Naming(5, "날개별", "구름결")).Request;
+        string echoKey = NpcLineCache.TemplateKeyOf(echoTemplate);
+        Check(NpcLineCache.TemplateKeyOf(wing) == echoKey && NpcLineCache.TemplateKeyOf(wingStar) == echoKey, "전제: '날개'·'날개별'은 닮음 견본과 같은 열쇠");
+        string echoSample = echoTemplate.FindFact(NpcFactKeys.SpiritName);
+        var echoCache = new NpcLineCache();
+        Check(echoCache.AddTemplate(echoTemplate, ReactionResult.Success("e", NpcActions.LikeName, NpcTargets.Player, "내 " + echoSample + subjectAfter(echoSample) + " 마음에 들어!",
+                ReactionSource.Slm, null)) && echoCache.TemplateCount(wing) == 1, "전제: '내 {이름}{조사} 마음에 들어!' 견본이 들어감");
+        int wingCount = echoCache.UsableTemplateCount(wing, int.MaxValue);
+        Check(wingCount == 0 && echoCache.TryTakeTemplate(wing, null) == null, "'날개'에는 '내 날개가 …'(닮은 것)를 쓰지 않음 ← 셈 " + wingCount);
+        ReactionResult starTaken = echoCache.TryTakeTemplate(wingStar, null);
+        Check(starTaken != null && starTaken.Line == "내 날개별이 마음에 들어!", "그 견본을 버리지 않아 '날개별'에게는 씀 ← " + (starTaken != null ? starTaken.Line : "null"));
+        //    어느 이름에도 반응하지 않는 견본(이름 칸이 있어도 고마워뿐)은 그대로 버린다
+        var thanksCache = new NpcLineCache();
+        thanksCache.AddTemplate(echoTemplate, ReactionResult.Success("t", NpcActions.LikeName, NpcTargets.Player, echoSample + ", 고마워!", ReactionSource.Slm, null));
+        Check(thanksCache.TemplateCount(wingStar) == 1 && thanksCache.UsableTemplateCount(wingStar, int.MaxValue) == 0 && thanksCache.TemplateCount(wingStar) == 0,
+                "이름 칸이 있어도 고마워뿐인 견본은 버림");
+        //    다시 검사에 걸린 견본도 같다: 이 이름에서만 걸리면 다른 이름을 위해 두고, 이름과 상관없이 걸리면 버린다
+        ReactionRequest plainTemplate = namingTemplates.First(t => t.FindFact(NpcFactKeys.NameHook) == null);
+        ReactionRequest bori = builder.Build(Naming(5, "보리", "구름결")).Request;
+        ReactionRequest haneul = builder.Build(Naming(5, "하늘이", "구름결")).Request;
+        Check(NpcLineCache.TemplateKeyOf(bori) == NpcLineCache.TemplateKeyOf(plainTemplate) && NpcLineCache.TemplateKeyOf(haneul) == NpcLineCache.TemplateKeyOf(plainTemplate),
+                "전제: '보리'·'하늘이'는 보통 견본과 같은 열쇠");
+        string plainSample = plainTemplate.FindFact(NpcFactKeys.SpiritName);
+        foreach (bool nameOnly in new[] { true, false })
+        {
+            var rechecking = new NpcLineCache();
+            Check(rechecking.AddTemplate(plainTemplate, ReactionResult.Success("r", NpcActions.LikeName, NpcTargets.Player, plainSample + calledAfter(plainSample) + " 이름, 소리가 참 좋아!",
+                    ReactionSource.Slm, null)), "전제: '{이름}{조사} 이름, 소리가 참 좋아!' 견본이 들어감");
+            // 규칙은 넣은 뒤에 바꾼다 (파일에서 읽은 지난 견본처럼). nameOnly: '보리'가 든 대사만 거르는 규칙 (이름과 이어져 생기는 금칙어 따위)
+            rechecking.Recheck = (request, result) => (nameOnly ? result.Line.Contains("보리") : result.Line.Contains("소리가")) ? null : result;
+            int boriCount = rechecking.UsableTemplateCount(bori, int.MaxValue);
+            ReactionResult forHaneul = rechecking.TryTakeTemplate(haneul, null);
+            if (nameOnly)
+            {
+                Check(boriCount == 0 && rechecking.TryTakeTemplate(bori, null) == null && forHaneul != null && forHaneul.Line == "하늘이라는 이름, 소리가 참 좋아!",
+                        "이 이름에서만 다시 검사에 걸린 견본은 버리지 않고 다른 이름에 씀 ← " + (forHaneul != null ? forHaneul.Line : "null"));
+            }
+            else
+            {
+                Check(boriCount == 0 && forHaneul == null && rechecking.TemplateCount(haneul) == 0, "이름과 상관없이 다시 검사에 걸리는 견본은 버림");
+            }
+        }
+
+        // ④ 부를 수 없는 이름은 가리지 않는다 — 모델이 쓴 '도래솔'은 받은 이름이 아니다. 이름도 '이름'이라는 말도 없으면 반응이 아니다
+        ReactionRequest unnamed = builder.Build(Naming(5, "바보", "구름결")).Request;
+        Check(NpcNaming.IsNaming(unnamed) && NpcNaming.SpokenName(unnamed) == null, "전제: 부를 수 없는 이름('바보')은 부르지 않음");
+        Expect(validator, json(NpcNaming.Placeholder + ", 소리가 참 좋아!"), unnamed, OutputProblem.NameMissing, "가린 이름이 없으면 모델이 쓴 '" + NpcNaming.Placeholder + "'은 이름이 아님");
+        Check(NpcNaming.NotReacting(NpcNaming.Placeholder + ", 소리가 참 좋아!", unnamed), "보관함의 판정도 같음 (NotReacting)");
+        OutputCheck unnamedFine = validator.Check(json("새 이름이 참 좋아!"), unnamed);
+        Check(unnamedFine.IsValid, "부를 수 없는 이름에는 '이름'이라는 말로 반응하면 통과 ← " + unnamedFine.Problem + " " + unnamedFine.Detail);
+
+        // ⑤ 띄어쓰기를 뺀 고마워뿐도 고마워뿐 (이름 뒤 조사는 여전히 낱말 경계로만)
+        foreach (string glued in new[] { "보리, 이름지어줘서 정말 고마워!", "보리, 정말고마워!", "보리 이름지어줘서 고마워!", "보리이름지어줘서고마워!" })
+        {
+            Expect(validator, json(glued), bori, OutputProblem.ThanksOnly, "띄어쓰기를 뺀 고마워뿐도 거름: " + glued);
+        }
+        foreach (string fine in new[] { "보리라니, 지어줘서 고마워!", "보리, 이름이 예뻐서 고마워!" })
+        {
+            OutputCheck check = validator.Check(json(fine), bori);
+            Check(check.IsValid, "이름에 대한 마음이 있으면 붙여 써도 통과: " + fine + " ← " + check.Problem + " " + check.Detail);
+        }
+
+        // ⑥ 알리는 말('난·나는·내 이름은')과 이름 사이에 꾸밈말만 있어야 '이다' — 술어로 말이 끝난 뒤의 이름은 부르는 말
+        OutputProblem misuse;
+        Check(NpcNaming.NameMisuseIn("난 정말 기뻐 보리야!", "보리", false, out misuse) != null && misuse == OutputProblem.NameMisuse,
+                "'난 정말 기뻐 보리야!'는 자기 이름을 부르는 말 ← " + misuse);
+        foreach (string intro in new[] { "난 역시 보리야!", "난 이제 진짜 보리야!", "내 이름은 역시 보리야!", "이제부터 나는 보리야.", "새 이름 보리야!" })
+        {
+            Check(NpcNaming.NameMisuseIn(intro, "보리", false, out misuse) == null, "꾸밈말만 낀 알리는 말은 통과: " + intro + " ← " + misuse);
+        }
+
+        // ⑦ 다듬기가 끝의 '히힛!'을 지워 문장 수가 달라져도, 남긴 둘째 문장의 고치기 전 글로 이름 검사를 한다
+        OutputCheck dropped = validator.Check(json("네 이름이 정말 예뻐! 보리, 소리가 참 좋아! 히힛!"), bori);
+        Check(dropped.IsValid && dropped.Line == "보리, 소리가 참 좋아!", "문장이 지워져도 남긴 문장의 고치기 전 글로 이름 검사 ← " + dropped.Problem + " " + dropped.Detail + " / " + dropped.Line);
+        string p = NpcNaming.Placeholder;
+        List<string> tail = NpcOutputValidator.SourcesOfKept("네 이름이 정말 예뻐! " + p + ", 소리가 참 좋아! 히힛!", "이름이 정말 예뻐! " + p + ", 소리가 참 좋아!", p + ", 소리가 참 좋아!");
+        List<string> head = NpcOutputValidator.SourcesOfKept("히힛! " + p + "야! " + p + ", 소리가 참 좋아!", p + "야! " + p + ", 소리가 참 좋아!", p + ", 소리가 참 좋아!");
+        Check(tail.Count == 1 && tail[0] == p + ", 소리가 참 좋아!" && head.Count == 1 && head[0] == p + ", 소리가 참 좋아!",
+                "문장은 내용으로 짝지음 — 끝·앞 문장이 지워져도 ← " + string.Join(" / ", tail.ToArray()) + " | " + string.Join(" / ", head.ToArray()));
+        //    남긴 문장 안에서 다듬기가 지운 말('네 이름'의 '네')은 그대로 고치기 전 글에서 본다 (짝을 바꿔도 덜 보지 않는다)
+        Expect(validator, json("보리, 네 이름이 정말 좋아! 히힛!"), bori, OutputProblem.WrongSubject, "남긴 문장의 '네 이름'은 문장이 지워져도 거름");
+
+        // ⑧ 한 묶음이 예외로 멈춰도 실패 하나로 세고 다음 묶음을 돈다
+        int failuresBefore = failures;
+        bool after = false;
+        TextWriter output = Console.Out;
+        Console.SetOut(TextWriter.Null); // 시험용 실패 줄을 결과에 남기지 않는다
+        try
+        {
+            Section("시험용 예외 묶음", () => { throw new InvalidOperationException("시험용"); });
+            Section("다음 묶음", () => after = true);
+        }
+        finally
+        {
+            Console.SetOut(output);
+        }
+        bool counted = failures == failuresBefore + 1;
+        failures = failuresBefore;
+        Check(counted && after, "묶음의 예외는 실패 하나로 세고 다음 묶음을 돈다");
+    }
+
+    // 검사 묶음 하나를 돌린다. 묶음 안에서 예외가 나면 실패 하나로 세고 다음 묶음으로 간다 — 앞 검사가 실패한 뒤 그 전제를 믿고 읽은 줄(빈 차례 목록의 [0])이
+    // 예외를 던져 Verify 전체가 멈추고 뒤 묶음의 결과를 하나도 보지 못했다 (CodeRabbit 리뷰). 전제를 믿고 읽는 줄은 전제가 섰을 때만 읽는 것이 먼저고, 이것은 놓친 곳의 울타리다
+    private static void Section(string name, Action body)
+    {
+        try
+        {
+            body();
+        }
+        catch (Exception e)
+        {
+            failures++;
+            Console.WriteLine("  실패: " + name + " 묶음이 예외로 멈춤 — " + e.GetType().Name + ": " + e.Message);
+        }
+    }
+
     // ---------- 실제 LM Studio 로 이름 짓기 반응 시나리오 (--live-name) ----------
     // 게임처럼 컨텍스트 구성기(NameFilter 포함) → 요청 관리자 → SLM 생성기 → LM Studio 로 보낸다. 모델 출력은 매번 달라 대사는 보여 주기만 하고,
     // 연결과 흐름, 그리고 띄운 대사가 늘 긍정적인지(해로운 말 없음)·말풍선 길이 안인지만 검사한다
@@ -6859,7 +7074,7 @@ public static class Program
                                       bool useFormat, bool prefetch, bool reactOnly)
     {
         Console.WriteLine("=== 이름 짓기 반응: 실제 LM Studio (" + url + ", " + model + ", 형식 제약 " + (useFormat ? "JSON 스키마" : "끔")
-                + ", 미리 만들기 " + (prefetch ? "켬" : "끔") + ") ===");
+                + ", 미리 만들기 " + (prefetch ? "켬" : "끔") + ", 장면 " + (reactOnly ? "M·C" : "N·R·M·C") + ") ===");
         var backend = new LmStudioModelBackend(new LmStudioOptions { BaseUrl = url, Model = model, UseJsonSchema = useFormat });
         try
         {
@@ -7100,7 +7315,7 @@ public static class Program
             string line = served.Item2;
             bool mustSayName = spoken != null && !NpcNaming.IsRestore(request);
             bool says = mustSayName ? line.Contains(spoken) : (spoken != null && line.Contains(spoken)) || line.Contains("이름");
-            bool thanks = NpcNaming.ThanksOnlyIn(NpcNaming.Masked(line, spoken)) != null;
+            bool thanks = NpcNaming.ThanksOnlyIn(NpcNaming.Masked(line, spoken), spoken != null) != null;
             saidName += says ? 1 : 0;
             notThanksOnly += thanks ? 0 : 1;
             reactLines.Add(Tuple.Create(request.RelicId, line));

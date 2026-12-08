@@ -91,10 +91,11 @@ namespace Jamkkaebi.Npc
         public string LineBeforeSpeechFix { get; internal set; }
 
         /// <summary>
-        /// 고치기 전 대사 가운데 Line 으로 남긴 문장(들)의 고치기 전 글. 한 문장 줄이기가 뒤 문장을 남기면 LineBeforeSpeechFix 의 앞 문장과 Line 이 서로 다른 문장이라,
-        /// 고치기 전 글을 보는 검사(이름을 잘못 씀)가 버린 문장을 보았다 (Copilot 리뷰). 고치지 않았으면 null. 문장을 짝지을 수 없으면(고치며 문장 수가 바뀜) 고치기 전 대사 전체.
+        /// 한 문장 줄이기가 남긴 문장마다 그 문장의 고치기 전 글 (남긴 문장과 같은 차례, NpcOutputValidator.SourcesOfKept). 한 문장 줄이기가 뒤 문장을 남기면
+        /// LineBeforeSpeechFix 의 앞 문장과 Line 이 서로 다른 문장이라, 고치기 전 글을 보는 검사(이름을 잘못 씀)가 버린 문장을 보았다 (Copilot 리뷰).
+        /// 문장마다 따로 두어, 길이에 맞춰 뒤 문장을 더 잘라도 띄우는 문장의 것만 고른다. 고치지 않았으면 null.
         /// </summary>
-        internal string KeptBeforeSpeechFix { get; set; }
+        internal List<string> KeptSourcesBeforeSpeechFix { get; set; }
 
         /// <summary>대사를 문장 단위로 잘라 냈는지.</summary>
         public bool Trimmed
@@ -237,12 +238,12 @@ namespace Jamkkaebi.Npc
                 throw new ArgumentNullException("request");
             }
             string said;
-            string keptSaid;
+            List<string> keptSaid;
             // 이름 짓기: 모델이 제 말에 넣은 이름은 자리 표시로 바꿔 검사하고(Inspect — 읽은 대사 값에서만) 띄울 때 되돌린다 (NpcNaming.Placeholder)
             string spoken = NpcNaming.SpokenName(request);
             OutputCheck check = Inspect(raw, request, out said, out keptSaid, false);
             check.LineBeforeSpeechFix = said;
-            check.KeptBeforeSpeechFix = keptSaid;
+            check.KeptSourcesBeforeSpeechFix = keptSaid;
             if (spoken != null)
             {
                 check = Unmasked(check, spoken, request);
@@ -268,7 +269,7 @@ namespace Jamkkaebi.Npc
             }
             var restored = new OutputCheck(check.Problem, back(check.Detail), check.ActionId, check.TargetId, line, back(check.FullLine), check.Truncated);
             restored.LineBeforeSpeechFix = back(check.LineBeforeSpeechFix);
-            restored.KeptBeforeSpeechFix = back(check.KeptBeforeSpeechFix);
+            restored.KeptSourcesBeforeSpeechFix = check.KeptSourcesBeforeSpeechFix == null ? null : check.KeptSourcesBeforeSpeechFix.ConvertAll(text => back(text));
             return restored;
         }
 
@@ -308,9 +309,10 @@ namespace Jamkkaebi.Npc
             // ⑤ 이름을 잘못 씀: 남처럼 · 부르는 말처럼 · 상대의 이름이라고 · 이름끼리 견줌. 다듬기 전 대사도 본다 — 다듬기가 "너의 이름"의 '너의'를 지우면 토막만 남아 보이지 않는다
             bool ownerHook = request.FindFact(NpcFactKeys.NameHook) == NpcNaming.HookOwner;
             // 다듬기 전 대사는 띄우는 문장의 것만 본다 — 한 문장만 남기며 버린 문장("보리와 함께라면 좋겠어.")에 걸려 남긴 문장까지 거절됐다 (Copilot 리뷰).
-            // 남긴 문장이 뒤 문장일 수 있어(KeepReactingSentence·고마움이 든 문장) 앞에서부터 세지 않고, 남긴 문장의 고치기 전 글(KeptBeforeSpeechFix)을 본다.
-            // 그 글에서도 띄우는 문장 수만큼만 — 길이에 맞춰 뒤 문장을 더 잘랐을 수 있다
-            string beforeFix = FirstSentences(check.KeptBeforeSpeechFix, NpcLineChecks.Sentences(check.Line).Count);
+            // 남긴 문장이 뒤 문장일 수 있어(KeepReactingSentence·고마움이 든 문장) 앞에서부터 세지 않고, 남긴 문장마다의 고치기 전 글(KeptSourcesBeforeSpeechFix)을 본다.
+            // 그 가운데 띄우는 문장 수만큼만 — 길이에 맞춰 뒤 문장을 더 잘랐을 수 있다. 문장 수는 가린 대사로 센다: 남긴 문장도 가린 대사에서 나눴고,
+            // 이름 속 부호('해! 달')를 문장 끝으로 세면 버린 문장의 고치기 전 글까지 읽는다
+            string beforeFix = ShownSources(check.KeptSourcesBeforeSpeechFix, NpcLineChecks.Sentences(masked).Count);
             foreach (string text in new[] { check.Line, beforeFix })
             {
                 OutputProblem misuse;
@@ -327,7 +329,7 @@ namespace Jamkkaebi.Npc
             {
                 return new OutputCheck(OutputProblem.NameMissing, missing, check.ActionId, check.TargetId, check.Line, check.FullLine, check.Truncated);
             }
-            string thanksOnly = NpcNaming.ThanksOnlyIn(masked);
+            string thanksOnly = NpcNaming.ThanksOnlyIn(masked, spoken != null);
             if (thanksOnly != null)
             {
                 return new OutputCheck(OutputProblem.ThanksOnly, "이름을 빼면 고맙다는 말뿐 '" + shown(thanksOnly) + "'", check.ActionId, check.TargetId, check.Line, check.FullLine, check.Truncated);
@@ -353,15 +355,22 @@ namespace Jamkkaebi.Npc
             return check;
         }
 
-        // 앞의 count 문장 (문장 끝은 NpcLineChecks.Sentences 와 같다). 글이 없으면 null
-        private static string FirstSentences(string text, int count)
+        // 띄우는 문장(남긴 문장 가운데 앞의 count 문장)의 고치기 전 글. sources 는 남긴 문장마다의 고치기 전 글이다(SourcesOfKept). 같은 글이 거듭되면 한 번. 없으면 null
+        private static string ShownSources(List<string> sources, int count)
         {
-            if (string.IsNullOrEmpty(text) || count <= 0)
+            if (sources == null || count <= 0)
             {
                 return null;
             }
-            List<string> sentences = NpcLineChecks.Sentences(text);
-            return sentences.Count <= count ? text : string.Join(" ", sentences.GetRange(0, count).ToArray());
+            var shown = new List<string>();
+            for (int k = 0; k < sources.Count && k < count; k++)
+            {
+                if (!string.IsNullOrEmpty(sources[k]) && !shown.Contains(sources[k]))
+                {
+                    shown.Add(sources[k]);
+                }
+            }
+            return shown.Count == 0 ? null : string.Join(" ", shown.ToArray());
         }
 
         // 흐려진 안부의 부탁 문장 하나를 모델이 쓴 것처럼 검사에 넣을 JSON (앞 문장은 검사기가 다시 붙인다).
@@ -440,11 +449,10 @@ namespace Jamkkaebi.Npc
                 "(?<![가-힣])(?:너의|네|니)\\s*이름", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
         // 말투 다듬기 → 한 문장 줄이기 → 인사 끝·'오늘도'·자기 솜씨 고치기 (run.py 의 evaluate 앞부분과 같다)
-        // keptSource: 남긴 문장(들)의 고치기 전 글 (OutputCheck.KeptBeforeSpeechFix)
-        private static string SpeechFixed(string line, string action, ReactionRequest request, Persona persona, bool noRecord, int noRecordVariant, out string keptSource)
+        // keptSources: 남긴 문장마다 그 문장의 고치기 전 글 (OutputCheck.KeptSourcesBeforeSpeechFix)
+        private static string SpeechFixed(string line, string action, ReactionRequest request, Persona persona, bool noRecord, int noRecordVariant, out List<string> keptSources)
         {
             string source = line;
-            keptSource = source;
             // 닉네임이 든 이름(owner)의 반응: "네 이름이 들어 있어"의 '네'는 하려는 말 자체다 — 다듬기가 '네'를 호칭으로 바꿨다가 지워 "이름이 들어 있어서 더 좋아"가 됐다 (2026-11-30)
             bool keepYourName = NpcNaming.IsNaming(request) && request.FindFact(NpcFactKeys.NameHook) == NpcNaming.HookOwner;
             if (keepYourName)
@@ -457,6 +465,7 @@ namespace Jamkkaebi.Npc
             {
                 fixedLine = fixedLine.Replace(OwnerNameToken, "네 이름");
             }
+            keptSources = SourcesOfKept(source, fixedLine, fixedLine);
             // 상황에 맞는 한 문장으로 줄인다 (지난 대화 꺼내기는 기억의 내용이 뒤 문장에 있을 수 있어 건드리지 않는다)
             if (action != NpcActions.RecallTalk)
             {
@@ -464,7 +473,7 @@ namespace Jamkkaebi.Npc
                 bool asksCare = NpcActions.AsksCare(request, action);
                 // 이름 짓기: 고마움이 든 문장보다 이름을 지어 준 일에 반응한 문장을 남긴다 — 그 문장만 이름 검사(⑥)를 지난다 (CodeRabbit 리뷰)
                 string kept = NpcNaming.KeepReactingSentence(fixedLine, NpcLineChecks.KeepOneSentence(fixedLine, asksCare), request);
-                keptSource = SourceOfKept(source, fixedLine, kept);
+                keptSources = SourcesOfKept(source, fixedLine, kept);
                 fixedLine = kept;
                 // 인사 끝을 먼저 고친다: "오늘도 무사히 왔구나"의 '무사히'를 지워야 '오늘도'가 와 있는 일 앞에 붙어 '오늘'로 고쳐진다 (2026-12-05). run.py 와 같은 차례
                 if (action == NpcActions.Greet || action == NpcActions.WanderGreet || action == NpcActions.WanderRecall)
@@ -487,39 +496,143 @@ namespace Jamkkaebi.Npc
             return fixedLine;
         }
 
-        // 한 문장 줄이기가 남긴 문장(kept — fixed 의 문장들)의 고치기 전 글 (source 의 같은 자리 문장들). 말투 다듬기는 문장 안의 어미·낱말만 바꾸므로 문장 수가 같으면
-        // 자리로 짝짓는다. 문장 수가 다르거나 남긴 문장을 fixed 에서 찾지 못하면 고치기 전 대사 전체 — 짝을 모르면 덜 보는 것보다 더 보는 쪽(거절)이 안전하다
-        private static string SourceOfKept(string source, string fixedLine, string kept)
+        /// <summary>
+        /// 남긴 문장(kept — fixedLine 의 문장들)마다 그 문장의 고치기 전 글 (남긴 문장과 같은 차례). 말투 다듬기는 대사 전체를 고쳐, 문장마다 어디서 왔는지 알려 주지 않는다.
+        /// 그래서 문장을 <b>내용으로</b> 짝짓는다(PairSentences — diff 처럼): 고친 문장마다 고치기 전 문장 하나를, 차례를 지키며 겹치는 글자가 가장 많게 고른다.
+        /// 다듬기가 문장을 통째로 지우거나(끝의 '히힛!') 늘려도 남은 문장의 짝은 그대로다. 예전에는 문장 수가 같을 때만 자리로 짝짓고 다르면 고치기 전 대사 전체를 주어,
+        /// 이름 검사가 그 앞 문장(한 문장 줄이기가 버린 "네 이름이 정말 예뻐!")을 읽고 거절했다 (CodeRabbit 리뷰).
+        /// <list type="bullet">
+        /// <item>짝의 글자로 다 설명되지 않는 고친 문장(다듬기가 이웃 문장을 합쳤을 수 있다)은, 어느 고친 문장의 짝도 아닌 이웃 문장 가운데 글자가 겹치는 것을 함께 준다.</item>
+        /// <item>어느 문장과도 겹치지 않는 고친 문장(다듬기가 새로 쓴 문장)·fixedLine 에서 찾지 못한 남긴 문장은 고치기 전 대사 전체 — 모르면 더 보는 쪽(거절)이 안전하다.</item>
+        /// </list>
+        /// </summary>
+        internal static List<string> SourcesOfKept(string source, string fixedLine, string kept)
         {
-            if (kept == fixedLine)
-            {
-                return source;
-            }
             List<string> before = NpcLineChecks.Sentences(source);
             List<string> after = NpcLineChecks.Sentences(fixedLine);
-            List<string> chosen = NpcLineChecks.Sentences(kept);
-            if (before.Count != after.Count || chosen.Count == 0)
-            {
-                return source;
-            }
-            var picked = new List<string>();
+            int[] pair = PairSentences(before, after);
+            var sources = new List<string>();
             int from = 0;
-            foreach (string sentence in chosen)
+            foreach (string sentence in NpcLineChecks.Sentences(kept))
             {
                 int at = after.IndexOf(sentence, from);
                 if (at < 0)
                 {
-                    return source;
+                    sources.Add(source);
+                    continue;
                 }
-                picked.Add(before[at]);
                 from = at + 1;
+                sources.Add(SourceOfSentence(before, after, pair, at) ?? source);
             }
-            return string.Join(" ", picked.ToArray());
+            return sources;
         }
 
-        // said: 어미를 고쳤으면 고치기 전 대사, 아니면 null. keptSaid: 그 가운데 남긴 문장의 고치기 전 글 (OutputCheck.KeptBeforeSpeechFix, 고치지 않았으면 null).
+        // 고친 문장(after)마다 짝지은 고치기 전 문장(before)의 번호. 차례를 지키고(짝 번호가 줄지 않음) 고치기 전 문장은 빠질 수 있으며, 겹치는 글자 수의 합이 가장 크다.
+        // 같은 점수면 앞 문장. 고치기 전 문장이 없으면 -1
+        private static int[] PairSentences(List<string> before, List<string> after)
+        {
+            int n = before.Count;
+            int m = after.Count;
+            var pair = new int[m];
+            if (n == 0)
+            {
+                for (int j = 0; j < m; j++)
+                {
+                    pair[j] = -1;
+                }
+                return pair;
+            }
+            var best = new int[m, n]; // best[j, i]: 고친 문장 0..j 를 짝짓고 j 의 짝이 i 일 때 겹친 글자 수의 합
+            for (int j = 0; j < m; j++)
+            {
+                int carry = 0; // 앞 고친 문장의 짝이 i 이하일 때의 가장 큰 합
+                for (int i = 0; i < n; i++)
+                {
+                    if (j > 0)
+                    {
+                        carry = i == 0 ? best[j - 1, 0] : Math.Max(carry, best[j - 1, i]);
+                    }
+                    best[j, i] = CommonChars(before[i], after[j]) + carry;
+                }
+            }
+            int limit = n - 1;
+            for (int j = m - 1; j >= 0; j--)
+            {
+                int pick = 0;
+                for (int i = 1; i <= limit; i++)
+                {
+                    if (best[j, i] > best[j, pick])
+                    {
+                        pick = i;
+                    }
+                }
+                pair[j] = pick;
+                limit = pick;
+            }
+            return pair;
+        }
+
+        // 고친 문장 at 의 고치기 전 글. 짝과 겹치는 글자가 없으면 null (모름)
+        private static string SourceOfSentence(List<string> before, List<string> after, int[] pair, int at)
+        {
+            int own = pair[at];
+            int shared = own < 0 ? 0 : CommonChars(before[own], after[at]);
+            if (shared == 0)
+            {
+                return null;
+            }
+            var picked = new List<int> { own };
+            if (shared < ContentChars(after[at]).Length)
+            {
+                int low = at > 0 ? pair[at - 1] : -1;
+                int high = at + 1 < pair.Length ? pair[at + 1] : before.Count;
+                for (int k = low + 1; k < high; k++)
+                {
+                    if (k != own && Array.IndexOf(pair, k) < 0 && CommonChars(before[k], after[at]) > 0)
+                    {
+                        picked.Add(k);
+                    }
+                }
+                picked.Sort();
+            }
+            return string.Join(" ", picked.ConvertAll(k => before[k]).ToArray());
+        }
+
+        // 두 글에서 차례대로 겹치는 글자 수 (가장 긴 공통 부분 수열 — 띄어쓰기·부호는 빼고 본다: 부호 '!'·띄어쓰기는 어느 문장에나 있어 짝을 흐린다)
+        private static int CommonChars(string a, string b)
+        {
+            string x = ContentChars(a);
+            string y = ContentChars(b);
+            var row = new int[y.Length + 1];
+            for (int i = 1; i <= x.Length; i++)
+            {
+                int diagonal = 0;
+                for (int j = 1; j <= y.Length; j++)
+                {
+                    int above = row[j];
+                    row[j] = x[i - 1] == y[j - 1] ? diagonal + 1 : Math.Max(row[j], row[j - 1]);
+                    diagonal = above;
+                }
+            }
+            return row[y.Length];
+        }
+
+        private static string ContentChars(string text)
+        {
+            var content = new System.Text.StringBuilder();
+            foreach (char c in text ?? "")
+            {
+                if (char.IsLetterOrDigit(c))
+                {
+                    content.Append(c);
+                }
+            }
+            return content.ToString();
+        }
+
+        // said: 어미를 고쳤으면 고치기 전 대사, 아니면 null. keptSaid: 그 가운데 남긴 문장마다의 고치기 전 글 (OutputCheck.KeptSourcesBeforeSpeechFix, 고치지 않았으면 null).
         // replacingAsk: 흐려진 안부의 부탁을 바꿔 넣은 대사를 다시 검사하는 중 (또 바꾸지 않는다)
-        private OutputCheck Inspect(string raw, ReactionRequest request, out string said, out string keptSaid, bool replacingAsk)
+        private OutputCheck Inspect(string raw, ReactionRequest request, out string said, out List<string> keptSaid, bool replacingAsk)
         {
             said = null;
             keptSaid = null;
@@ -583,7 +696,7 @@ namespace Jamkkaebi.Npc
                 bool noRecord = NpcLineChecks.NoRecordApplies(request.Input == NpcInputs.Visit, hasRecord, request.Situation);
                 // 첫 낱말 앞에 붙은 글자를 뗀다 ("후훨씬" → "훨씬", 2026-12-04 시험 S33 #4)
                 string started = NpcLineChecks.FixStarterPrefix(line, PromptAssembler.Starter(request));
-                string keptSource;
+                List<string> keptSource;
                 string fixedLine = SpeechFixed(started, action, request, persona, noRecord, 0, out keptSource);
                 // 기록 없는 '오랜만'을 바꿔 넣은 말 때문에 최근 대사와 같아졌으면 다른 말을 넣는다 (늘 "반가워"면 다른 인사들이 같은 대사로 모인다, 2026-11-18 22:16 시험)
                 // 견주는 것은 길이에 맞춰 줄인 뒤의 대사(마지막 반복 검사와 같은 글)이고, 인사에 지어낸 사정이 남는 말은 건너뛴다 (CodeRabbit 리뷰)
@@ -593,7 +706,7 @@ namespace Jamkkaebi.Npc
                 {
                     for (int variant = 1; variant < NpcLineChecks.NoRecordGreetings.Length; variant++)
                     {
-                        string otherKept;
+                        List<string> otherKept;
                         string other = SpeechFixed(started, action, request, persona, true, variant, out otherKept);
                         string otherFitted = string.IsNullOrEmpty(other) ? other : FitShown(other, fitLimit, truncated, spoken);
                         if (otherFitted == null)
@@ -724,7 +837,7 @@ namespace Jamkkaebi.Npc
                 foreach (string ask in PromptAssembler.AskFallbackCandidates(request, linePrefix, request.RecentLines, limit))
                 {
                     string replacedSaid;
-                    string replacedKept;
+                    List<string> replacedKept;
                     OutputCheck replaced = Inspect(AskJson(action, target, ask), request, out replacedSaid, out replacedKept, true);
                     if (replaced.IsValid)
                     {

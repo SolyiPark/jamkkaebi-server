@@ -41,6 +41,15 @@ namespace Jamkkaebi.Npc
                 EchoThing = request.FindFact(NpcFactKeys.NameEcho)
             };
         }
+
+        /// <summary>이름만 바꾼 값 (나머지 칸은 그대로). 보관함이 견본을 이름 값과 상관없이 볼 때 이름 칸에 자리 표시를 넣는 데 쓴다.</summary>
+        public SlotValues WithSpiritName(string name)
+        {
+            return new SlotValues
+            {
+                TimeWord = TimeWord, Address = Address, VisitCount = VisitCount, CareDays = CareDays, SpiritName = name, EchoThing = EchoThing
+            };
+        }
     }
 
     /// <summary>
@@ -110,6 +119,12 @@ namespace Jamkkaebi.Npc
             return !string.IsNullOrEmpty(line) && line.IndexOf('{') >= 0
                     && (line.Contains(TimeSlot) || line.Contains(AddressSlot) || line.Contains(AddressVocativeSlot) || line.Contains(CountSlot) || line.Contains(DaysSlot)
                         || line.Contains(NameSlot) || line.Contains(ThingSlot));
+        }
+
+        /// <summary>이름 짓기의 이름 칸(<c>{이름}</c>)이 있는지. 이름은 칸으로 안다 — 채운 글에서 이름을 찾으면 닮은 것('내 날개')·모델이 쓴 낱말과 섞인다.</summary>
+        public static bool HasNameSlot(string line)
+        {
+            return line != null && line.Contains(NameSlot);
         }
 
         /// <summary>대사에 들어 있는 칸의 이름 ("시간대·호칭" 꼴). 없으면 빈 글.</summary>

@@ -23,9 +23,11 @@ namespace Jamkkaebi.Npc
             public DateTime At;
             public bool FromStore;   // 파일에서 읽어 넣은 대사 (ImportTemplates)
             // 다시 검사(Recheck)가 통과시킨 것: 무엇을 넣어 봤는지(RecheckInput — 검사기의 판, 요청의 모든 값, 칸 채운 대사)와 그 결과. 로딩 화면이 0.5초마다,
-            // 일꾼이 작업을 고를 때마다 세므로 같은 입력을 다시 검사하지 않는다. 입력이 하나라도 다르면 다시 검사한다. 걸린 것은 버리므로 남기지 않는다
+            // 일꾼이 작업을 고를 때마다 세므로 같은 입력을 다시 검사하지 않는다. 입력이 하나라도 다르면 다시 검사한다
             public string RecheckedFor;
             public ReactionResult Rechecked;
+            // 다시 검사에 걸렸지만 이 요청의 이름 탓이라 두는 것(NotForThisRequest)의 입력 — 셀 때마다 두 번(이름·자리 표시) 검사하지 않게. 어느 요청에도 걸리는 것은 버리므로 남기지 않는다
+            public string RejectedFor;
         }
 
         private int takenFromStore;
@@ -90,47 +92,107 @@ namespace Jamkkaebi.Npc
         /// </summary>
         public static string KeyOf(ReactionRequest request)
         {
-            var builder = new StringBuilder();
-            builder.Append(request.RelicId).Append('|').Append(request.Mode).Append('|').Append(request.Input).Append('|').Append(request.Situation);
-            if (request.Candidates != null)
+            var key = new KeyWriter(ExactPrefix);
+            key.Add(request.RelicId).Add(request.Mode.ToString()).Add(request.Input).Add(request.Situation);
+            AddSituationParts(key, request, fact => fact.Key == NpcFactKeys.Awakening || fact.Key == NpcFactKeys.StoryIndex);
+            key.Add(request.Nickname).Add(request.Familiar);
+            return key.ToString();
+        }
+
+        // 서버 값까지 같은 열쇠의 머리. 칸 있는 대사 열쇠(TemplatePrefix)와 한 목록에서 견주므로(작업 줄·미리 만드는 중인 열쇠) 서로 다른 머리로 시작한다
+        private const string ExactPrefix = "K|";
+
+        /// <summary>
+        /// 열쇠 글을 짓는 것. 값마다 길이를 앞에 적어("길이:값;") 값 속에 어떤 글자가 있어도 다음 값의 경계로 읽히지 않고, 목록은 개수를 먼저 적는다(null 은 '-').
+        /// 구분 글자('|'·','·'=')로만 이으면 대상 ["player","other"] 와 ["player,other"] 가 같은 열쇠·같은 다시 검사 열쇠가 되어 한 요청의 통과를 다른 요청에 썼고
+        /// (CodeRabbit 리뷰), 사실 값('|f:'가 든 이름)이 다른 사실처럼 읽힐 수 있었다. 열쇠 셋(KeyOf·TemplateKeyOf·ValueOf)이 모두 이것으로만 짓는다 —
+        /// 곳마다 잇는 법이 달라 한 곳만 고쳐지고 다른 곳에 같은 지적이 다시 오지 않게.
+        /// </summary>
+        private sealed class KeyWriter
+        {
+            private readonly StringBuilder builder;
+
+            public KeyWriter(string prefix)
             {
-                foreach (ActionCandidate candidate in request.Candidates)
+                builder = new StringBuilder(prefix);
+            }
+
+            public KeyWriter Add(string value)
+            {
+                if (value == null)
                 {
-                    if (candidate != null)
-                    {
-                        builder.Append("|c:").Append(candidate.ActionId).Append('=')
-                               .Append(string.Join(",", (candidate.TargetIds ?? new List<string>()).ToArray()));
-                    }
+                    builder.Append("-;"); // null 과 빈 글을 가른다 (빈 글은 "0:;")
+                }
+                else
+                {
+                    builder.Append(value.Length.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append(':').Append(value).Append(';');
+                }
+                return this;
+            }
+
+            public KeyWriter Add(int value)
+            {
+                return Add(value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
+
+            public KeyWriter Add(bool value)
+            {
+                return Add(value ? "1" : "0");
+            }
+
+            // 목록: 개수 뒤에 항목마다 write. 목록이 null 이면 '-'
+            public KeyWriter AddList<T>(ICollection<T> items, Action<KeyWriter, T> write)
+            {
+                if (items == null)
+                {
+                    builder.Append("-;");
+                    return this;
+                }
+                Add(items.Count);
+                foreach (T item in items)
+                {
+                    write(this, item);
+                }
+                return this;
+            }
+
+            public override string ToString()
+            {
+                return builder.ToString();
+            }
+        }
+
+        // 두 열쇠(KeyOf·TemplateKeyOf)가 함께 넣는 것: 후보(행동·대상 목록), 사실(skipFact 가 아닌 것 — 키·값 차례로 늘어놓아 넘긴 차례와 상관없이 같은 열쇠), 기억
+        private static void AddSituationParts(KeyWriter key, ReactionRequest request, Predicate<Fact> skipFact)
+        {
+            key.AddList(request.Candidates, (k, candidate) =>
+            {
+                k.Add(candidate == null ? null : candidate.ActionId);
+                k.AddList(candidate == null ? null : candidate.TargetIds, (t, target) => t.Add(target));
+            });
+            var facts = new List<Fact>();
+            foreach (Fact fact in request.Facts ?? new List<Fact>())
+            {
+                if (fact != null && !skipFact(fact))
+                {
+                    facts.Add(fact);
                 }
             }
-            var facts = new List<string>();
-            if (request.Facts != null)
+            facts.Sort((a, b) =>
             {
-                foreach (Fact fact in request.Facts)
+                int byKey = string.CompareOrdinal(a.Key, b.Key);
+                return byKey != 0 ? byKey : string.CompareOrdinal(a.Value, b.Value);
+            });
+            key.AddList(facts, (k, fact) => k.Add(fact.Key).Add(fact.Value));
+            key.AddList(request.Memory, (k, memory) =>
+            {
+                if (memory == null)
                 {
-                    if (fact != null && fact.Key != NpcFactKeys.Awakening && fact.Key != NpcFactKeys.StoryIndex)
-                    {
-                        facts.Add(fact.Key + "=" + fact.Value);
-                    }
+                    k.Add((string)null);
+                    return;
                 }
-            }
-            facts.Sort(StringComparer.Ordinal);
-            foreach (string fact in facts)
-            {
-                builder.Append("|f:").Append(fact);
-            }
-            if (request.Memory != null)
-            {
-                foreach (MemoryEntry memory in request.Memory)
-                {
-                    if (memory != null)
-                    {
-                        builder.Append("|m:").Append(memory.DaysAgo).Append(':').Append(memory.ActionId).Append(':').Append(memory.Summary);
-                    }
-                }
-            }
-            builder.Append("|n:").Append(request.Nickname).Append(':').Append(request.Familiar);
-            return builder.ToString();
+                k.Add(memory.DaysAgo).Add(memory.ActionId).Add(memory.Summary);
+            });
         }
 
         private static readonly Regex SituationTime = new Regex("(?<=주인이 )(새벽|아침|오전|낮|저녁|밤)(?=에 )", RegexOptions.CultureInvariant);
@@ -145,7 +207,6 @@ namespace Jamkkaebi.Npc
         /// </summary>
         public static string TemplateKeyOf(ReactionRequest request)
         {
-            var builder = new StringBuilder(TemplatePrefix);
             string situation = SituationCount.Replace(SituationTime.Replace(request.Situation ?? "", NpcLineSlots.TimeSlot), NpcLineSlots.CountSlot);
             // 이름 짓기의 닮음: 무엇을 닮았든 한 견본 — 상황 문장의 닮은 것(과 조사)을 칸으로 (2026-11-30, 상황별 견본 하나)
             string echoThing = request.FindFact(NpcFactKeys.NameEcho);
@@ -153,48 +214,13 @@ namespace Jamkkaebi.Npc
             {
                 situation = NpcLineChecks.Cached(System.Text.RegularExpressions.Regex.Escape(echoThing) + "(?:과|와)").Replace(situation, NpcLineSlots.ThingSlot);
             }
-            builder.Append(request.RelicId).Append('|').Append(request.Mode).Append('|').Append(request.Input).Append('|').Append(situation);
-            if (request.Candidates != null)
-            {
-                foreach (ActionCandidate candidate in request.Candidates)
-                {
-                    if (candidate != null)
-                    {
-                        builder.Append("|c:").Append(candidate.ActionId).Append('=')
-                               .Append(string.Join(",", (candidate.TargetIds ?? new List<string>()).ToArray()));
-                    }
-                }
-            }
-            var facts = new List<string>();
-            if (request.Facts != null)
-            {
-                foreach (Fact fact in request.Facts)
-                {
-                    if (fact != null && fact.Key != NpcFactKeys.Awakening && fact.Key != NpcFactKeys.StoryIndex && fact.Key != NpcFactKeys.TimeOfDay
-                            && fact.Key != NpcFactKeys.VisitCount30d && fact.Key != NpcFactKeys.VisitDays && fact.Key != NpcFactKeys.LastCareDaysAgo
-                            && fact.Key != NpcFactKeys.SpiritName && fact.Key != NpcFactKeys.NameHook && fact.Key != NpcFactKeys.NameEcho)
-                    // 이름 짓기: 이름은 칸({이름}), 닮은 것도 칸({닮은것}), 기뻐할 거리는 상황 문장이 가른다(닉네임·닮음만 싣는다) — 바뀐 꼴은 열쇠에 남는다
-                    {
-                        facts.Add(fact.Key + "=" + fact.Value);
-                    }
-                }
-            }
-            facts.Sort(StringComparer.Ordinal);
-            foreach (string fact in facts)
-            {
-                builder.Append("|f:").Append(fact);
-            }
-            if (request.Memory != null)
-            {
-                foreach (MemoryEntry memory in request.Memory)
-                {
-                    if (memory != null)
-                    {
-                        builder.Append("|m:").Append(memory.DaysAgo).Append(':').Append(memory.ActionId).Append(':').Append(memory.Summary);
-                    }
-                }
-            }
-            return builder.ToString();
+            var key = new KeyWriter(TemplatePrefix);
+            key.Add(request.RelicId).Add(request.Mode.ToString()).Add(request.Input).Add(situation);
+            // 이름 짓기: 이름은 칸({이름}), 닮은 것도 칸({닮은것}), 기뻐할 거리는 상황 문장이 가른다(닉네임·닮음만 싣는다) — 바뀐 꼴은 열쇠에 남는다
+            AddSituationParts(key, request, fact => fact.Key == NpcFactKeys.Awakening || fact.Key == NpcFactKeys.StoryIndex || fact.Key == NpcFactKeys.TimeOfDay
+                    || fact.Key == NpcFactKeys.VisitCount30d || fact.Key == NpcFactKeys.VisitDays || fact.Key == NpcFactKeys.LastCareDaysAgo
+                    || fact.Key == NpcFactKeys.SpiritName || fact.Key == NpcFactKeys.NameHook || fact.Key == NpcFactKeys.NameEcho);
+            return key.ToString();
         }
 
         /// <summary>그 상황으로 미리 만든 칸 있는 대사 수.</summary>
@@ -343,11 +369,12 @@ namespace Jamkkaebi.Npc
         // 보관한 대사 하나를 이 요청에 꺼낼 수 있는지. 꺼내기(TryTake·TryTakeTemplate)·세기(Count·UsableTemplateCount)·넣기(AddTemplate 의 버리기·비우기)가
         // 모두 이 판정 하나(Judge·JudgeExact)를 쓴다 — 곳마다 따로 보아, 세기는 꺼낼 때 버릴 대사를 세고(로딩 화면이 '다 참'인데 빗나감), 넣기는 버릴 대사와
         // 겹친다고 새 대사를 막았다 (CodeRabbit·Copilot 리뷰)
+        // Discard 는 같은 열쇠의 모든 요청에 대한 말이라, 이 요청의 값(이름 등)을 채운 글 하나로 정하지 않는다 — 값에 달린 판정은 그 값을 빼고(이름 칸에 자리 표시) 다시 본다
         private enum Verdict
         {
             Usable,              // 꺼내 쓸 수 있다
-            NotForThisRequest,   // 이 요청에만 못 쓴다 (칸을 채우면 길이·시간대·호칭·방문 기록이 어긋남, 이 이름에 맞지 않음) — 다른 요청을 위해 둔다
-            Discard              // 어느 요청에도 못 쓴다 (최근 대사와 겹침 · 지금 규칙에 걸림 · 부탁 없음 · 어떤 이름에도 반응하지 않음) — 버린다
+            NotForThisRequest,   // 이 요청에만 못 쓴다 (칸을 채우면 길이·시간대·호칭·방문 기록이 어긋남, 이 이름에서만 반응하지 않거나 검사에 걸림) — 다른 요청을 위해 둔다
+            Discard              // 어느 요청에도 못 쓴다 (최근 대사와 겹침 · 이름과 상관없이 지금 규칙에 걸림 · 부탁 없음 · 어떤 이름에도 반응하지 않음) — 버린다
         }
 
         private struct Judged
@@ -382,11 +409,25 @@ namespace Jamkkaebi.Npc
             if (recheck != null)
             {
                 string input = memo ? RecheckInput(request, taken) : null;
+                if (memo && entry.RejectedFor == input)
+                {
+                    return Rejected(Verdict.NotForThisRequest); // 앞서 이 입력에서 이름 탓으로 걸린 것 — 다시 검사하지 않는다
+                }
                 ReactionResult rechecked = memo && entry.RecheckedFor == input ? entry.Rechecked : recheck(request, taken);
                 if (rechecked == null)
                 {
-                    // 지금 규칙에 걸리는 대사 — 다른 요청에도 걸릴 수 있어 버린다 (쓴 만큼 다시 만들기가 새로 채운다)
-                    return Rejected(Verdict.Discard);
+                    // 지금 규칙에 걸리는 대사. 버리는 것(Discard)은 같은 열쇠의 어느 요청에도 걸릴 때뿐이다 — 이 요청의 값을 채운 글이 걸렸다는 것만으로는 모른다.
+                    // 이름 칸이 있는 견본은 이름 값에 달려 걸렸을 수 있어(이름과 이어져 생긴 금칙어 등) 이름 칸에 자리 표시를 넣어 한 번 더 본다. 그때 통과하면
+                    // 이 이름에만 못 쓰는 것이라 다른 이름을 위해 둔다. 그래도 걸리면 이름과 상관없이 걸리는 것이라 버린다 (쓴 만큼 다시 만들기가 새로 채운다)
+                    if (!PassesWithNeutralName(stored, request, actual))
+                    {
+                        return Rejected(Verdict.Discard);
+                    }
+                    if (memo)
+                    {
+                        entry.RejectedFor = input;
+                    }
+                    return Rejected(Verdict.NotForThisRequest);
                 }
                 if (memo)
                 {
@@ -406,6 +447,26 @@ namespace Jamkkaebi.Npc
                 return Rejected(Verdict.Discard);
             }
             return new Judged { Verdict = Verdict.Usable, Taken = taken };
+        }
+
+        // 잠금 안에서 부른다. 이 요청에서 다시 검사에 걸린 견본이, 이름 칸에 자리 표시를 넣으면 통과하는지 — 그러면 걸린 까닭은 이 요청의 이름이다.
+        // 이름은 요청 안의 모든 곳에서 함께 바꾼다(사실 spirit_name · 최근 대사): 최근 대사에는 실제 이름이 들어 있어, 견본에만 자리 표시를 넣으면 최근 대사와 겹쳐 걸린 것이
+        // 통과로 보여 이름 탓으로 잘못 읽는다
+        private bool PassesWithNeutralName(ReactionResult stored, ReactionRequest request, SlotValues actual)
+        {
+            string name = string.IsNullOrEmpty(actual.SpiritName) ? null : actual.SpiritName.Trim();
+            string neutral = NpcLineSlots.HasNameSlot(stored.Line) && !string.IsNullOrEmpty(name) ? NeutralName(stored.Line, actual) : null;
+            if (neutral == null)
+            {
+                return false;
+            }
+            ReactionRequest neutralRequest = request.WithFactValue(NpcFactKeys.SpiritName, NpcNaming.Placeholder);
+            if (request.RecentLines != null)
+            {
+                neutralRequest.RecentLines = request.RecentLines.ConvertAll(line => line == null ? null : line.Replace(name, NpcNaming.Placeholder));
+            }
+            ReactionResult probe = ReactionResult.Success(stored.RequestId, stored.ActionId, stored.TargetId, neutral, stored.Source, stored.Note);
+            return recheck(neutralRequest, probe) != null;
         }
 
         // 서버 값까지 같은 대사의 판정 (같은 상황에서 만든 그대로 쓴다): 최근 대사와 겹치거나 부탁 없음이면 버린다
@@ -432,43 +493,26 @@ namespace Jamkkaebi.Npc
         /// </summary>
         internal static string ValueOf(ReactionRequest request)
         {
-            var builder = new StringBuilder();
-            Action<string> add = text => builder.Append(text == null ? -1 : text.Length).Append(':').Append(text).Append('|');
-            add(request.RelicId.ToString());
-            add(request.Nickname);
-            add(request.Intimacy.ToString());
-            add(request.Mode.ToString());
-            add(request.Input);
-            add(request.Situation);
-            add(request.ContentVersion);
-            add(request.Variation.ToString());
-            add(request.Background ? "1" : "0");
-            add(request.Candidates == null ? null : request.Candidates.Count.ToString());
-            foreach (ActionCandidate candidate in request.Candidates ?? new List<ActionCandidate>())
+            var key = new KeyWriter("");
+            key.Add(request.RelicId).Add(request.Nickname).Add(request.Intimacy).Add(request.Mode.ToString()).Add(request.Input).Add(request.Situation)
+               .Add(request.ContentVersion).Add(request.Variation).Add(request.Background);
+            key.AddList(request.Candidates, (k, candidate) =>
             {
-                add(candidate == null ? null : candidate.ActionId);
-                add(candidate == null || candidate.TargetIds == null ? null : string.Join(",", candidate.TargetIds.ToArray()));
-            }
-            add(request.Facts == null ? null : request.Facts.Count.ToString());
-            foreach (Fact fact in request.Facts ?? new List<Fact>())
+                k.Add(candidate == null ? null : candidate.ActionId);
+                k.AddList(candidate == null ? null : candidate.TargetIds, (t, target) => t.Add(target)); // 대상마다 따로 — 이어 붙이면 ["a","b"]와 ["a,b"]가 같았다
+            });
+            key.AddList(request.Facts, (k, fact) => k.Add(fact == null ? null : fact.Key).Add(fact == null ? null : fact.Value));
+            key.AddList(request.Memory, (k, memory) =>
             {
-                add(fact == null ? null : fact.Key);
-                add(fact == null ? null : fact.Value);
-            }
-            add(request.Memory == null ? null : request.Memory.Count.ToString());
-            foreach (MemoryEntry memory in request.Memory ?? new List<MemoryEntry>())
-            {
-                add(memory == null ? null : memory.DaysAgo.ToString());
-                add(memory == null ? null : memory.ActionId);
-                add(memory == null ? null : memory.Summary);
-                add(memory == null ? null : memory.Recalled ? "1" : "0");
-            }
-            add(request.RecentLines == null ? null : request.RecentLines.Count.ToString());
-            foreach (string line in request.RecentLines ?? new List<string>())
-            {
-                add(line);
-            }
-            return builder.ToString();
+                if (memory == null)
+                {
+                    k.Add((string)null);
+                    return;
+                }
+                k.Add(memory.DaysAgo).Add(memory.ActionId).Add(memory.Summary).Add(memory.Recalled);
+            });
+            key.AddList(request.RecentLines, (k, line) => k.Add(line));
+            return key.ToString();
         }
 
         /// <summary>
@@ -522,7 +566,7 @@ namespace Jamkkaebi.Npc
         }
 
         // 칸을 채운 대사. 이 요청에 못 쓰면 null (넣을 값이 없음·길이 넘음·시간대·호칭·방문 기록과 어긋남·이름에 반응하지 않음).
-        // obsolete: 못 쓰는 까닭이 이 요청의 값과 상관없어 어느 요청에도 못 쓰는지 (지금은 어떤 이름에도 반응하지 않는 이름 짓기 대사)
+        // obsolete: 못 쓰는 까닭이 이 요청의 값과 상관없어 어느 요청에도 못 쓰는지 (지금은 어떤 이름에도 반응하지 않는 이름 짓기 견본 — 견본으로 가른다)
         private static string FilledIfUsable(ReactionResult stored, ReactionRequest request, SlotValues actual, int maxLength, out bool obsolete)
         {
             obsolete = false;
@@ -543,12 +587,20 @@ namespace Jamkkaebi.Npc
             }
             // 이름을 지어 준 일에 반응하지 않은 대사(받은 이름이 없음 · 고맙다는 말뿐)는 쓰지 않는다 (2026-12-08 출력 검사 ⑥과 같다). 파일에 30일 남는 견본은
             // 그 검사가 생기기 전에 만든 것일 수 있다 — 열쇠에 할 일이 없어 새 할 일로 만든 대사와 같은 열쇠에 섞인다
-            // 고마워뿐 · 이름도 '이름'이라는 말도 없음은 어떤 이름에도 반응하지 않는 말이라 버린다(obsolete). 받은 이름 없이 '이름'만 말한 대사는 부를 수 없는 이름에는 맞아 둔다
-            if (NpcNaming.NotReacting(checkedText, request, out obsolete))
+            if (NpcNaming.NotReacting(checkedText, request))
             {
+                // 버릴지는 이 요청의 이름을 채운 글이 아니라 견본으로 가른다 (NpcNaming.NotReactingToAnyName) — '날개'를 채우면 닮은 것으로 읽혀 이름이 없어 보이는
+                // 견본도 '날개별'에게는 쓸 수 있다 (CodeRabbit 리뷰). 고마워뿐 · 칸 없는 지난 대사에 '이름'이라는 말도 없음만 어느 이름에도 반응하지 않는다
+                obsolete = NpcNaming.NotReactingToAnyName(NeutralName(stored.Line, actual), NpcLineSlots.HasNameSlot(stored.Line));
                 return null;
             }
             return filled;
+        }
+
+        // 견본의 이름 칸에 자리 표시를 넣은 글 (나머지 칸은 이 요청의 값). 이름에 달린 판정을 이름 값과 상관없이 볼 때 쓴다
+        private static string NeutralName(string template, SlotValues actual)
+        {
+            return NpcLineSlots.Fill(template, actual.WithSpiritName(NpcNaming.Placeholder));
         }
 
         /// <summary>그 상황으로 보관된 대사 수 (오래된 것은 먼저 버린다).</summary>

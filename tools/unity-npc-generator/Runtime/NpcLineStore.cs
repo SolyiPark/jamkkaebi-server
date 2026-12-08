@@ -93,7 +93,15 @@ namespace Jamkkaebi.Npc
     public static class NpcLineStoreFormat
     {
         public const string Header = "jamkkaebi-npc-lines";
-        public const string FormatVersion = "1";
+
+        /// <summary>
+        /// 모양의 판. 칸 있는 대사의 열쇠(NpcLineCache.TemplateKeyOf)를 짓는 법이 바뀌면 올린다 — 예전 열쇠의 대사는 어느 요청도 찾지 못한 채 30일 동안 칸을 차지한다.
+        /// 2: 열쇠의 값마다 길이를 적는다 (2026-12-09, 대상 목록 ["a","b"]와 ["a,b"]가 같은 열쇠였다). 예전 판(<see cref="ReadableVersions"/>)의 파일은 최근 띄운 대사만 되살린다.
+        /// </summary>
+        public const string FormatVersion = "2";
+
+        // 읽을 수 있는 판. 지금 판이 아니면 칸 있는 대사는 버리고 최근 띄운 대사만 읽는다 (반복을 막는 데만 쓰여 열쇠와 상관없다)
+        private static readonly string[] ReadableVersions = { "1", FormatVersion };
 
         /// <summary>버전 글을 만든다. 콘텐츠 버전(페르소나·행동·기본 대사·금칙어)과 모델 이름 따위를 넘긴다. 하나라도 바뀌면 다른 버전이다.</summary>
         public static string VersionOf(params string[] parts)
@@ -157,11 +165,11 @@ namespace Jamkkaebi.Npc
             }
             string[] rows = text.Split('\n');
             string[] head = rows[0].TrimEnd('\r').Split('\t');
-            if (head.Length < 3 || head[0] != Header || head[1] != FormatVersion)
+            if (head.Length < 3 || head[0] != Header || Array.IndexOf(ReadableVersions, head[1]) < 0)
             {
                 return false;
             }
-            versionMatched = Unescape(head[2]) == (version ?? "");
+            versionMatched = head[1] == FormatVersion && Unescape(head[2]) == (version ?? "");
             for (int i = 1; i < rows.Length; i++)
             {
                 string row = rows[i].TrimEnd('\r');
