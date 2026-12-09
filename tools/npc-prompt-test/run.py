@@ -1147,12 +1147,14 @@ def parse_json(text):
 
     출력 토큰 한도(--num-predict)에 걸리면 대사 문자열 안에서 끊긴다. 문자열 안에서 끝났으면 닫아서 읽고,
     끊겼다고 알린다 — 대사는 끝난 문장까지만 쓴다(fit_sentences).
+    문자열 안의 날 줄바꿈 같은 제어 문자도 읽는다(strict=False) — C# MiniJson 이 읽는다. 엄격하게 읽으면 'JSON 아님'으로 갈려
+    run.py 는 거르고 게임은 쓰는 출력이 생겼다 (출력 모음 검사, 2026-12-10)
     """
     body = strip_think(text)
     m = OBJECT_RE.search(body)
     if m:
         try:
-            obj = json.loads(m.group(0))
+            obj = json.loads(m.group(0), strict=False)
             return (obj, False) if isinstance(obj, dict) else (None, False)
         except json.JSONDecodeError:
             pass
@@ -1160,14 +1162,14 @@ def parse_json(text):
     if start >= 0 and not ends_in_string(body[start:]):
         # 대사 문자열을 닫은 뒤 토큰 한도에서 끊겨 객체의 '}' 만 빠진 경우 ("…고마워요!\"" 로 끝남, 2026-11-14 시험 S08 #4)
         try:
-            obj = json.loads(body[start:].rstrip() + "}")
+            obj = json.loads(body[start:].rstrip() + "}", strict=False)
             return (obj, False) if isinstance(obj, dict) else (None, False)
         except json.JSONDecodeError:
             return None, False
     if start < 0:
         return None, False
     try:
-        obj = json.loads(body[start:].rstrip("\\") + '"}')
+        obj = json.loads(body[start:].rstrip("\\") + '"}', strict=False)
     except json.JSONDecodeError:
         return None, False
     return (obj, True) if isinstance(obj, dict) else (None, False)
@@ -4054,6 +4056,21 @@ def pick_fallback(content, scene, recent):
     picked = random.choice(pool)
     content["last_fallback"][key] = picked
     return picked
+
+
+def game_verdict(content, scene, raw):
+    """모델 출력 하나(raw)를 게임의 출력 검사(C# NpcOutputValidator.Check)처럼 판정한다: (통과, 띄울 대사, 걸린 이유).
+    run_enforced 의 한 번 시도와 같은 길(evaluate → game_problem, 흐려진 안부의 부탁 바꾸기 포함)이다. 요청 번호 0, 최근 대사 없음으로 본다.
+    출력 모음(data/output_corpus.json)의 판정이 이것이다 — Verify 가 같은 출력을 C# 로 판정해 둘이 같은지, 기록한 판정에서 바뀌지 않았는지 본다
+    (규칙을 한쪽만 고치거나, 고친 규칙이 다른 정상 대사까지 거르면 바로 드러나게. update_output_corpus.py)"""
+    persona = content["personas"][scene["relicId"]]
+    obj, truncated = parse_json(raw)
+    limit = scene.get("maxChars", DEFAULT_MAX_CHARS)
+    row = evaluate(obj, scene, persona, limit, content["forbidden"], truncated, True, 0, [])
+    reevaluate = (lambda ask: evaluate({"action": row.get("action", ""), "target": row.get("target", ""), "line": ask},
+                                       scene, persona, limit, content["forbidden"], False, True, 0, []))
+    problem = game_problem(row, persona, [], scene, 0, limit + LENGTH_TOLERANCE, reevaluate, content["forbidden"])
+    return problem is None, (row.get("line", "") if problem is None else ""), problem or ""
 
 
 def run_enforced(args, content, model, variant, scene, persona, rep, seed, recent):

@@ -186,6 +186,8 @@ public static class Program
         Section("CheckFormatPairing1209", () => CheckFormatPairing1209(forbidden, personas, actions, lines));
         Section("CheckCodeRabbitMinor1209", () => CheckCodeRabbitMinor1209(forbidden, personas, actions, lines));
         Section("CheckCodeRabbitMinor1209Late", () => CheckCodeRabbitMinor1209Late(personas));
+        Section("CheckOutputCorpus", () => CheckOutputCorpus(forbidden, personas, scenes, expectedPath));
+        Section("CheckContentVersions", () => CheckContentVersions(packageDir));
         if (args.Length > 3 && args[3] == "--live-store")
         {
             int liveRepeat;
@@ -3867,18 +3869,20 @@ public static class Program
         Check(new NpcRequestManager(new PacedGenerator(), rule).SkipLiveWhenSlow, "느린 기기에서 그 자리 생성 빼기는 기본으로 켬");
 
         // 2) 상황마다 하나씩 먼저 (모든 상황에 1개 → 2개 → …). 예전에는 한 상황을 목표 수까지 다 채운 뒤에야 다음 상황으로 넘어갔다
-        var orderGate = new TaskCompletionSource<bool>();   // 생성기는 첫 생성을 시작하며 Gate 를 비운다 — 풀 때는 이것으로
-        var orderGen = new PacedGenerator { Gate = orderGate };
-        var order = new NpcRequestManager(orderGen, rule) { SlmTimeout = TimeSpan.FromSeconds(5), PrefetchIdleDelay = TimeSpan.Zero };
-        order.PrefetchTemplate(Tap(8), 3);
-        Check(SpinWait.SpinUntil(() => Volatile.Read(ref orderGen.Started) == 1, 5000), "차례 시험: 첫 생성이 시작됨");
-        order.PrefetchTemplate(Care(8), 3);
-        order.PrefetchTemplate(PacingAsk(8), 3);
-        orderGate.TrySetResult(true);
-        Check(order.PrefetchCompletion.Wait(5000), "차례 시험: 다 만듦");
-        string got = string.Join(",", orderGen.OrderSnapshot());
+        // 안부 먼저(AskStatusPriorityCount)를 끄면 고르게 채운다 — 아래 안부 먼저 시험이 그 고침을 가려낸다는 증거
+        string got = PacingOrder(rule, 0, 3);
         Check(got == "8:tap,8:ask_status,8:care,8:tap,8:ask_status,8:care,8:tap,8:ask_status,8:care",
-                "모든 상황에 1개씩 먼저, 같은 수면 탭 인사·안부 → 정화 (예전: 탭 3번 → 정화 3번 → 안부 3번) ← " + got);
+                "안부 먼저를 끄면: 모든 상황에 1개씩 먼저, 같은 수면 탭 인사·안부 → 정화 (예전: 탭 3번 → 정화 3번 → 안부 3번) ← " + got);
+        // 2026-12-10: 상호작용 버튼이 안부 묻기뿐이라 그것만 잇달아 누른다 — 모든 상황에 1개씩 채운 뒤 안부를 먼저(5개까지), 다 채우면 탭 인사·관리 감사
+        Check(new NpcRequestManager(new PacedGenerator(), rule).AskStatusPriorityCount == 5, "안부 묻기는 기본 5개까지 먼저 채움");
+        // 1개씩 채울 때도 안부 묻기 → 탭 인사 → 관리 감사 (탭 인사를 먼저 넣어도)
+        got = PacingOrder(rule, 5, 3);
+        Check(got == "8:ask_status,8:tap,8:care,8:ask_status,8:ask_status,8:tap,8:care,8:tap,8:care",
+                "모든 상황에 1개씩 먼저(안부 → 탭 인사 → 정화), 그다음 안부를 목표 수(3)까지, 그 뒤 탭 인사·정화 ← " + got);
+        got = PacingOrder(rule, 5, 8);
+        Check(got.StartsWith("8:ask_status,8:tap,8:care,8:ask_status,8:ask_status,8:ask_status,8:ask_status,8:tap,8:care,", StringComparison.Ordinal)
+                && got.Split(',').Count(x => x == "8:ask_status") == 8 && got.Split(',').Length == 24,
+                "보관함 한도(8)까지 채울 때: 1개씩 → 안부를 5개까지 먼저 → 탭 인사·정화 → 그 뒤로는 적은 것부터 (모두 8개) ← " + got);
         // 도깨비 둘: 모두 1개가 될 때까지 넓게, 같은 수면 모델이 읽어 둔 도깨비 먼저
         var spiritGate = new TaskCompletionSource<bool>();   // 생성기는 첫 생성을 시작하며 Gate 를 비운다 — 풀 때는 이것으로
         var spiritGen = new PacedGenerator { Gate = spiritGate };
@@ -3978,6 +3982,19 @@ public static class Program
         NpcPrefetchProgress loaded = loading.WaitForPrefetchAsync(new[] { Tap(8) }, TimeSpan.FromSeconds(5), CancellationToken.None, null).Result;
         Check(loaded.Stop == NpcPrefetchStop.AllReady && loaded.Waited >= TimeSpan.FromMilliseconds(650), "모델을 올리는 시간도 기다리는 시간에 들어감 ← " + loaded);
         loading.CancelPrefetch();
+    }
+
+    // 도깨비 8 의 탭 인사·정화·안부를 이 차례로 count 개씩 넣고 미리 만든 차례 ("도깨비:선택지"). 모델이 올라오기 전에 셋을 다 넣어, 첫 생성부터 고르는 차례를 본다
+    private static string PacingOrder(RuleBasedReactionGenerator rule, int askFirst, int count)
+    {
+        var orderGen = new PacedGenerator { Ready = false };
+        var order = new NpcRequestManager(orderGen, rule) { SlmTimeout = TimeSpan.FromSeconds(5), PrefetchIdleDelay = TimeSpan.Zero, AskStatusPriorityCount = askFirst };
+        order.PrefetchTemplate(Tap(8), count);
+        order.PrefetchTemplate(Care(8), count);
+        order.PrefetchTemplate(PacingAsk(8), count);
+        orderGen.Ready = true;
+        Check(order.PrefetchCompletion.Wait(10000), "차례 시험: 다 만듦");
+        return string.Join(",", orderGen.OrderSnapshot());
     }
 
     private static ReactionRequest PacingAsk(int relicId)
@@ -7613,6 +7630,128 @@ public static class Program
 
     // 검사 묶음 하나를 돌린다. 묶음 안에서 예외가 나면 실패 하나로 세고 다음 묶음으로 간다 — 앞 검사가 실패한 뒤 그 전제를 믿고 읽은 줄(빈 차례 목록의 [0])이
     // 예외를 던져 Verify 전체가 멈추고 뒤 묶음의 결과를 하나도 보지 못했다 (CodeRabbit 리뷰). 전제를 믿고 읽는 줄은 전제가 섰을 때만 읽는 것이 먼저고, 이것은 놓친 곳의 울타리다
+    // ---------- 2026-12-10 실제 모델 출력 모음: 두 구현의 판정이 같고, 적어 둔 판정에서 바뀌지 않았는지 ----------
+    // 그동안 받은 리뷰 약 320건 중 가장 많은 두 갈래가 ① run.py 와 C# 의 규칙이 어긋남 ② 고친 규칙이 다른 정상 대사를 거르거나 바꿈이었다.
+    // 둘 다 사람이 예문을 지어야 드러났다. 실제 모델이 낸 출력 약 6000개(npc-prompt-test/data/output_corpus.json)를 모두
+    // run.py(game_verdict)와 C#(NpcOutputValidator.Check)로 판정해 ① 서로 같은지 ② 적어 둔 판정과 같은지 본다.
+    // 규칙을 일부러 바꿨으면 바뀐 판정을 확인하고 npc-prompt-test/update_output_corpus.py 로 다시 적는다
+    private static void CheckOutputCorpus(ForbiddenCatalog forbidden, PersonaCatalog personas, List<Dictionary<string, object>> scenes, string expectedPath)
+    {
+        Console.WriteLine("=== 실제 모델 출력 모음: run.py·C# 판정 ===");
+        var expected = (Dictionary<string, object>)Json.DeserializeObject(ReadText(expectedPath));
+        var corpus = (Dictionary<string, object>)expected["_outputCorpus"];
+        var items = ((IEnumerable)corpus["items"]).Cast<Dictionary<string, object>>().ToList();
+        var byId = scenes.ToDictionary(s => (string)s["id"]);
+        var validator = new NpcOutputValidator(new NpcLineFilter(forbidden), personas);
+        var split = new List<string>();     // run.py 와 C# 가 다르게 판정한 출력
+        var changed = new List<string>();   // 적어 둔 판정에서 바뀐 출력 (run.py 기준 — ①이 맞으면 C# 도 같다)
+        int passed = 0;
+        foreach (Dictionary<string, object> item in items)
+        {
+            string raw = (string)item["raw"];
+            OutputCheck check = validator.Check(raw, ToRequest(byId[(string)item["scene"]]));
+            string cs = Verdict(check.IsValid, check.IsValid ? check.Line : "", check.Problem + " " + check.Detail);
+            string py = Verdict((bool)item["ok"], (string)item["line"], (string)item["problem"]);
+            string recorded = Verdict((bool)item["recordedOk"], (string)item["recordedLine"], (string)item["recordedProblem"]);
+            string where = item["scene"] + " " + Shorten(raw.Replace("\n", "\\n"), 70);
+            if (check.IsValid)
+            {
+                passed++;
+            }
+            if (SameVerdict(cs, py) == false)
+            {
+                split.Add(where + "\n      run.py: " + py + "\n      C#    : " + cs);
+            }
+            if (SameVerdict(py, recorded) == false)
+            {
+                changed.Add(where + "\n      적어 둔 판정: " + recorded + "\n      지금 판정   : " + py);
+            }
+        }
+        int stale = Convert.ToInt32(corpus["stale"]);
+        Check(items.Count >= 1000 && passed > 0 && passed < items.Count,
+                "출력 모음을 읽음 — " + items.Count + "개 (C# 통과 " + passed + ") — 통과·거름이 다 있어야 검사가 된다");
+        Check(split.Count == 0, "run.py 와 C# 판정이 같다 — 다른 것 " + split.Count + "개" + ListSome(split));
+        Check(changed.Count == 0, "적어 둔 판정에서 바뀌지 않았다 — 바뀐 것 " + changed.Count + "개" + ListSome(changed)
+                + (changed.Count > 0 ? "\n    규칙을 일부러 바꿨으면 위 대사들을 확인하고: cd tools/npc-prompt-test && python update_output_corpus.py" : ""));
+        Check(stale == 0, "출력 모음의 장면이 다 있다 — 없어진 장면의 출력 " + stale + "개 (python update_output_corpus.py 로 뺀다)");
+    }
+
+    // 통과면 띄울 대사, 거름이면 '거름' — 거른 이유의 글은 두 구현이 다르게 적어 견주지 않는다
+    private static string Verdict(bool ok, string line, string problem)
+    {
+        return ok ? "통과 \"" + line + "\"" : "거름 (" + (problem ?? "").Trim() + ")";
+    }
+
+    private static bool SameVerdict(string a, string b)
+    {
+        bool aOk = a.StartsWith("통과", StringComparison.Ordinal);
+        bool bOk = b.StartsWith("통과", StringComparison.Ordinal);
+        return aOk == bOk && (!aOk || a == b);
+    }
+
+    private static string Shorten(string text, int max)
+    {
+        return text.Length <= max ? text : text.Substring(0, max) + "…";
+    }
+
+    private static string ListSome(List<string> rows)
+    {
+        return rows.Count == 0 ? "" : "\n    " + string.Join("\n    ", rows.Take(12)) + (rows.Count > 12 ? "\n    … 외 " + (rows.Count - 12) + "개" : "");
+    }
+
+    // ---------- 2026-12-10 판(contentVersion)을 올리지 않고 내용만 바꾸기 ----------
+    // 기기의 미리 만든 대사 보관함은 네 자료의 contentVersion 으로 판을 가른다(NpcLineStoreFormat.VersionOf). 내용만 바꾸고 판을 그대로 두면
+    // 예전 자료로 만든 대사를 계속 쓴다 (CodeRabbit 리뷰 'contentVersion is still lines-18'). 자료마다 판을 뺀 내용의 해시를 Verify~/content_versions.json 에
+    // 적어 두고, 해시가 달라졌는데 판이 그대로면 실패한다. 판을 올렸으면 python update_content_versions.py 로 다시 적는다 (판을 안 올렸으면 그 스크립트도 거부한다)
+    private static void CheckContentVersions(string packageDir)
+    {
+        Console.WriteLine("=== 자료를 바꾸면 판을 올렸는가 ===");
+        string recordPath = Path.Combine(packageDir, "Verify~", "content_versions.json");
+        var record = (Dictionary<string, object>)Json.DeserializeObject(ReadText(recordPath));
+        foreach (string name in ContentFiles)
+        {
+            string text = ReadText(Path.Combine(packageDir, "Runtime", "Resources", "Npc", name));
+            string version = ContentVersionOf(text);
+            string hash = ContentHash(text);
+            var entry = record.ContainsKey(name) ? (Dictionary<string, object>)record[name] : null;
+            string recordedVersion = entry == null ? null : (string)entry["contentVersion"];
+            string recordedHash = entry == null ? null : (string)entry["sha256"];
+            if (hash == recordedHash)
+            {
+                Check(version == recordedVersion, name + ": 내용은 그대로인데 판이 " + recordedVersion + " → " + version + " — python update_content_versions.py 로 다시 적는다");
+                continue;
+            }
+            Check(false, entry != null && version != recordedVersion
+                    ? name + ": 판을 " + recordedVersion + " → " + version + " 로 올렸으면 python update_content_versions.py 로 해시를 다시 적는다"
+                    : name + ": 내용이 바뀌었는데 contentVersion 이 그대로다 (" + version + ") — 판을 올리고 python update_content_versions.py");
+        }
+        // 해시가 판을 빼고 내용만 보는지 — 판만 바꾼 글은 같고, 낱말 하나 바꾼 글은 다르다
+        string sample = "{\r\n  \"contentVersion\": \"a-1\",\r\n  \"x\": [\"가\"]\n}";
+        Check(ContentHash(sample) == ContentHash(sample.Replace("a-1", "a-2").Replace("\r\n", "\n"))
+                && ContentHash(sample) != ContentHash(sample.Replace("가", "나")),
+                "내용 해시는 판·줄바꿈 꼴을 빼고 내용만 본다");
+    }
+
+    private static readonly string[] ContentFiles = { "actions.json", "default_lines.json", "forbidden.json", "personas.json" };
+    private static readonly System.Text.RegularExpressions.Regex ContentVersionField =
+            new System.Text.RegularExpressions.Regex("\"contentVersion\"\\s*:\\s*\"([^\"]*)\"");
+
+    private static string ContentVersionOf(string text)
+    {
+        var match = ContentVersionField.Match(text);
+        return match.Success ? match.Groups[1].Value : "";
+    }
+
+    // update_content_versions.py 의 content_hash 와 같다: BOM·CRLF 를 빼고, 첫 contentVersion 의 값을 비운 UTF-8 의 SHA-256
+    private static string ContentHash(string text)
+    {
+        string normalized = ContentVersionField.Replace(text.TrimStart('﻿').Replace("\r\n", "\n"), "\"contentVersion\": \"\"", 1);
+        using (var sha = System.Security.Cryptography.SHA256.Create())
+        {
+            return string.Concat(sha.ComputeHash(new UTF8Encoding(false).GetBytes(normalized)).Select(b => b.ToString("x2")));
+        }
+    }
+
     private static void Section(string name, Action body)
     {
         try

@@ -1,0 +1,18 @@
+{
+  "actions.json": {
+    "contentVersion": "test-20",
+    "sha256": "8effde0bd1c374d1d0c6e0bf66bc2514ccd96eec88b69479dfbd1255bc122c0a"
+  },
+  "default_lines.json": {
+    "contentVersion": "lines-21",
+    "sha256": "ca4b5f8739cc10c10f20398e4e3dc9bf0c8d76a8063f71c0a4ee2368f324a901"
+  },
+  "forbidden.json": {
+    "contentVersion": "forbidden-36",
+    "sha256": "5f0a5632a6d0b7e04725d16e7d7efbc0463e7c19dbe9adc2b9b464c12573dc27"
+  },
+  "personas.json": {
+    "contentVersion": "test-35",
+    "sha256": "08df5aa7c0cf126269eda9d6ba3f958a25b28d29549b1b740516b3f28935d627"
+  }
+}
