@@ -58,6 +58,9 @@ public static class Program
     /// E 장면 판정: 띄운 대사가 닮은 것에서 그 도깨비만의 특징을 말했는지 — 닮은 것 전체("고양이 모습")나, 두루 쓰는 말(EchoGenericParts)이 아닌 두 글자 이상 낱말('고양이').
     /// 생성기의 받아들이는 기준(NpcNaming.SaysEchoThing)은 '모습'만 말한 "나비, 내 모습이랑 꼭 닮았어!"도 받는다 — 그 기준은 그대로 두고 시험의 판정만 따로 본다 (CodeRabbit 리뷰).
     /// 받은 이름 속 글자는 세지 않는다 (SaysEchoThing 과 같이 이름을 가리고 본다).
+    /// 그 특징 뒤 <b>같은 문장</b>에 이름과 잇는 말(NpcLineSlots.ThingLinkWords — 닮았다·어울린다·보고·생각나…)이 있어야 한다 — 대사 어디엔가 있기만 하면 세어,
+    /// "나비, 내 모습이랑 닮았고 고양이도 참 좋아!"는 '모습'으로 생성기 기준을, 이름과 잇지 않은 '고양이'로 이 판정을 통과했다 (CodeRabbit 리뷰).
+    /// 생성기(MissingThingIn)처럼 여덟 글자 안으로 좁히지는 않는다 — "나비, 고양이 같은 내 얼굴을 보고 지었구나?"처럼 특징을 꾸미는 말이 길어도 이은 것이다.
     /// </summary>
     private static bool NamesEchoTrait(string line, ReactionRequest request, string thing)
     {
@@ -66,11 +69,10 @@ public static class Program
             return false;
         }
         string core = NpcLineFilter.Normalize(NpcNaming.Masked(line, NpcNaming.SpokenName(request), thing));
-        if (core.Contains(NpcLineFilter.Normalize(thing)))
-        {
-            return true;
-        }
-        return thing.Split(' ').Any(part => part.Length >= 2 && !EchoGenericParts.Contains(part) && core.Contains(part));
+        var traits = new List<string> { NpcLineFilter.Normalize(thing) };
+        traits.AddRange(thing.Split(' ').Where(part => part.Length >= 2 && !EchoGenericParts.Contains(part)));
+        return traits.Any(trait => System.Text.RegularExpressions.Regex.IsMatch(core,
+                System.Text.RegularExpressions.Regex.Escape(trait) + "[^.!?…~]*?" + NpcLineSlots.ThingLinkWords));
     }
 
     private const int NoPersonaRelic = 10;   // 서버 시드 실화 나누기 검사는 이야기 돌리기 기록이 겹치지 않게 NoPersonaRelic + 1 을 쓴다
@@ -183,6 +185,7 @@ public static class Program
         Section("CheckForgotKind1209", () => CheckForgotKind1209(scenes, forbidden, personas, actions, lines, expectedPath));
         Section("CheckFormatPairing1209", () => CheckFormatPairing1209(forbidden, personas, actions, lines));
         Section("CheckCodeRabbitMinor1209", () => CheckCodeRabbitMinor1209(forbidden, personas, actions, lines));
+        Section("CheckCodeRabbitMinor1209Late", () => CheckCodeRabbitMinor1209Late(personas));
         if (args.Length > 3 && args[3] == "--live-store")
         {
             int liveRepeat;
@@ -3128,7 +3131,7 @@ public static class Program
         forgotBackend.Reply = Out("dance", "player", "고마워!");
         NpcResponse fadedFail = Ask(forgotManager, Status(5, "FADED", null));
         Check(fadedFail.ShouldShow && fadedFail.UsedFallback && Array.IndexOf(NpcRequestManager.ForgotLines, fadedFail.Reaction.Line) < 0
-                && fadedFail.Reaction.AsksCare && fadedFail.Reaction.Line.Contains("닦아"),
+                && fadedFail.Reaction.AsksCare && NpcLineChecks.HasAsk(fadedFail.Reaction.Line),
                 "정화 부탁 장면(흐려짐)은 실패해도 부탁이 든 기본 대사 ← " + fadedFail.Reaction.Line);
         forgotBackend.Reply = null;
         forgotBackend.Throw = new InvalidOperationException("모델 오류 흉내");
@@ -9541,7 +9544,9 @@ public static class Program
             new KeyValuePair<string, NpcContextInput>("말발굽 탭", Owner(8, NpcInputs.Tap, "CLEAR", 2)),
             new KeyValuePair<string, NpcContextInput>("구름결 안부·흐려짐", Owner(5, NpcInputs.AskStatus, "FADED", 5)),
             new KeyValuePair<string, NpcContextInput>("구름결 안부·2일 전 관리", Owner(5, NpcInputs.AskStatus, "CLEAR", 2)),
-            new KeyValuePair<string, NpcContextInput>("밤바다 안부·지난 이야기", Owner(6, NpcInputs.AskStatus, "CLEAR", 4,
+            // 기본(흐려짐 3일) 주인이 선명인 관리 뒤 2일째 — 2일(RecallAfterCareDays)부터는 꺼낼 기억이 있으면 최근 관리보다 지난 이야기가 먼저다.
+            // 예전 견본(4일째 선명)은 Lv.3 건물에서만 생겼다 (CodeRabbit 리뷰, CheckCodeRabbitMinor1209Late ②)
+            new KeyValuePair<string, NpcContextInput>("밤바다 안부·지난 이야기", Owner(6, NpcInputs.AskStatus, "CLEAR", 2,
                     new MemoryEntry(3, NpcActions.TellStory, "주인에게 옻칠 자개 이야기를 들려줬다"))),
             new KeyValuePair<string, NpcContextInput>("향산이 안부·재봉인", Owner(2, NpcInputs.AskStatus, "RESEALED", 16)),
             new KeyValuePair<string, NpcContextInput>("묘작이 관리·오랜만", Owner(9, NpcInputs.Care, "FADED", 5)),
@@ -11683,6 +11688,11 @@ public static class Program
         Check(!NamesEchoTrait("나비, 내 모습이랑 꼭 닮았어!", cat, "고양이 모습") && NamesEchoTrait("나비, 내 고양이 모습이랑 꼭 닮았어!", cat, "고양이 모습")
                 && NamesEchoTrait("나비, 고양이 같은 내 얼굴을 보고 지었구나?", cat, "고양이 모습"),
                 "E 장면: '모습'만은 아니고, '고양이 모습'·'고양이'는 그 도깨비의 특징");
+        Check(NpcNaming.SaysEchoThing("나비, 내 모습이랑 닮았고 고양이도 참 좋아!", cat)
+                && !NamesEchoTrait("나비, 내 모습이랑 닮았고 고양이도 참 좋아!", cat, "고양이 모습")
+                && !NamesEchoTrait("나비, 내 모습이랑 고양이도 참 좋아!", cat, "고양이 모습")
+                && !NamesEchoTrait("나비, 고양이도 참 좋아. 정말 닮은 이름이야!", cat, "고양이 모습"),
+                "E 장면: 특징('고양이')이 이름과 잇는 말 없이 있거나 잇는 말이 다른 문장에 있으면 아님 (생성기는 '모습…닮'으로 받아도)");
         Check(!NamesEchoTrait("사또, 내 모습이랑 꼭 닮았어!", guard, "순찰대장 모습") && NamesEchoTrait("사또, 내 순찰대장 모습이랑 꼭 닮았어!", guard, "순찰대장 모습")
                 && !NamesEchoTrait("두루미, 내 무늬랑 꼭 닮았어!", crane, "학 무늬") && NamesEchoTrait("두루미, 내 학 무늬랑 꼭 닮았어!", crane, "학 무늬"),
                 "E 장면: '모습'·'무늬'만은 아니고 '순찰대장 모습'·'학 무늬'는 특징 (한 글자 '학'은 전체로만)");
@@ -11708,6 +11718,78 @@ public static class Program
         Check(!RefusesPairing(plainBackend, assembler, validator), "RefusesPairing: 형식 제약을 알리지 않는 백엔드는 받음 (false)");
     }
 
+    // CodeRabbit 리뷰 (2026-12-09 minor, 둘째): ① 견본 요청의 지어낸 시각이 상황을 바꾸지 않음 ② 지난 이야기 꺼내기에 닿는 상태 ③ 관리 대체 대사의 부탁
+    private static void CheckCodeRabbitMinor1209Late(PersonaCatalog personas)
+    {
+        Console.WriteLine("=== CodeRabbit 리뷰 2026-12-09 둘째 (견본 시각·지난 이야기에 닿는 상태·관리 대체 대사의 부탁) ===");
+        var builder = new NpcContextBuilder(personas);
+
+        // ① 서버 시각이 없는 흐려짐: 12-01 23시 정화, 오늘 12-04 — 날짜로 3일이라 방치한 흐려짐이다. 견본에 13시를 지어 넣으면 62시간(덜 나은 흐려짐)으로 보아
+        //    같은 상태의 실제 요청과 상황(= 칸 있는 대사의 열쇠)이 어긋났다. 견본 시간대는 탭 인사에만 넣는다
+        Func<string, NpcContextInput> late = input => new NpcContextInput
+        {
+            RelicId = 6, Mode = InteractionMode.Owner, Input = input, Today = new DateTime(2026, 12, 4), Clarity = "FADED", AwakeningStage = "AWAKENED",
+            LastPurifiedAt = new DateTime(2026, 12, 1, 23, 0, 0), Memory = new List<MemoryEntry>()
+        };
+        Check(NpcContextBuilder.PartlyRestored("FADED", new DateTime(2026, 12, 1, 23, 0, 0), new DateTime(2026, 12, 4, 13, 0, 0), new DateTime(2026, 12, 4))
+                && !NpcContextBuilder.PartlyRestored("FADED", new DateTime(2026, 12, 1, 23, 0, 0), null, new DateTime(2026, 12, 4)),
+                "전제: 13시를 지어 넣으면 덜 나은 흐려짐(62시간), 시각이 없으면 날짜로 3일이라 방치");
+        List<ReactionRequest> templates = builder.PrefetchTemplates(late(NpcInputs.Tap));
+        ReactionRequest askTemplate = templates.FirstOrDefault(r => r.Input == NpcInputs.AskStatus);
+        ReactionRequest askDirect = builder.Build(late(NpcInputs.AskStatus)).Request;
+        Check(askTemplate != null && askTemplate.Situation == askDirect.Situation && askDirect.Situation.Contains("오래 관리를 받지 못해")
+                && NpcLineCache.TemplateKeyOf(askTemplate) == NpcLineCache.TemplateKeyOf(askDirect),
+                "견본 안부는 같은 상태의 실제 요청과 같은 상황·같은 열쇠 (방치한 흐려짐) ← " + (askTemplate != null ? askTemplate.Situation : "(견본 없음)"));
+        ReactionRequest careTemplate = templates.FirstOrDefault(r => r.Input == NpcInputs.Care && r.FindFact(NpcFactKeys.CareResult) == "흐려짐→선명");
+        Check(templates.Count(r => r.Input == NpcInputs.Care) == 3 && careTemplate != null && careTemplate.Situation == "주인이 오랜만에 관리해 주었다.",
+                "견본 관리: 덜 나은 흐려짐이 아니므로 마저 닦는 견본 없이 세 상태, 흐려짐 관리는 '오랜만에' ← "
+                + string.Join(" | ", templates.Where(r => r.Input == NpcInputs.Care).Select(r => r.Situation).ToArray()));
+        ReactionRequest tapTemplate = templates.FirstOrDefault(r => r.Input == NpcInputs.Tap);
+        Check(tapTemplate != null && tapTemplate.FindFact(NpcFactKeys.TimeOfDay) == "낮" && askTemplate != null && askTemplate.FindFact(NpcFactKeys.TimeOfDay) == null,
+                "탭 인사 견본만 견본 시간대(낮)를 씀");
+        NpcContextInput withClock = late(NpcInputs.Tap);
+        withClock.Now = new DateTime(2026, 12, 4, 0, 30, 0);   // 서버 시각이 있으면 그대로 — 49시간 30분이라 덜 나은 흐려짐
+        ReactionRequest clockAsk = builder.PrefetchTemplates(withClock).FirstOrDefault(r => r.Input == NpcInputs.AskStatus);
+        withClock.Input = NpcInputs.AskStatus;
+        Check(clockAsk != null && clockAsk.Situation.Contains(NpcContextBuilder.PartlyRestoredSituation) && clockAsk.Situation == builder.Build(withClock).Request.Situation,
+                "서버 시각이 있으면 견본도 그 시각으로 (지난 시간으로 덜 나은 흐려짐)");
+
+        // ② 지난 이야기 꺼내기(recall)의 구간: 관리 뒤 2일(RecallAfterCareDays)부터. 서버 기본(흐려짐 3일)이면 선명인 동안 마지막 정화는 날짜로 3일 안이라
+        //    예전처럼 최근 관리(3일 안)를 먼저 보면 관리 기록이 있는 주인은 꺼내기에 닿지 않았다 — 꺼내기는 Lv.3 건물의 4일째 선명뿐이었다 (CodeRabbit 리뷰)
+        var story = new MemoryEntry(3, NpcActions.TellStory, "주인에게 옻칠 자개 이야기를 들려줬다");
+        Func<int?, MemoryEntry[], string> askKey = (days, memory) => builder.Build(Owner(6, NpcInputs.AskStatus, "CLEAR", days, memory)).KeyFact;
+        Check(NpcContextBuilder.RecallAfterCareDays == 2 && NpcContextBuilder.RecentCareDays >= NpcContextBuilder.LongGapDays,
+                "전제: 회상은 관리 뒤 2일부터, 최근 관리 구간(3일)은 선명 구간(기본 3일)을 덮음");
+        Check(askKey(0, new[] { story }) == "recent_care" && askKey(1, new[] { story }) == "recent_care",
+                "관리 당일·다음 날은 꺼낼 기억이 있어도 최근 관리 ← " + askKey(0, new[] { story }) + " / " + askKey(1, new[] { story }));
+        Check(askKey(2, new[] { story }) == "recall" && askKey(3, new[] { story }) == "recall",
+                "기본 주인: 관리 뒤 2·3일째 선명이면 꺼낼 기억이 있을 때 지난 이야기 ← " + askKey(2, new[] { story }) + " / " + askKey(3, new[] { story }));
+        Check(askKey(2, new MemoryEntry[0]) == "recent_care" && askKey(3, new MemoryEntry[0]) == "recent_care" && askKey(4, new MemoryEntry[0]) == "none",
+                "꺼낼 기억이 없으면 3일 안은 그대로 최근 관리, 그 뒤는 평소 안부");
+        var recalledOnly = new MemoryEntry(3, NpcActions.TellStory, "주인에게 옻칠 자개 이야기를 들려줬다") { Recalled = true };
+        var pendingRest = new MemoryEntry(0, NpcActions.RecallTalk, "주인과 지난 일을 다시 이야기했다");
+        Check(askKey(2, new[] { recalledOnly }) == "recent_care" && askKey(2, new[] { story, pendingRest }) == "recent_care",
+                "모두 꺼냈거나 꺼낸 뒤 한 번 쉴 차례면 2일째도 최근 관리 (번갈아 나오기 그대로)");
+        Check(askKey(4, new[] { story }) == "recall" && askKey(null, new[] { story }) == "recall"
+                && builder.Build(Owner(6, NpcInputs.AskStatus, "FADED", 2, story)).KeyFact == "faded",
+                "4일째(Lv.3)·관리 기록 없음은 예전처럼 꺼냄, 흐려짐은 꺼낼 기억이 있어도 관리 부탁이 먼저");
+        Check(ContextSamples().Any(p => p.Key.Contains("지난 이야기") && p.Value.Clarity == "CLEAR"
+                        && p.Value.LastPurifiedAt.HasValue && (p.Value.Today.Date - p.Value.LastPurifiedAt.Value.Date).Days < NpcContextBuilder.LongGapDays && builder.Build(p.Value).KeyFact == "recall"),
+                "--live 견본 '지난 이야기'는 기본 주인이 만들 수 있는 상태(선명, 관리 뒤 3일 안)이고 꺼내기로 감");
+        ReactionRequest[] prefetched = builder.PrefetchTemplates(Owner(6, NpcInputs.Tap, "CLEAR", 2, story)).Where(r => r.Input == NpcInputs.AskStatus).ToArray();
+        Check(prefetched.Length == 2 && prefetched[0].Candidates.Exists(c => c.ActionId == NpcActions.RecallTalk)
+                && prefetched[1].Situation == "주인이 안부를 물었다. 너는 2일 전에 닦아 관리를 받았다. 고마움을 전한다.",
+                "미리 만들기: 2일째 꺼낼 차례면 꺼내는 안부와 그다음(꺼낼 것이 없는) 최근 관리 안부를 함께 만듦 ← "
+                + string.Join(" | ", prefetched.Select(r => r.Situation).ToArray()));
+
+        // ③ 관리 대체 대사: 정화 부탁 장면에 띄운 기본 대사는 부탁이 든 것이어야 한다 — AsksCare 만 보면 "몸이 흐려졌어."도 기본 대사로 셌다
+        ReactionRequest faded = builder.Build(Owner(6, NpcInputs.AskStatus, "FADED", 4)).Request;
+        NpcResponse statusOnly = NpcResponse.Show(faded, ReactionResult.Success(faded.RequestId, NpcActions.AnswerStatus, NpcTargets.Player, "몸이 흐려졌어.", ReactionSource.Rule), null, "기본");
+        NpcResponse withAsk = NpcResponse.Show(faded, ReactionResult.Success(faded.RequestId, NpcActions.AnswerStatus, NpcTargets.Player, "몸이 흐려졌어. 닦아 줄래?", ReactionSource.Rule), null, "기본");
+        Check(statusOnly.Reaction.AsksCare && !NpcLineChecks.HasAsk(statusOnly.Reaction.Line), "전제: 부탁 없는 상태 대사도 AsksCare (행동·선명도로 정함)");
+        Check(!ShowsCareFallback(statusOnly) && ShowsCareFallback(withAsk), "관리 대체 대사 판정: 부탁 없는 상태 대사는 아님, 부탁이 든 대사는 맞음");
+    }
+
     // action 이 T(또는 그 하위) 예외를 던지면 true, 던지지 않으면 false. 다른 예외는 그대로 던진다
     private static bool Throws<T>(Action action) where T : Exception
     {
@@ -11720,6 +11802,14 @@ public static class Program
             return true;
         }
         return false;
+    }
+
+    // 띄운 것이 정화 부탁이 든 기본 대사인지. AsksCare 는 행동·선명도로 정해(NpcActions.AsksCare) 띄운 글을 보지 않는다 — "몸이 흐려졌어."만 띄워도
+    // AsksCare 라 예전 판정은 부탁 없는 대사를 '기본 대사'로 셌다. 띄운 대사에 부탁이 있는지(NpcLineChecks.HasAsk)도 본다 (CodeRabbit 리뷰)
+    private static bool ShowsCareFallback(NpcResponse response)
+    {
+        return response != null && response.ShouldShow && response.Reaction != null && response.Reaction.Source == ReactionSource.Rule
+                && response.Reaction.AsksCare && NpcLineChecks.HasAsk(response.Reaction.Line);
     }
 
     // 그 자리 생성이 실패했을 때 띄울 것의 종류가 run.py(failure_line)와 같은지: 정화 부탁 장면은 기본 대사, 그 밖은 까먹은 말 (2026-12-09).
@@ -11755,7 +11845,7 @@ public static class Program
             bool forgot = response.ShouldShow && Array.IndexOf(NpcRequestManager.ForgotLines, response.Reaction.Line) >= 0
                     && response.Note.EndsWith(NpcRequestManager.ForgotNote);
             // 기본 대사는 정화 부탁이 든 것이어야 한다 (S03 등 — 부탁이 빠지면 주인이 관리할 줄 모른다)
-            bool careDefault = response.ShouldShow && !forgot && response.Reaction.Source == ReactionSource.Rule && response.Reaction.AsksCare;
+            bool careDefault = !forgot && ShowsCareFallback(response);
             string got = forgot ? "까먹은 말" : careDefault ? "기본 대사" : "그 밖 (" + response.Note + ")";
             if (careDefault)
             {
@@ -12382,7 +12472,7 @@ public static class Program
         manager.SlmEnabled = false;
         NpcResponse viaRule = Ask(manager, builder.Build(Owner(8, NpcInputs.AskStatus, "RESEALED", 16)).Request);
         NpcResponse ruleTapResponse = Ask(manager, builder.Build(Owner(8, NpcInputs.Tap, "RESEALED", 16)).Request);
-        Check(Shown(viaRule) != null && viaRule.UsedFallback && Shown(viaRule).AsksCare && Shown(ruleTapResponse) != null && !Shown(ruleTapResponse).AsksCare,
+        Check(Shown(viaRule) != null && viaRule.UsedFallback && Shown(viaRule).AsksCare && NpcLineChecks.HasAsk(Shown(viaRule).Line) && Shown(ruleTapResponse) != null && !Shown(ruleTapResponse).AsksCare,
                 "요청 관리자 기본 대사 길: 안부는 AsksCare, 탭 인사는 아님 ← " + Describe(viaRule) + " | " + Describe(ruleTapResponse));
         manager.SlmEnabled = true;
 

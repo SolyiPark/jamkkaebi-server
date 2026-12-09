@@ -193,6 +193,12 @@ namespace Jamkkaebi.Npc
         /// <summary>이 일수 안에 관리를 받았으면 안부에서 그 관리를 떠올린다 (규칙 기반 생성기와 같다).</summary>
         public const int RecentCareDays = RuleBasedReactionGenerator.RecentCareDays;
 
+        /// <summary>
+        /// 관리 뒤 이 일수부터는 꺼낼 지난 대화가 있으면 안부에서 최근 관리보다 먼저 꺼낸다 (2026-12-09). 그보다 이르면(오늘·어제) 최근 관리를 떠올린다.
+        /// 서버 기본 흐려짐이 3일이라 선명인 동안 마지막 관리는 늘 3일(RecentCareDays) 안이다 — 최근 관리를 먼저 보면 관리 기록이 있는 주인은 지난 대화를 듣지 못했다.
+        /// </summary>
+        public const int RecallAfterCareDays = 2;
+
         /// <summary>최근 30일에 이만큼 이상 온 손님은 단골이다 (규칙 기반 생성기와 같다).</summary>
         public const int RegularVisitorDays = RuleBasedReactionGenerator.RegularVisitorDays;
 
@@ -369,7 +375,7 @@ namespace Jamkkaebi.Npc
 
         /// <summary>
         /// <b>서버 값을 기다리지 않고</b> 미리 만들 요청들 (NpcRequestManager.PrefetchTemplate 에 넘긴다). 서버가 넘겨주는 값(시간대·닉네임·방문 횟수)은 견본으로 채운다:
-        /// 시간대는 낮(state.Now 가 없으면 Today 13시), 호칭은 '발굴자'(닉네임 없음), 손님 방문은 처음 온 친구(1번)·단골(3번)·같은 날 다시 온 친구(1번, 아까도 옴) 세 가지.
+        /// 시간대는 낮(state.Now 가 없으면 탭 인사만 Today 13시 — TemplateNow), 호칭은 '발굴자'(닉네임 없음), 손님 방문은 처음 온 친구(1번)·단골(3번)·같은 날 다시 온 친구(1번, 아까도 옴) 세 가지.
         /// 만든 대사에서 견본 값에 달린 말은 칸으로 남고(NpcLineSlots), 서버 값이 온 뒤의 요청이 그 칸에 실제 값을 넣어 완성한다.
         /// 주인 장면은 탭 인사, 선명도(state.Clarity)를 알면 안부 묻기·관리하기도. 손님 장면은 손님 관람. 선명도·마지막 관리·기억은 어떤 말을 할지 정하므로 견본이 아니라 state 의 값을 쓴다.
         /// 단 관리하기(정화)는 다음 정화 때 쓸 대사라 선명·흐려짐·재봉인 세 상태를 모두 만든다(CareSamples) — 주인 장면은 탭 인사·안부·정화 셋으로 5개.
@@ -426,7 +432,7 @@ namespace Jamkkaebi.Npc
                         RelicId = state.RelicId, Mode = state.Mode, Input = input, Today = state.Today, Clarity = clarity.Before,
                         ClarityAfterCare = clarity.After,
                         AwakeningStage = state.AwakeningStage, LastPurifiedAt = clarity.LastPurifiedAt, RealStory = state.RealStory,
-                        Now = state.Now.HasValue ? state.Now : state.Today.Date.AddHours(13),
+                        Now = TemplateNow(input, state),
                         Nickname = null,
                         VisitDates = visits,
                         VisitedEarlierToday = earlierToday[sample],
@@ -452,6 +458,21 @@ namespace Jamkkaebi.Npc
                 }
             }
             return requests;
+        }
+
+        /// <summary>
+        /// 견본 요청의 서버 시각. 서버 시각이 있으면 그대로, 없으면 탭 인사에만 견본 시간대(Today 13시, 낮)를 넣는다.
+        /// 서버 시각은 탭 인사의 시간대 말고도 덜 나은 흐려짐을 정하는 데 쓰인다(PartlyRestored — 시각이 있으면 지난 시간, 없으면 날짜로 센 날 수).
+        /// 안부·관리 견본에 지어낸 13시를 넣으면 같은 상태의 실제 요청(서버 시각 없음 → 날짜)과 다른 상황을 골라, 상황이 남는 열쇠(NpcLineCache.TemplateKeyOf)가
+        /// 어긋났다 — 12-01 23시 정화·12-04 흐려짐은 날짜로 3일(방치)인데 견본은 62시간(덜 나음)으로 만들었다 (CodeRabbit 리뷰)
+        /// </summary>
+        internal static DateTime? TemplateNow(string input, NpcContextInput state)
+        {
+            if (state.Now.HasValue)
+            {
+                return state.Now;
+            }
+            return input == NpcInputs.Tap ? state.Today.Date.AddHours(13) : (DateTime?)null;
         }
 
         /// <summary>
@@ -711,7 +732,11 @@ namespace Jamkkaebi.Npc
                 Candidates(request, NpcActions.AnswerStatus);
                 return;
             }
-            if (days.HasValue && days.Value <= RecentCareDays)
+            // 관리 뒤 2일(RecallAfterCareDays)부터는 꺼낼 지난 대화가 있으면 최근 관리보다 먼저 꺼낸다 (2026-12-09). 서버 기본 흐려짐이 3일이 되며
+            // 선명인 동안은 늘 3일 안이라, 최근 관리를 먼저 보면 관리 기록이 있는 주인은 지난 대화를 듣지 못했다 (CodeRabbit 리뷰). 꺼낼 것이 없으면 3일 안은 그대로 최근 관리
+            MemoryEntry recall = rest == null ? RecallTarget(input.Memory) : null;
+            bool recallFirst = recall != null && days.HasValue && days.Value >= RecallAfterCareDays;
+            if (days.HasValue && days.Value <= RecentCareDays && !recallFirst)
             {
                 // ② 최근 관리: 주인이 해 준 일을 떠올리게 한다. 일어난 일만 적으면 Mi:dm 이 "덕분에 더 맑아졌어요"처럼
                 // 언제 무엇을 해 줬는지 빼고 고마워했다(S04 2/3). 고마워할 일을 적되, '주인이'를 넣으면 Kanana 가 주인에게
@@ -724,7 +749,6 @@ namespace Jamkkaebi.Npc
                 Candidates(request, NpcActions.AnswerStatus);
                 return;
             }
-            MemoryEntry recall = rest == null ? RecallTarget(input.Memory) : null;
             if (recall != null)
             {
                 // ③ 지난 대화: 게임이 꺼내기로 정한다. 그 기억 하나만 주고, 상관없는 상태(선명도)는 뺀다. 띄우면 그 기억에 꺼냈음을 표시한다
