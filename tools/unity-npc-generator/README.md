@@ -1175,6 +1175,9 @@ LM Studio 서버를 켜 두었다면 실제 모델로도 돌려 볼 수 있다. 
 | SLM 생성기 | 가짜 모델로: 통과하면 Success(Slm), 검사에 걸리면 InvalidOutput + 이유, NotReady · Unsupported(페르소나 없음·이야기) · NoCandidate · Error · Cancelled(요청 전·생성 도중), 모델을 부르지 않아야 할 때 부르지 않는지, 실패 뒤 규칙 기반 대신 |
 | 프롬프트 조립기 | 13장면 모두 `run.py` 와 시스템·사용자 메시지(형식 설명 있음·없음)·JSON 스키마가 글자 단위로 같은지 (다르면 몇 번째 글자부터 다른지 보여 준다), 이야기 5장면은 프롬프트가 없는지, **시스템 메시지가 도깨비마다 고정이고 바뀌는 내용(상대 태도·상황·대사 길이·페르소나 칸·기억)이 없는지**, 사용자 메시지가 지금 상대부터인지, 감사·끌어당기기·손님 관람에 맞는 페르소나 칸만 싣는지, 형식 설명이 형식 제약 없을 때만인지, 말줄임표가 거의 없는지, 애착 규칙, `story_index` 가 안 실리는지, 문법, null 경우, 예시 끄기 |
 
+| 실제 모델 출력 모음 (2026-12-10) | `CheckOutputCorpus`: 그동안 실제 모델이 낸 출력 약 6000개(`tools/npc-prompt-test/data/output_corpus.json`)를 모두 `run.py`(`game_verdict`)와 C#(`NpcOutputValidator.Check`)로 판정해 ① 둘이 같은지(통과·띄울 대사) ② 적어 둔 판정과 같은지 본다. 받은 리뷰 약 320건 중 가장 많던 두 갈래 — 규칙을 한쪽만 고쳐 두 구현이 어긋남, 고친 규칙이 다른 정상 대사를 거르거나 바꿈 — 를 예문을 지어 찾기 전에 드러낸다. 규칙을 일부러 바꿔 ②가 실패하면 보여 준 대사들을 확인한 뒤 `cd tools/npc-prompt-test && python update_output_corpus.py` 로 다시 적는다 — 새 시험 결과의 출력도 이때 더한다(`--check` 는 적지 않고 바뀐 판정만 보여 준다). 처음 돌렸을 때 문자열 안의 날 줄바꿈을 `run.py` 만 'JSON 아님'으로 거르던 것을 찾았다 |
+| 판을 올렸는가 (2026-12-10) | `CheckContentVersions`: 네 자료(`actions`·`default_lines`·`forbidden`·`personas`)의 판(`contentVersion`)을 뺀 내용 해시를 `Verify~/content_versions.json` 에 적어 두고, 내용이 바뀌었는데 판이 그대로면 실패한다 — 기기의 미리 만든 대사 보관함은 판으로 예전 자료의 대사를 버린다. 판을 올렸으면 `python Verify~/update_content_versions.py` 로 다시 적는다(판을 안 올렸으면 그 스크립트도 거부한다) |
+
 **검사를 늘리려면** `Verify~/Program.cs` 에 `Check(조건, "설명")` 을 더한다. 장면을 늘리려면 `tools/npc-prompt-test/data/scenes.json` 에 장면을 넣으면 두 검사에 모두 들어간다.
 
 **다른 방법**

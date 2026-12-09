@@ -62,7 +62,8 @@ class ForbiddenWordFilterTest {
     @Test
     @DisplayName("해로운 묶음의 정규식 꼴도 걸리고, 부호를 끼워 빠져나가지 못한다")
     void catchesPatternsAndPunctuationTricks() {
-        for (String name : new String[]{"시발이", "놓아라", "주인님", "손님이", "죽여", "바.보", "바-보야", "ㅅㅂ이", "쳇!", "성가셔", "성가신이"}) {
+        for (String name : new String[]{"시발이", "놓아라", "주인님", "손님이", "죽여", "바.보", "바-보야", "ㅅㅂ이", "쳇!", "성가셔", "성가신이",
+                "ㅈㄹ", "ㅁㅊ이", "ㅗㅗ", "ㅁ.ㅊ", "ㅗ-ㅗ"}) { // 자음·모음만 쓴 욕 (2026-12-10 forbidden-36: ㅁㅊ·ㅗㅗ 추가)
             assertThat(filter.containsForbiddenWord(name)).as(name).isTrue();
         }
     }

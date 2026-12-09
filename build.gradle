@@ -65,4 +65,7 @@ tasks.named('processResources') {
 
 tasks.named('test') {
     useJUnitPlatform()
+    // SchemaMigrationGuardTest 가 db/manual SQL 과 db/schema_baseline.txt 를 읽는다 — 입력으로 적어 두지 않으면
+    // SQL 만 바꿨을 때 Gradle 이 시험을 '최신'으로 보고 건너뛴다
+    inputs.dir('db').withPropertyName('dbMigrations').withPathSensitivity(PathSensitivity.RELATIVE)
 }

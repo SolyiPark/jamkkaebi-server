@@ -477,5 +477,20 @@ def run_fn(kind, line, arg):
 
 expected["_fnSamples"] = [{"fn": kind, "line": line, "arg": arg, "want": run_fn(kind, line, arg)} for kind, line, arg in FN_SAMPLES]
 
+# 실제 모델 출력 모음 (2026-12-10): 출력마다 적어 둔 판정(recorded)과 지금 run.py 의 판정(game_verdict)을 싣는다.
+# Verify 가 C# 판정과 견준다 — 두 구현이 어긋나거나(리뷰에서 거듭 나온 원인) 규칙을 고쳐 판정이 바뀌면 실패한다. 장면이 없어진 출력은 stale 로 센다
+corpus_items = json.loads((folder / "data" / "output_corpus.json").read_text(encoding="utf-8"))["items"]
+scene_by_id = {s["id"]: s for s in content["scenes"]}
+corpus_rows, corpus_stale = [], 0
+for item in corpus_items:
+    scene = scene_by_id.get(item["scene"])
+    if scene is None or run.is_fixed(scene) or not scene.get("candidates"):
+        corpus_stale += 1
+        continue
+    ok, line, problem = run.game_verdict(content, scene, item["raw"])
+    corpus_rows.append({"scene": item["scene"], "raw": item["raw"], "ok": ok, "line": line, "problem": problem,
+                        "recordedOk": item["ok"], "recordedLine": item["line"], "recordedProblem": item["problem"]})
+expected["_outputCorpus"] = {"items": corpus_rows, "stale": corpus_stale}
+
 Path(sys.argv[2]).write_text(json.dumps(expected, ensure_ascii=False, indent=1), encoding="utf-8")
 print(f"기준 프롬프트 {prompt_count}개, 말투 다듬기 예문 {len(SPEECH_SAMPLES)}개")
