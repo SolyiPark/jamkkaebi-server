@@ -37,6 +37,9 @@ public class SecurityConfig {
     public static final List<String> PUBLIC_API_ENDPOINTS = List.of(
             "/api/health",
             "/api/auth/login/start",
+            "/swagger-ui/**",
+            "/swagger-ui.html",
+            "/v3/api-docs/**",
             "/api/auth/exchange",
             "/api/auth/reissue",
             "/dev/**" // dev 프로파일에서만 컨트롤러가 등록된다.

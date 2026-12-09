@@ -1516,8 +1516,8 @@ namespace Jamkkaebi.Npc
             line = Regex.Replace(line, "오(?:랜|래간)만에 ?(?:보는구나|보네|보는걸|보는군|보자(?![가-힣])|봤네|봤구나|봐(?![가-힣])|만났네|만났구나|마주쳤네)", greeting, RegexOptions.CultureInvariant);
             line = Regex.Replace(line, "오(?:랜|래간)만에 ?보니", "만나니", RegexOptions.CultureInvariant);
             line = Regex.Replace(line, "오(?:랜|래간)만에 ?봐서", "만나서", RegexOptions.CultureInvariant);
-            // 그 밖의 '오랜만에'는 꾸밈말 자리라 지우지 않고 '이렇게'로 바꿔 넣는다 (AbsenceToThisWay, 2026-11-26)
-            line = AbsenceToThisWay(line);
+            // 그 밖의 '오랜만에'는 꾸밈말 자리라 지우지 않고 '이렇게'(variant 에 따라 '오늘'·'지금')로 바꿔 넣는다 (AbsenceToThisWay, 2026-11-26·12-09)
+            line = AbsenceToThisWay(line, variant);
             return Regex.Replace(line, "(?<![가-힣])(?:또|다시) ?(?=왔)", "", RegexOptions.CultureInvariant);
         }
 
@@ -1537,13 +1537,61 @@ namespace Jamkkaebi.Npc
         /// </summary>
         public static string AbsenceToThisWay(string line)
         {
+            return AbsenceToThisWay(line, 0);
+        }
+
+        /// <summary>
+        /// variant 는 바꿔 넣을 말(<see cref="ThisWayWords"/>)의 번호다 — 0 이면 '이렇게'(대사에 '이렇게'가 이미 없으면 예전과 같다 — 있으면 "이렇게 이렇게" 대신 다음 말). 기록 없는 '오랜만'의 인사말 번호(NoRecordGreetings)와 같은 번호를 쓴다:
+        /// 출력 검사(NpcOutputValidator.Inspect)는 고친 대사가 최근 대사와 같으면 다음 번호로 다시 고친다 (2026-12-09 — 늘 '이렇게'라 "이렇게 찾아와 줘서 고마워"가
+        /// 상황마다 모였다. 2026-12-08 시험 S29·S39). 그 말이 이미 대사에 있으면("오늘은 오랜만에 와 줘서") 다음 말을 쓰고, '또·다시' 바로 뒤에는 '이렇게'만 쓴다("또 오늘 와 줘서"는 어색하다).
+        /// 한 대사에 '오랜만에'가 둘이면 서로 다른 말을 넣는다. 맞는 말이 없으면 '이렇게'.
+        /// </summary>
+        public static string AbsenceToThisWay(string line, int variant)
+        {
             if (string.IsNullOrEmpty(line))
             {
                 return line;
             }
             line = AbsenceBeforeThisWay.Replace(line, "");
-            line = AbsenceAdverb.Replace(line, "이렇게 ");
+            string original = line;
+            var used = new List<string>();
+            line = AbsenceAdverb.Replace(line, match =>
+            {
+                string word = ThisWayWordAt(original, match.Index, variant, used);
+                used.Add(word);
+                return word + " ";
+            });
             return AbsenceAdverbAlone.Replace(line, "");
+        }
+
+        /// <summary>'오랜만'을 바꿔 넣는 말의 번호 수 — 인사말(NoRecordGreetings)과 꾸밈말 자리의 말(ThisWayWords) 가운데 많은 쪽. 출력 검사가 0 부터 이만큼 해 본다.</summary>
+        public static int AbsenceVariants
+        {
+            get { return Math.Max(NoRecordGreetings.Length, ThisWayWords.Length); }
+        }
+
+        /// <summary>꾸밈말 '오랜만에' 자리에 바꿔 넣는 말 (<see cref="AbsenceToThisWay(string, int)"/>). 모두 시간 간격을 뜻하지 않고 같은 자리에 들어가는 꾸밈말이다.</summary>
+        public static readonly string[] ThisWayWords = { "이렇게", "오늘", "지금" };
+
+        private static readonly Regex AgainBefore = new Regex("(?<![가-힣])(?:또|다시) $", RegexOptions.CultureInvariant);
+
+        // at 자리의 '오랜만에'에 넣을 말: variant 번째부터 차례로, 대사에 이미 있거나(낱말 머리로 — '오늘은'도 '오늘'이다) 이 대사에 넣은 말이면 건너뛴다.
+        // '또·다시' 바로 뒤에는 '이렇게'만. 맞는 말이 없으면 '이렇게'
+        private static string ThisWayWordAt(string line, int at, int variant, List<string> used)
+        {
+            bool afterAgain = AgainBefore.IsMatch(line.Substring(0, at));
+            int start = variant < 0 ? 0 : variant;
+            for (int k = 0; k < ThisWayWords.Length; k++)
+            {
+                string word = ThisWayWords[(start + k) % ThisWayWords.Length];
+                if (used.Contains(word) || (afterAgain && word != ThisWayWords[0])
+                        || Regex.IsMatch(line, "(?<![가-힣])" + word, RegexOptions.CultureInvariant))
+                {
+                    continue;
+                }
+                return word;
+            }
+            return ThisWayWords[0];
         }
 
         /// <summary>
@@ -1615,6 +1663,12 @@ namespace Jamkkaebi.Npc
 
         public static string FixLongAbsence(string line, string visitDays)
         {
+            return FixLongAbsence(line, visitDays, 0);
+        }
+
+        /// <summary>variant: 꾸밈말 '오랜만에'에 바꿔 넣을 말의 번호 (<see cref="AbsenceToThisWay(string, int)"/>, 0 이면 '이렇게').</summary>
+        public static string FixLongAbsence(string line, string visitDays, int variant)
+        {
             if (string.IsNullOrEmpty(line) || string.IsNullOrEmpty(visitDays))
             {
                 return line;
@@ -1632,7 +1686,7 @@ namespace Jamkkaebi.Npc
                 // 처음 온 친구: "오랜만이야"는 "반가워", "오랜만에 와 줘서"는 "와 줘서" (지난 만남을 지어내지 않는다). "오랜만에 보니"는 "만나니" — 지우면 "보니"만 남는다
                 line = Regex.Replace(line, "오(?:랜|래간)만에 ?보니", "만나니", RegexOptions.CultureInvariant);
                 line = FixAbsenceClause(line, "반가워");
-                return AbsenceToThisWay(line); // "오랜만에 와 줘서" → "이렇게 와 줘서" (2026-11-26, 예전에는 지웠다)
+                return AbsenceToThisWay(line, variant); // "오랜만에 와 줘서" → "이렇게 와 줘서" (2026-11-26, 예전에는 지웠다)
             }
             int gap = EarlierVisitGap(visitDays);
             if (gap >= 7)
@@ -1647,7 +1701,7 @@ namespace Jamkkaebi.Npc
             if (Regex.IsMatch(line, "(?<![가-힣])또(?![가-힣])", RegexOptions.CultureInvariant))
             {
                 // 이미 "또 왔네"라고 했으면 "또 왔네, 또 와서"처럼 겹치지 않게 '또'로 바꾸지 않는다 (2026-11-17 22:27 시험 S06 #1). 지우지 않고 '이렇게'로 (2026-11-26)
-                line = AbsenceToThisWay(line);
+                line = AbsenceToThisWay(line, variant);
             }
             else
             {
@@ -2471,7 +2525,9 @@ namespace Jamkkaebi.Npc
             return NormalizeSpeech(line, label, name, ownThings, nickname, visitDays, addressName, noRecord, 0);
         }
 
-        /// <summary>noRecordVariant 는 '오랜만'을 바꿔 넣는 말(NoRecordGreetings)의 번호다.</summary>
+        /// <summary>
+        /// noRecordVariant 는 '오랜만'을 바꿔 넣는 말의 번호다 — 기록 없는 장면의 인사말(NoRecordGreetings)과, 꾸밈말 '오랜만에' 자리의 말(ThisWayWords, 기록 없는 장면·방문 기록 장면 모두).
+        /// </summary>
         public static string NormalizeSpeech(string line, string label, string name, IList<string> ownThings, string nickname, string visitDays, string addressName, bool noRecord,
                                              int noRecordVariant)
         {
@@ -2485,7 +2541,7 @@ namespace Jamkkaebi.Npc
             {
                 line = FixNoRecord(line, noRecordVariant);
             }
-            line = FixLongAbsence(line, visitDays);
+            line = FixLongAbsence(line, visitDays, noRecordVariant);
             line = StripAddress(GuestToFriend(FixBodyState(FixOwnPossessive(line, ownThings))), name);
             // 플레이어에게 플레이어를 남 얘기하듯 말하지 않는다 (너를·도윤을 → 지움). 지운 뒤 "오랜만에 찾아줘서"가 드러나므로 기록 고침을 한 번 더 한다
             line = DropPlayerReference(PlayerPronounsToName(line, addressName), addressName);
@@ -2493,7 +2549,7 @@ namespace Jamkkaebi.Npc
             {
                 line = FixNoRecord(line, noRecordVariant);
             }
-            line = FixLongAbsence(line, visitDays);
+            line = FixLongAbsence(line, visitDays, noRecordVariant);
             if (line.Length == 0)
             {
                 return line;
@@ -2507,7 +2563,7 @@ namespace Jamkkaebi.Npc
             {
                 line = FixNoRecord(line, noRecordVariant);
             }
-            line = FixLongAbsence(line, visitDays);
+            line = FixLongAbsence(line, visitDays, noRecordVariant);
             // 말줄임을 합치면 '?'가 어미 바로 뒤로 온다 ("기분이 좋구나...?"→"기분이 좋구나?"). 이때 평서 어미의 '?'를 한 번 더 고친다 (CodeRabbit 리뷰)
             // 말끝의 "…, 도윤이!"는 부르는 말 "도윤아!"로 고친 뒤에 본다
             return FixStatementQuestion(FixNameVocative(CollapsePunctuation(line), addressName));
@@ -2825,6 +2881,84 @@ namespace Jamkkaebi.Npc
         /// ask(흐려진 안부)이면 닦아 달라는 말이 든 문장을 남긴다. 그 문장이 너무 짧으면(부호를 뺀 글자 8 미만) 첫 문장과 함께 둔다. 부탁하는 문장이 없으면 그대로 둔다(부탁 없음으로 거른다).
         /// 부탁이 아니면 고마움('고마'·'감사')이 든 문장, 없으면 첫 문장을 남기되 그것이 5글자 미만이면 이웃 문장까지 둔다. run.py 의 keep_one_sentence 와 같다.
         /// </summary>
+        /// <summary>
+        /// 관리 감사(thank_calm·thank_joyful) 대사를 줄인다. 이 행동은 문법(GBNF)이 두 문장까지 쓰게 하고 토큰 한도도 두 문장 몫(PromptAssembler.TwoSentenceMaxTokens)인데,
+        /// 예전에는 한 문장 줄이기(<see cref="KeepOneSentence"/>)가 고마움이 든 문장만 남겨, 모델이 이미 쓴(시간을 쓴) 둘째 문장을 버리고 대사끼리 같아졌다 —
+        /// 2026-12-08 Kanana 시험에서 S08 "몸이 너무 가뿐해! 관리해 줘서 고마워, 진짜!"(24자)가 "관리해 줘서 고마워, 진짜!"로 줄었고, 관리 장면의 통과 대사 대부분이 '…줘서 고마워' 한 꼴이었다.
+        /// 고를 차례:
+        /// <list type="number">
+        /// <item>이웃한 두 문장(둘째가 끝 부호로 끝난 것)을 다듬은 글(finish)이 maxChars 안에 들면 둘 다 — 고마움이 든 짝 먼저, 그다음 앞의 짝부터.</item>
+        /// <item>한 문장 줄이기가 고르는 것(고마움이 든 문장, 짧으면 이웃과 함께).</item>
+        /// <item>혼자 설 수 있는 다른 문장(부호·띄어쓰기를 뺀 글자 5 이상, 끝 부호로 끝나고 다듬은 글이 maxChars 안) — 앞에서부터.</item>
+        /// </list>
+        /// 그 차례에서 다듬은 글이 usable(출력 검사의 나머지 — 내용 검사·반복 검사 — 를 통과하는지)인 첫 것을 고른다. 하나도 통과하지 못하면(또는 usable 이 null 이 아닌데
+        /// 문장이 하나뿐이면) 한 문장 줄이기가 고르는 것 그대로 — 예전과 같은 대사라 예전과 같이 걸러져 다시 만든다. 그래서 다시 만드는 횟수는 늘지 않고, 고마움 문장이
+        /// 최근 대사와 같아 다시 만들던 것(기기에서 생성 한 번 더)은 모델이 쓴 다른 문장으로 살린다. usable 이 null 이면 차례의 첫 것.
+        /// 부탁(흐려진 안부)·인사 같은 한 문장 행동은 쓰지 않는다 — 그 행동의 둘째 문장은 지어낸 사정("오늘도 수고 많았어")이 많다. run.py 의 keep_thanks_sentences 와 같다.
+        /// </summary>
+        public static string KeepThanksSentences(string line, int maxChars, Func<string, string> finish, Func<string, bool> usable)
+        {
+            string single = KeepOneSentence(line, false);
+            List<string> sentences = Sentences(line);
+            if (sentences.Count <= 1)
+            {
+                return single;
+            }
+            var pairs = new List<string>();
+            for (int i = 0; i + 1 < sentences.Count; i++)
+            {
+                string pair = sentences[i] + " " + sentences[i + 1];
+                if (EndsWithMark(sentences[i + 1]) && Finished(pair, finish).Length <= maxChars)
+                {
+                    pairs.Add(pair);
+                }
+            }
+            var choices = new List<string>();
+            choices.AddRange(pairs.Where(HasThanks));
+            choices.AddRange(pairs.Where(pair => !HasThanks(pair)));
+            choices.Add(single);
+            foreach (string sentence in sentences)
+            {
+                if (Core(sentence).Length >= KeepAloneMinCore && EndsWithMark(sentence) && Finished(sentence, finish).Length <= maxChars
+                        && !choices.Contains(sentence))
+                {
+                    choices.Add(sentence);
+                }
+            }
+            if (usable == null)
+            {
+                return choices[0];
+            }
+            foreach (string choice in choices)
+            {
+                if (usable(Finished(choice, finish)))
+                {
+                    return choice;
+                }
+            }
+            return single;
+        }
+
+        // 혼자 남길 수 있는 문장의 글자 수 (부호·띄어쓰기를 뺀 것). KeepOneSentence 가 이보다 짧은 문장은 이웃 문장과 함께 남긴다 (PromptAssembler.OneSentenceMinCore 와 같은 값)
+        private const int KeepAloneMinCore = 5;
+
+        private static bool HasThanks(string text)
+        {
+            return text.Contains("고마") || text.Contains("감사");
+        }
+
+        private static string Finished(string text, Func<string, string> finish)
+        {
+            return finish == null ? text : (finish(text) ?? text);
+        }
+
+        // 끝 부호(. ! ? … ~)로 끝난 문장인지 — 토큰 한도에 끊긴 마지막 조각은 길이 맞추기(FitSentences)가 버리므로 남길 문장으로 고르지 않는다
+        private static bool EndsWithMark(string sentence)
+        {
+            string trimmed = sentence.TrimEnd();
+            return trimmed.Length > 0 && ".!?…~".IndexOf(trimmed[trimmed.Length - 1]) >= 0;
+        }
+
         public static string KeepOneSentence(string line, bool ask)
         {
             List<string> sentences = Sentences(line);
@@ -3503,6 +3637,72 @@ namespace Jamkkaebi.Npc
                 }
             }
             return null;
+        }
+
+        /// <summary>
+        /// 대사의 뼈대: 칸({호칭} 등)을 지우고, 꾸밈말·때를 가리키는 말(<see cref="SkeletonFillers"/>)을 빼고, 첫 낱말(프롬프트가 정해 준 첫 낱말 — 문법이 그 낱말로 시작하게 한다)을 뗀 뒤
+        /// 부호·띄어쓰기를 지운 글. 첫 낱말을 떼면 남는 글이 <see cref="SkeletonMinCore"/> 글자보다 짧으면 첫 낱말을 둔다. 대사의 첫 낱말이 꾸밈말('훨씬'·'자주'·'이렇게' 등 첫 낱말로도 쓰는 말)이면
+        /// 그것이 첫 낱말이라 이미 빠졌으므로 더 떼지 않는다 — 떼면 그다음 내용 낱말이 빠져 "훨씬 햇살이 따뜻하게 느껴져!"와 "훨씬 이불이 따뜻하게 느껴져!"가 같은 뼈대가 됐다. 미리 만든 대사 보관함(NpcLineCache)이 대사끼리 견줄 때 쓴다 —
+        /// 2026-12-08 시험에서 보관함 대사가 첫 낱말과 '정말·너무·또'만 다른 같은 말("관리해줘서 정말 고마워." / "관리해 줘서 고마워."·"안녕, 오늘 처음 방문해줘서 반가워!" / "오늘 처음 방문해줘서 정말 반가워!")로 찼는데,
+        /// 출력 검사의 반복 기준(90%, <see cref="Similar"/>)은 이것을 다른 대사로 본다.
+        /// </summary>
+        public static string Skeleton(string line)
+        {
+            if (string.IsNullOrEmpty(line))
+            {
+                return "";
+            }
+            var kept = new List<string>();
+            bool firstIsFiller = false;
+            bool seenWord = false;
+            foreach (string word in SlotToken.Replace(line, " ").Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string bare = Core(word);
+                if (bare.Length == 0)
+                {
+                    continue;
+                }
+                bool filler = Array.IndexOf(SkeletonFillers, bare) >= 0;
+                if (!seenWord)
+                {
+                    seenWord = true;
+                    firstIsFiller = filler;
+                }
+                if (!filler)
+                {
+                    kept.Add(bare);
+                }
+            }
+            string all = string.Concat(kept.ToArray());
+            if (!firstIsFiller && kept.Count >= 2 && all.Length - kept[0].Length >= SkeletonMinCore)
+            {
+                return all.Substring(kept[0].Length);
+            }
+            return all;
+        }
+
+        /// <summary>뼈대(<see cref="Skeleton"/>)에서 빼는 낱말 — 대사의 뜻을 바꾸지 않고 앞뒤에 덧붙는 꾸밈말·때를 가리키는 말. 낱말 전체가 이것일 때만 뺀다.</summary>
+        public static readonly string[] SkeletonFillers =
+        {
+            "정말", "정말로", "진짜", "너무", "참", "되게", "완전", "엄청", "훨씬", "더", "많이", "좀", "조금", "막",
+            "또", "다시", "이렇게", "오늘", "오늘도", "오늘은", "지금", "자주", "늘", "항상", "이제", "벌써"
+        };
+
+        /// <summary>뼈대로 견줄 수 있는 최소 글자 수. 이보다 짧은 뼈대는 거의 같은 말만 남아 견주지 않는다 (<see cref="SkeletonOverlap"/> 가 0).</summary>
+        public const int SkeletonMinCore = 6;
+
+        private static readonly Regex SlotToken = new Regex("\\{[^{}]*\\}", RegexOptions.CultureInvariant);
+
+        /// <summary>두 대사의 뼈대(<see cref="Skeleton"/>)끼리 이웃한 두 글자 묶음의 겹침(<see cref="PairOverlap"/>, 0~1). 어느 뼈대든 SkeletonMinCore 글자보다 짧으면 0.</summary>
+        public static double SkeletonOverlap(string a, string b)
+        {
+            return SkeletonsOverlap(Skeleton(a), Skeleton(b));
+        }
+
+        /// <summary>이미 만든 뼈대 둘(<see cref="Skeleton"/>)의 겹침. 같은 대사의 뼈대를 여러 번 견줄 때 한 번만 만들려고 쓴다 (NpcLineCache 의 꺼낼 차례).</summary>
+        public static double SkeletonsOverlap(string x, string y)
+        {
+            return x == null || y == null || x.Length < SkeletonMinCore || y.Length < SkeletonMinCore ? 0 : PairOverlap(x, y);
         }
 
         /// <summary>이웃한 두 글자 묶음의 겹침 (Dice 계수, 0~1). 띄어쓰기·문장 부호를 뺀 글에 쓴다.</summary>

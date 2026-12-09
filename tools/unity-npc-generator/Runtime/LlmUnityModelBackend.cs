@@ -24,6 +24,9 @@ namespace Jamkkaebi.Npc
             NumThreads = -1;
             ContextSize = 2048;
             Temperature = 0.7f;
+            BackgroundTemperature = 0.9f;
+            MinP = 0.05f;
+            BackgroundMinP = 0.1f;
             MaxTokens = 40;
             Grammar = LlmUnityGrammar.Gbnf;
             DisableThinking = true;
@@ -62,7 +65,36 @@ namespace Jamkkaebi.Npc
         /// <summary>컨텍스트 크기(토큰). 프롬프트가 1000 토큰 안쪽이고 대사가 64 토큰 이내라 2048 이면 된다. 작을수록 메모리를 덜 쓴다.</summary>
         public int ContextSize { get; set; }
 
+        /// <summary>플레이어가 기다리는 생성(그 자리 생성)의 온도. 기본 0.7 (run.py --temperature 와 같다).</summary>
         public float Temperature { get; set; }
+
+        /// <summary>
+        /// 뒤에서 만드는 생성(미리 만들기, NpcPrompt.Background)의 온도. 기본 0.9 (2026-12-09).
+        /// 미리 만든 대사는 출력 검사 + 보관함의 뼈대 겹침 검사(NpcLineCache.TooClose)를 지나야 쌓이고, 걸려도 플레이어는 기다리지 않는다 — 그래서 더 다양하게 뽑는다.
+        /// 2026-12-08 시험의 보관 파일에서 관리 대사 67개 중 66개가 한 문장, 53개가 '고마'가 든 같은 꼴이었다(온도 0.7). 그 자리 생성은 다시 만들기(기기에서 생성 한 번 더)가 늘지 않게 0.7 그대로 둔다.
+        /// 온도를 올리면 낮은 확률의 낱말이 늘어 말이 어색해질 수 있어 BackgroundMinP 를 함께 올린다.
+        /// </summary>
+        public float BackgroundTemperature { get; set; }
+
+        /// <summary>그 자리 생성의 min_p (가장 높은 확률의 이 비율보다 낮은 낱말은 뽑지 않는다). 기본 0.05 — LLMUnity 3.0.3 LLMClient.minP 의 기본과 같아 예전과 같다.</summary>
+        public float MinP { get; set; }
+
+        /// <summary>
+        /// 미리 만들기의 min_p. 기본 0.1 — 온도 0.9 에서 늘어나는 낮은 확률의 낱말(문맥에 안 맞는 말·맞춤법 틀린 말)을 잘라, 다양함은 높은 확률의 낱말들 사이에서만 늘린다.
+        /// </summary>
+        public float BackgroundMinP { get; set; }
+
+        /// <summary>이번 생성의 온도 (background: 미리 만들기인지).</summary>
+        public float TemperatureFor(bool background)
+        {
+            return background ? BackgroundTemperature : Temperature;
+        }
+
+        /// <summary>이번 생성의 min_p (background: 미리 만들기인지).</summary>
+        public float MinPFor(bool background)
+        {
+            return background ? BackgroundMinP : MinP;
+        }
 
         /// <summary>
         /// 한 번에 생성할 최대 토큰. 기본 40 (2026-11-13: 64 → 40, JSON 뼈대 약 5 + 대사 약 30). 넘치면 대사 중간에서 끊기고,
@@ -135,9 +167,10 @@ namespace Jamkkaebi.Npc
     {
         /// <summary>
         /// 대화 기록 없이 한 번 묻고 답을 그대로 돌려준다. grammar 가 null 이면 형식 제약 없이.
+        /// background 는 뒤에서 만드는 생성(NpcPrompt.Background — 미리 만들기)인지 — 샘플링 값(온도·min_p)을 options.TemperatureFor·MinPFor(background)로 고른다.
         /// onFirstToken 은 첫 글자가 나왔을 때 한 번 부른다 (첫 응답 시간 측정용, null 일 수 있다).
         /// </summary>
-        Task<string> ChatOnceAsync(string system, string user, string grammar, int maxTokens, LlmUnityOptions options, Action onFirstToken);
+        Task<string> ChatOnceAsync(string system, string user, string grammar, int maxTokens, LlmUnityOptions options, bool background, Action onFirstToken);
 
         /// <summary>진행 중인 생성을 멈춘다.</summary>
         void CancelRequests();
@@ -426,7 +459,7 @@ namespace Jamkkaebi.Npc
                 {
                     if (options.WarmUp)
                     {
-                        await OnUnity(() => fresh.ChatOnceAsync("짧게 답한다.", "안녕", null, 8, options, null)).ConfigureAwait(false);
+                        await OnUnity(() => fresh.ChatOnceAsync("짧게 답한다.", "안녕", null, 8, options, false, null)).ConfigureAwait(false);
                     }
                 }
                 catch
@@ -754,7 +787,7 @@ namespace Jamkkaebi.Npc
                 // 줄은 그 일이 끝날 때까지 붙잡는다(PendingModelWork → Run 이 ReleaseWhenDone 에 넘긴다). 모델에 멈추라고 하지는 않는다 — 읽는 중의 취소는 슬롯을 묶는다.
                 // 예전에는 끝없이 기다려서, 끝나지 않는 조각이면 뒤에서 만들기가 줄을 쥔 채 돌아오지 않고 멈춤 판정(CancelHold)도 하지 않아,
                 // 백엔드는 Ready 인데 뒤의 요청이 모두 시간 초과가 됐다 (CodeRabbit 리뷰). 제때 끝나면 다음 조각 경계에서 이어 간다
-                Task chunk = OnModel(current, () => current.ChatOnceAsync(piece.Key, piece.Value, null, 1, options, null), token);
+                Task chunk = OnModel(current, () => current.ChatOnceAsync(piece.Key, piece.Value, null, 1, options, true, null), token);
                 if (!await FinishedBefore(chunk, token).ConfigureAwait(false))
                 {
                     throw new PendingModelWork(chunk);
@@ -912,7 +945,7 @@ namespace Jamkkaebi.Npc
                         }
                     };
                     // 메인 스레드가 꺼내기 전에 취소되면 생성을 시작하지 않는다 (token)
-                    chat = OnModel(current, () => current.ChatOnceAsync(system, user, grammar, maxTokens, options, onFirstToken), token);
+                    chat = OnModel(current, () => current.ChatOnceAsync(system, user, grammar, maxTokens, options, background, onFirstToken), token);
 
                     var cancelled = new TaskCompletionSource<bool>();
                     using (token.Register(() => cancelled.TrySetResult(true)))

@@ -135,3 +135,9 @@ server:
 logging:
   level:
     com.example.jamkkaebi: DEBUG
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false

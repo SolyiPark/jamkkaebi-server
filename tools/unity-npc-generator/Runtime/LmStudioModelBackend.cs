@@ -15,8 +15,9 @@ namespace Jamkkaebi.Npc
         public LmStudioOptions()
         {
             BaseUrl = "http://127.0.0.1:1234";
-            Model = "google/gemma-4-e2b";
+            Model = "kanana-1.5-2.1b-instruct-2505";   // 시험에 쓰는 모델 (2026-12-09 — 예전 기본 gemma-4-e2b 는 LM Studio 에 받아 두지 않아 연결하지 못했다)
             Temperature = 0.7;
+            BackgroundTemperature = 0.9;
             MaxTokens = 40;
             UseJsonSchema = true;
             DisableThinking = true;
@@ -35,7 +36,22 @@ namespace Jamkkaebi.Npc
         /// <summary>모델 이름. LM Studio 의 모델 목록(run.py --list-models)에 나오는 이름 그대로.</summary>
         public string Model { get; set; }
 
+        /// <summary>플레이어가 기다리는 생성(그 자리 생성)의 온도. 기본 0.7.</summary>
         public double Temperature { get; set; }
+
+        /// <summary>
+        /// 뒤에서 만드는 생성(미리 만들기, NpcPrompt.Background)의 온도. 기본 0.9 — LLMUnity 백엔드의 LlmUnityOptions.BackgroundTemperature 와 같은 까닭(2026-12-09).
+        /// </summary>
+        public double BackgroundTemperature { get; set; }
+
+        /// <summary>
+        /// 그 자리 생성에 보낼 min_p. 기본 null — 보내지 않아 LM Studio 의 모델 설정(기본 0.05)을 따른다.
+        /// LM Studio 의 OpenAI 호환 엔드포인트가 요청의 min_p 를 받는지는 문서로 확인하지 못해(2026-12-09) 기본으로는 보내지 않는다. 정하면 "min_p" 로 보낸다.
+        /// </summary>
+        public double? MinP { get; set; }
+
+        /// <summary>미리 만들기에 보낼 min_p. 기본 null (보내지 않음 — MinP 와 같은 까닭). LLMUnity 백엔드의 기본은 0.1 이다.</summary>
+        public double? BackgroundMinP { get; set; }
 
         /// <summary>한 번에 생성할 최대 토큰. 넘치면 대사 중간에서 끊기고, 출력 검사기가 끝난 문장까지만 쓴다.</summary>
         public int MaxTokens { get; set; }
@@ -170,7 +186,7 @@ namespace Jamkkaebi.Npc
                 }
                 if (options.WarmUp)
                 {
-                    await Chat("짧게 답한다.", "안녕", null, 8, false, linked.Token).ConfigureAwait(false);
+                    await Chat("짧게 답한다.", "안녕", null, 8, false, false, linked.Token).ConfigureAwait(false);
                 }
                 lock (gate)
                 {
@@ -196,7 +212,7 @@ namespace Jamkkaebi.Npc
                 throw new ArgumentNullException("prompt");
             }
             string schema = options.UseJsonSchema ? prompt.JsonSchema : null;
-            return Run(prompt.System, prompt.User, schema, options.MaxTokens, false, ct);
+            return Run(prompt.System, prompt.User, schema, options.MaxTokens, false, prompt.Background, ct);
         }
 
         public Task PrepareAsync(string system, CancellationToken ct)
@@ -205,10 +221,10 @@ namespace Jamkkaebi.Npc
             {
                 throw new ArgumentNullException("system");
             }
-            return Run(system, NpcPrompt.PrepareUser, null, 1, true, ct);
+            return Run(system, NpcPrompt.PrepareUser, null, 1, true, false, ct);
         }
 
-        private async Task<string> Run(string system, string user, string schema, int maxTokens, bool prepare, CancellationToken ct)
+        private async Task<string> Run(string system, string user, string schema, int maxTokens, bool prepare, bool background, CancellationToken ct)
         {
             CancellationToken alive;
             lock (gate)
@@ -224,7 +240,7 @@ namespace Jamkkaebi.Npc
                 await oneAtATime.WaitAsync(linked.Token).ConfigureAwait(false);
                 try
                 {
-                    return await Chat(system, user, schema, maxTokens, prepare, linked.Token).ConfigureAwait(false);
+                    return await Chat(system, user, schema, maxTokens, prepare, background, linked.Token).ConfigureAwait(false);
                 }
                 finally
                 {
@@ -239,9 +255,17 @@ namespace Jamkkaebi.Npc
             http.Dispose();
         }
 
-        /// <summary>LM Studio 로 보낼 요청 본문. run.py 의 chat_lmstudio 와 같은 모양이다.</summary>
+        /// <summary>LM Studio 로 보낼 요청 본문. run.py 의 chat_lmstudio 와 같은 모양이다 (run.py 는 그 자리 생성만 흉내 내어 미리 만들기의 온도는 없다).</summary>
         internal string ChatBody(string system, string user, string schema, int maxTokens)
         {
+            return ChatBody(system, user, schema, maxTokens, false);
+        }
+
+        /// <summary>background: 미리 만들기(NpcPrompt.Background)의 요청이면 BackgroundTemperature·BackgroundMinP 를 쓴다.</summary>
+        internal string ChatBody(string system, string user, string schema, int maxTokens, bool background)
+        {
+            double temperature = background ? options.BackgroundTemperature : options.Temperature;
+            double? minP = background ? options.BackgroundMinP : options.MinP;
             var body = new StringBuilder();
             body.Append("{\"model\":").Append(JsonString(options.Model));
             if (options.SystemInUser)
@@ -255,7 +279,11 @@ namespace Jamkkaebi.Npc
                 body.Append("},{\"role\":\"user\",\"content\":").Append(JsonString(user ?? "")).Append("}]");
             }
             body.Append(",\"stream\":false");
-            body.Append(",\"temperature\":").Append(options.Temperature.ToString("R", CultureInfo.InvariantCulture));
+            body.Append(",\"temperature\":").Append(temperature.ToString("R", CultureInfo.InvariantCulture));
+            if (minP.HasValue)
+            {
+                body.Append(",\"min_p\":").Append(minP.Value.ToString("R", CultureInfo.InvariantCulture));
+            }
             body.Append(",\"max_tokens\":").Append(maxTokens.ToString(CultureInfo.InvariantCulture));
             if (options.Seed.HasValue)
             {
@@ -274,11 +302,11 @@ namespace Jamkkaebi.Npc
             return body.ToString();
         }
 
-        // prepare: 미리 읽기 — 측정값을 LastPrepare 에 남기고, 빈 답도 괜찮다
-        private async Task<string> Chat(string system, string user, string schema, int maxTokens, bool prepare, CancellationToken ct)
+        // prepare: 미리 읽기 — 측정값을 LastPrepare 에 남기고, 빈 답도 괜찮다. background: 미리 만들기 (온도·min_p 를 그것으로)
+        private async Task<string> Chat(string system, string user, string schema, int maxTokens, bool prepare, bool background, CancellationToken ct)
         {
             Stopwatch watch = Stopwatch.StartNew();
-            string body = await Send(HttpMethod.Post, "/v1/chat/completions", ChatBody(system, user, schema, maxTokens), ct)
+            string body = await Send(HttpMethod.Post, "/v1/chat/completions", ChatBody(system, user, schema, maxTokens, background), ct)
                     .ConfigureAwait(false);
             watch.Stop();
 
