@@ -313,7 +313,8 @@ namespace Jamkkaebi.Npc
         /// 같으면('날개') "날개, 내 날개랑 닮아서 좋아!"의 둘째 '날개'까지 가려 "내 도래솔랑"을 남처럼 쓴 이름으로 보았다 (Copilot 리뷰).
         /// '내 …'를 건너뛰는 것은 이름이 닮은 것 안에 들어 있을 때('날개'·'날개'·'구름'·'구름 무늬')뿐이다 — 그때만 '내 이름'이 그 것을 가리킬 수 있다.
         /// 이름이 닮은 것보다 길면('날개별'·'날개') "내 날개별이 마음에 들어!"의 '날개별'은 이름이다. 건너뛰면 이름이 있는데도 받은 이름이 없다(NameMissing)고 걸렀다 (CodeRabbit 리뷰).
-        /// 다만 받침 있는 것 + '이'('연꽃이'·'연꽃')는 "내 연꽃이랑"이 그 것 + 조사라 건너뛴다 (2026-12-09).</para>
+        /// 다만 받침 있는 것 + '이'('연꽃이'·'연꽃')는 "내 연꽃이랑"이 그 것 + 조사라 건너뛴다 (2026-12-09). 그 뒤가 받침 없는 말에 붙는 조사(<see cref="NameOnlyParticle"/>)면
+        /// 그 것 + 조사가 될 수 없어 이름이다 — "내 연꽃이로 불리고 싶어!"의 '연꽃이로'는 이름 + '로'라 가린다(CodeRabbit 리뷰).</para>
         /// </summary>
         public static string Masked(string line, string name, string echoThing = null)
         {
@@ -323,11 +324,17 @@ namespace Jamkkaebi.Npc
                 return line;
             }
             string thing = Clean(echoThing);
-            if (thing == null || !(thing.Replace(" ", "").Contains(clean.Replace(" ", "")) || ThingWithI(clean, thing)))
+            if (thing != null && thing.Replace(" ", "").Contains(clean.Replace(" ", "")))
             {
-                return line.Replace(clean, Placeholder);
+                return NpcLineChecks.Cached("(?<!(?:내|나의)\\s*)" + Regex.Escape(clean)).Replace(line, Placeholder);
             }
-            return NpcLineChecks.Cached("(?<!(?:내|나의)\\s*)" + Regex.Escape(clean)).Replace(line, Placeholder);
+            if (thing != null && ThingWithI(clean, thing))
+            {
+                // '내 …' 뒤라도 받침 없는 말에 붙는 조사가 바로 이어지면 이름이다 ('연꽃이로'·'연꽃이를' — 그 것이면 '연꽃으로'·'연꽃을')
+                string escaped = Regex.Escape(clean);
+                return NpcLineChecks.Cached("(?<!(?:내|나의)\\s*)" + escaped + "|" + escaped + "(?=" + NameOnlyParticle + ")").Replace(line, Placeholder);
+            }
+            return line.Replace(clean, Placeholder);
         }
 
         // 이름이 받침 있는 닮은 것 + '이'('연꽃' → '연꽃이')면 "내 연꽃이랑"은 그 것('연꽃' + 이랑)이다 (2026-12-09) — 이름으로 가리면 닮은 것을 말하지 않은 대사로 보았다
@@ -336,6 +343,10 @@ namespace Jamkkaebi.Npc
             string bare = thing.Replace(" ", "");
             return HasBatchim(bare) && name.Replace(" ", "") == bare + "이";
         }
+
+        // '…이'로 끝나는 이름 바로 뒤에 오면 그 이름 + 조사로만 읽히는 조사 — 받침 없는 말에 붙는 꼴이라 받침 있는 것 + '이'(주격·'이랑'·'이야'…)로는 읽히지 않는다 (CodeRabbit 리뷰).
+        // '로구나'는 그 것 + '이로구나'(이다)라 뺀다
+        private const string NameOnlyParticle = "(?:로(?!구나)|가|는|를|와|의|도|만|에게|한테|처럼)";
 
         /// <summary>이미 불러 준 것처럼 말한 곳. 없으면 null.</summary>
         public static string CalledBeforeIn(string line)
@@ -774,7 +785,9 @@ namespace Jamkkaebi.Npc
 
         /// <summary>
         /// 닮은 이름(닮음 거리)인데 대사가 그 닮은 것을 말하지 않으면 그 까닭 (없으면 null, 2026-12-09). maskedLine 은 받은 이름을 자리 표시로 가린 대사다 —
-        /// 이름 속 글자('구름이'의 '구름')는 닮은 것을 말한 것으로 세지 않는다. 닮은 것 전체("까만 옻칠")나 그 두 글자 이상 낱말('옻칠'), 한 글자로 된 것('갓')이면 된다.
+        /// 이름 속 글자('구름이'의 '구름')는 닮은 것을 말한 것으로 세지 않는다. 닮은 것 전체("까만 옻칠")나 그 두 글자 이상 낱말('옻칠'), 한 글자로 된 것('갓')을 말하고,
+        /// 그 뒤 가까이(같은 문장)에 그 이름과 잇는 말(<see cref="NpcLineSlots.ThingLinkWords"/> — 닮았다·어울린다·보고·생각나·마음에)이 있어야 한다.
+        /// "밤하늘, 내 옻칠이 반짝여!"는 닮은 것만 말하고 이름과 잇지 않아 걸린다 — "밤하늘, 내 옻칠이랑 꼭 닮았어!"는 된다 (CodeRabbit 리뷰).
         /// 닮은 이름에는 닮은 것을 말한 대사만 띄운다 (2026-12-09 세 번째) — "밤하늘, 정말 예쁜 이름이야!"는 어느 도깨비의 어느 이름에나 할 말이다.
         /// 모델이 말하지 않으면 한 번 더 만들고(SlmReactionGenerator), 그래도 아니면 닮은 것을 칸으로 넣은 기본 대사를 띄운다(까먹은 말이 아니다 — NpcRequestManager).
         /// 보관함은 닮은 것 칸이 있는 견본만 쓴다(NpcLineCache).
@@ -792,18 +805,31 @@ namespace Jamkkaebi.Npc
                 return null;
             }
             string core = NpcLineFilter.Normalize(maskedLine);
-            if (core.Contains(NpcLineFilter.Normalize(thing)))
-            {
-                return null;
-            }
+            var words = new List<string> { NpcLineFilter.Normalize(thing) };
             foreach (string part in thing.Split(' '))
             {
-                if (part.Length >= 2 && core.Contains(NpcLineFilter.Normalize(part)))
+                if (part.Length >= 2)
+                {
+                    words.Add(NpcLineFilter.Normalize(part));
+                }
+            }
+            bool mentioned = false;
+            foreach (string word in words)
+            {
+                if (!core.Contains(word))
+                {
+                    continue;
+                }
+                mentioned = true;
+                // 닮은 것만 말하고 그 이름과 잇지 않은 대사("밤하늘, 내 옻칠이 반짝여!")는 그 이름에 대한 반응이 아니다 — 닮은 것 뒤 가까이(같은 문장)에 잇는 말이 있어야 한다 (CodeRabbit 리뷰)
+                if (NpcLineChecks.Cached(Regex.Escape(word) + "[^.!?…~]{0,8}?" + NpcLineSlots.ThingLinkWords).IsMatch(core))
                 {
                     return null;
                 }
             }
-            return "닮은 것 '" + thing + "'을(를) 말하지 않음 — 그 도깨비다운 말이 아니다";
+            return mentioned
+                    ? "닮은 것 '" + thing + "'을(를) 말했지만 그 이름과 잇지 않음(닮았다·어울린다·보고·생각나…) — 그 이름에 대한 반응이 아니다"
+                    : "닮은 것 '" + thing + "'을(를) 말하지 않음 — 그 도깨비다운 말이 아니다";
         }
 
         // 이름에 든 도깨비의 것. 두 글자 이상인 낱말("구름 무늬"의 '구름')이나 한 글자로 된 것 전체('향'·'털')가 이름에 있으면 그 것 ("구름 무늬").

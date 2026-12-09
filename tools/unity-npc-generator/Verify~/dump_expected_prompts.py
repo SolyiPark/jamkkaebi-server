@@ -365,8 +365,13 @@ for text, arg in (("몸이 너무 가뿐해! 관리해 줘서 고마워, 진짜!
                   ("몸이 너무 가뿐해! 관리해 줘서 고마워, 진짜!", "30|몸이 너무 가뿐해! 관리해 줘서 고마워, 진짜!"),
                   ("몸이 너무 가뿐해! 관리해 줘서 고마워, 진짜!", "30|몸이 너무 가뿐해! 관리해 줘서 고마워, 진짜!|몸이 너무 가뿐해!"),
                   ("고마워. 몸이 선명해졌어.", "30"), ("와! 개운해. 반짝반짝 빛나! 닦아 줘서 고마워!", "30"), ("와! 개운해. 반짝반짝 빛나! 닦아 줘서 고마워!", "20"),
-                  ("정말 개운해. 관리해 줘서 고마워! 또 놀", "40"), ("한 문장이야.", "30"), ("기분이 좋아. 몸이 가벼워.", "30")):
+                  ("정말 개운해. 관리해 줘서 고마워! 또 놀", "40"), ("한 문장이야.", "30"), ("기분이 좋아. 몸이 가벼워.", "30"),
+                  # 두 문장 가운데 하나라도 끝맺지 못했으면 짝으로 두지 않는다 (CodeRabbit 리뷰) — 앞 문장 토막·뒤 문장 토막·둘 다 끝맺음
+                  ("몸이 가벼워져서. 닦아 줘서 고마워!", "30"), ("닦아 줘서 고마워. 몸이 가벼워져서.", "30"), ("몸이 가벼워져서 좋아. 닦아 줘서 고마워!", "30")):
     FN_SAMPLES.append(("thanks", text, arg))
+# 부르는 말로 끝난 문장("고마워, 다은.")의 끝 글자는 조사가 아니다 — arg 는 "부르는 말|길이" (thanksTo)
+for text, arg in (("고마워, 다은. 몸이 가벼워졌어!", "다은|30"), ("고마워, 다은. 몸이 가벼워졌어!", "발굴자|30")):
+    FN_SAMPLES.append(("thanksTo", text, arg))
 # 2026-12-09 까먹은 말(그 자리 생성 실패): line 은 최근 대사를 '|'로 이은 것, arg 는 차례(0부터). 끝말 목록·차례·최근 대사 피하기가 C# 과 같은지
 for recent, turn in (("", 0), ("", 1), ("", 2), ("", 3), ("하려던 말이 있었는데 까먹어버렸어...", 0),
                      ("하려던 말이 있었는데 까먹어버렸어...|하려던 말이 있었는데 까먹어버렸어ㅠ", 0),
@@ -447,6 +452,9 @@ def run_fn(kind, line, arg):
         parts = arg.split("|")
         recent = parts[1:]
         return run.keep_thanks_sentences(line, int(parts[0]), None, (lambda text: run.find_repeat(text, recent) is None) if recent else None)
+    if kind == "thanksTo":
+        address, limit = arg.split("|")
+        return run.keep_thanks_sentences(line, int(limit), None, None, address)
     if kind == "forgot":
         return run.forgot_line_at(int(arg), line.split("|") if line else [])
     if kind == "relicAsOther":

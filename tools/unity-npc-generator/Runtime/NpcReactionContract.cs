@@ -439,6 +439,13 @@ namespace Jamkkaebi.Npc
         public bool Background { get; set; }
 
         /// <summary>
+        /// 이 생성에 주어진 시간. 요청 관리자가 그 자리 생성에 붙인다(SlmTimeout 에서 같은 상황을 기다린 시간을 뺀 것 — 이 시간이 지나면 생성을 취소한다).
+        /// SLM 생성기는 닮은 이름의 다시 만들기(EchoMissing)를 RetryOnlyWithin(1.5초) 대신 이 남은 시간 안에서 한다 (CodeRabbit 리뷰).
+        /// null 이면 모른다(미리 만들기·게임이 생성기를 바로 부를 때) — 예전처럼 RetryOnlyWithin 을 쓴다. 게임이 보내는 요청은 null 그대로 둔다.
+        /// </summary>
+        public TimeSpan? TimeBudget { get; set; }
+
+        /// <summary>
         /// 최근 대사만 바꾼 사본 (나머지 값은 모두 그대로 — 속성을 하나씩 옮겨 적지 않고 통째로 복사해, 값이 늘어도 빠지지 않는다).
         /// 다른 목록은 함께 쓴다 — 읽기만 하는 데 쓴다 (미리 만들기가 같은 꼴의 변형들을 하나로 묶을 때, NpcRequestManager).
         /// </summary>

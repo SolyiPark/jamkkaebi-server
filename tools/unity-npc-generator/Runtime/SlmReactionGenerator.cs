@@ -167,6 +167,7 @@ namespace Jamkkaebi.Npc
         /// <summary>
         /// 한 번 만드는 데 이 시간보다 오래 걸렸으면 검사에 걸려도 다시 만들지 않는다 (기본 1.5초). 느린 기기에서는 한 번 만드는 데 몇 초가 걸려
         /// 다시 만들면 두 배가 되고 응답이 늦게 뜨므로, 빨리 끝난 시도만 한 번 더 만든다. 걸리면 곧바로 기본 대사로 대신한다.
+        /// 닮은 이름의 다시 만들기(EchoMissing)는 요청 관리자가 준 시간(ReactionRequest.TimeBudget)이 있으면 이 창 대신 그 남은 시간으로 본다 (CodeRabbit 리뷰).
         /// </summary>
         public TimeSpan RetryOnlyWithin { get; set; }
 
@@ -272,6 +273,9 @@ namespace Jamkkaebi.Npc
             // 검사(자기 이름·어미·반복 등)에 걸리면 곁들일 거리를 바꿔 다시 만든다. 걸린 이유는 결과의 Note·FailDetail 에 남긴다
             var rejected = new List<string>();
             int attempts = Math.Max(1, request.Background ? BackgroundMaxAttempts : MaxAttempts);
+            // 요청 관리자가 준 시간(그 자리 생성). 시작할 때 한 번 읽는다 — 관리자는 생성이 끝나면 지운다
+            TimeSpan? budget = request.TimeBudget;
+            Stopwatch totalWatch = Stopwatch.StartNew();
             for (int attempt = 1; ; attempt++)
             {
                 Stopwatch attemptWatch = Stopwatch.StartNew();
@@ -322,10 +326,16 @@ namespace Jamkkaebi.Npc
                 if (echoMissing != null)
                 {
                     // 닮은 이름인데 닮은 것을 말하지 않은 대사 (2026-12-09 세 번째): "어흠, 이제부터 사또라 불리고 싶어."는 어느 이름에나 할 말이다 — 쓰지 않는다.
-                    // 그 자리 생성(MaxAttempts 1)도 한 번은 더 만든다(모델 호출은 많아야 두 번, 느린 기기는 RetryOnlyWithin 을 넘겨 더 만들지 않는다).
+                    // 그 자리 생성(MaxAttempts 1)도 한 번은 더 만든다(모델 호출은 많아야 두 번, 주어진 시간을 모르면 예전처럼 RetryOnlyWithin 안에 끝난 시도만).
                     // 그래도 말하지 않으면 실패 — 요청 관리자가 닮은 것을 칸으로 넣은 기본 대사를 띄운다 (까먹은 말이 아니다, NpcNaming.SaysEchoThing)
                     check = new OutputCheck(OutputProblem.EchoMissing, echoMissing, check.ActionId, check.TargetId, check.Line, check.FullLine, check.Truncated);
                     allowed = Math.Max(attempts, 2);
+                    if (budget.HasValue)
+                    {
+                        // 요청 관리자가 준 시간이 있으면 1.5초 창(RetryOnlyWithin)이 아니라 그 남은 시간으로 본다 — 방금 한 번 만든 만큼 남았으면 한 번 더 만든다.
+                        // 첫 대사가 2초 걸려도 5초 중 3초가 남으면 다시 만든다. 남은 시간이 모자라면(느린 기기) 만들지 않고 곧바로 닮은 것을 넣은 기본 대사로 (CodeRabbit 리뷰)
+                        canRetry = budget.Value - totalWatch.Elapsed >= attemptWatch.Elapsed;
+                    }
                 }
                 if (check.IsValid || attempt >= allowed || !canRetry)
                 {

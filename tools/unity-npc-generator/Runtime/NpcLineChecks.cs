@@ -2887,7 +2887,9 @@ namespace Jamkkaebi.Npc
         /// 2026-12-08 Kanana 시험에서 S08 "몸이 너무 가뿐해! 관리해 줘서 고마워, 진짜!"(24자)가 "관리해 줘서 고마워, 진짜!"로 줄었고, 관리 장면의 통과 대사 대부분이 '…줘서 고마워' 한 꼴이었다.
         /// 고를 차례:
         /// <list type="number">
-        /// <item>이웃한 두 문장(둘째가 끝 부호로 끝난 것)을 다듬은 글(finish)이 maxChars 안에 들면 둘 다 — 고마움이 든 짝 먼저, 그다음 앞의 짝부터.</item>
+        /// <item>이웃한 두 문장(둘째가 끝 부호로 끝난 것)을 다듬은 글(finish)이 maxChars 안에 들면 둘 다 — 고마움이 든 짝 먼저, 그다음 앞의 짝부터.
+        /// 두 문장 가운데 하나라도 끝맺지 못했으면(<see cref="IncompleteEnding(string, string)"/> — "몸이 가벼워져서.") 짝으로 두지 않는다 — 출력 검사(ThanksPasses)는
+        /// 마지막 문장만 보아 앞 문장의 토막이 남았다 (CodeRabbit 리뷰). address 는 지금 상대를 부르는 말 ("고마워, 다은."의 '은'을 조사로 보지 않는다).</item>
         /// <item>한 문장 줄이기가 고르는 것(고마움이 든 문장, 짧으면 이웃과 함께).</item>
         /// <item>혼자 설 수 있는 다른 문장(부호·띄어쓰기를 뺀 글자 5 이상, 끝 부호로 끝나고 다듬은 글이 maxChars 안) — 앞에서부터.</item>
         /// </list>
@@ -2896,7 +2898,7 @@ namespace Jamkkaebi.Npc
         /// 최근 대사와 같아 다시 만들던 것(기기에서 생성 한 번 더)은 모델이 쓴 다른 문장으로 살린다. usable 이 null 이면 차례의 첫 것.
         /// 부탁(흐려진 안부)·인사 같은 한 문장 행동은 쓰지 않는다 — 그 행동의 둘째 문장은 지어낸 사정("오늘도 수고 많았어")이 많다. run.py 의 keep_thanks_sentences 와 같다.
         /// </summary>
-        public static string KeepThanksSentences(string line, int maxChars, Func<string, string> finish, Func<string, bool> usable)
+        public static string KeepThanksSentences(string line, int maxChars, Func<string, string> finish, Func<string, bool> usable, string address = null)
         {
             string single = KeepOneSentence(line, false);
             List<string> sentences = Sentences(line);
@@ -2908,7 +2910,8 @@ namespace Jamkkaebi.Npc
             for (int i = 0; i + 1 < sentences.Count; i++)
             {
                 string pair = sentences[i] + " " + sentences[i + 1];
-                if (EndsWithMark(sentences[i + 1]) && Finished(pair, finish).Length <= maxChars)
+                if (EndsWithMark(sentences[i + 1]) && IncompleteEnding(sentences[i], address) == null && IncompleteEnding(sentences[i + 1], address) == null
+                        && Finished(pair, finish).Length <= maxChars)
                 {
                     pairs.Add(pair);
                 }

@@ -719,7 +719,7 @@ namespace Jamkkaebi.Npc
         }
 
         /// <summary>
-        /// 요청의 모든 값을 한 글로 (식별자 RequestId·InteractionId 만 뺀다 — 검사가 읽지 않는다). 다시 검사 결과를 다시 쓸지 가리는 데 쓴다.
+        /// 요청의 모든 값을 한 글로 (식별자 RequestId·InteractionId 와 생성하는 동안만 붙는 TimeBudget 만 뺀다 — 검사가 읽지 않는다). 다시 검사 결과를 다시 쓸지 가리는 데 쓴다.
         /// ReactionRequest 에 값이 늘면 여기에도 넣어야 한다 — Verify 가 모든 속성을 하나씩 바꿔 글이 달라지는지 본다.
         /// </summary>
         internal static string ValueOf(ReactionRequest request)

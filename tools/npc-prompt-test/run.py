@@ -2533,12 +2533,14 @@ def keep_one_sentence(line, ask=False):
 KEEP_ALONE_MIN_CORE = 5  # 혼자 남길 수 있는 문장의 글자 수 (부호·띄어쓰기를 뺀 것). keep_one_sentence 가 이보다 짧은 문장은 이웃 문장과 함께 남긴다
 
 
-def keep_thanks_sentences(line, max_chars, finish=None, usable=None):
+def keep_thanks_sentences(line, max_chars, finish=None, usable=None, address=None):
     """관리 감사(thank_calm·thank_joyful) 대사를 줄인다. 두 문장까지 쓰는 행동인데 예전에는 keep_one_sentence 가 고마움 문장만 남겨, 모델이 쓴 둘째 문장을 버리고 대사끼리 같아졌다
     (2026-12-08 Kanana 시험 S08 "몸이 너무 가뿐해! 관리해 줘서 고마워, 진짜!" → "관리해 줘서 고마워, 진짜!").
     차례: ① 이웃한 두 문장(둘째가 끝 부호로 끝난 것)의 다듬은 글(finish)이 max_chars 안이면 둘 다 — 고마움이 든 짝 먼저 ② keep_one_sentence 가 고르는 것
     ③ 혼자 설 수 있는 다른 문장(글자 5 이상, 끝 부호, 다듬은 글이 max_chars 안). 다듬은 글이 usable(출력 검사의 나머지를 통과)인 첫 것을 고르고, 없으면 ② 그대로 —
-    예전과 같은 대사라 다시 만드는 횟수가 늘지 않는다. usable 이 None 이면 차례의 첫 것. C# NpcLineChecks.KeepThanksSentences 와 같다."""
+    예전과 같은 대사라 다시 만드는 횟수가 늘지 않는다. usable 이 None 이면 차례의 첫 것.
+    ①의 두 문장 가운데 하나라도 끝맺지 못했으면(incomplete_ending — "몸이 가벼워져서.") 짝으로 두지 않는다 — 출력 검사는 마지막 문장만 보아 앞 문장의 토막이 남았다
+    (CodeRabbit 리뷰). address 는 지금 상대를 부르는 말. C# NpcLineChecks.KeepThanksSentences 와 같다."""
     single = keep_one_sentence(line, False)
     sentences = sentences_of(line)
     if len(sentences) <= 1:
@@ -2547,7 +2549,8 @@ def keep_thanks_sentences(line, max_chars, finish=None, usable=None):
     ends_with_mark = lambda text: bool(text.rstrip()) and text.rstrip()[-1] in ".!?…~"
     has_thanks = lambda text: "고마" in text or "감사" in text
     pairs = [sentences[i] + " " + sentences[i + 1] for i in range(len(sentences) - 1)
-             if ends_with_mark(sentences[i + 1]) and len(finished(sentences[i] + " " + sentences[i + 1])) <= max_chars]
+             if ends_with_mark(sentences[i + 1]) and incomplete_ending(sentences[i], address) is None and incomplete_ending(sentences[i + 1], address) is None
+             and len(finished(sentences[i] + " " + sentences[i + 1])) <= max_chars]
     choices = [p for p in pairs if has_thanks(p)] + [p for p in pairs if not has_thanks(p)] + [single]
     for sentence in sentences:
         if (len(PUNCT_RE.sub("", sentence)) >= KEEP_ALONE_MIN_CORE and ends_with_mark(sentence) and len(finished(sentence)) <= max_chars
@@ -3684,7 +3687,8 @@ def speech_fixed(said, action, scene, persona, no_record_variant=0, fit_limit=No
     if action != "recall_talk":
         if action in THANKS_ACTIONS and fit_limit is not None:
             # 관리 감사는 길이에 들면 두 문장을 남기고, 남긴 것이 최근 대사와 같으면 모델이 쓴 다른 문장으로 바꾼다 (2026-12-09). 다듬은 글은 아래의 자기 솜씨·'네 ○○' 고치기를 거친 것
-            line = keep_thanks_sentences(line, fit_limit, lambda text: fix_bare_own_thing(fix_craft_spectator(text), persona.get("ownThings")), thanks_usable)
+            line = keep_thanks_sentences(line, fit_limit, lambda text: fix_bare_own_thing(fix_craft_spectator(text), persona.get("ownThings")), thanks_usable,
+                                         address_name(scene))
         else:
             line = keep_one_sentence(line, asks_care(scene, action))
         # 인사 끝을 먼저 고친다: "오늘도 무사히 왔구나"의 '무사히'를 지워야 '오늘도'가 와 있는 일 앞에 붙어 '오늘'로 고쳐진다 (2026-12-05)

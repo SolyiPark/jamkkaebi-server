@@ -479,7 +479,7 @@ namespace Jamkkaebi.Npc
                 // 다듬은 글(finish)은 아래의 자기 솜씨·'네 ○○' 고치기를 거친 것 — 길이·검사를 띄울 글로 본다
                 string oneOrTwo = IsThanks(action)
                         ? NpcLineChecks.KeepThanksSentences(fixedLine, fitLimit,
-                                text => NpcLineChecks.FixBareOwnThing(NpcLineChecks.FixCraftSpectator(text), persona.ownThings), thanksUsable)
+                                text => NpcLineChecks.FixBareOwnThing(NpcLineChecks.FixCraftSpectator(text), persona.ownThings), thanksUsable, request.AddressName)
                         : NpcLineChecks.KeepOneSentence(fixedLine, asksCare);
                 string kept = NpcNaming.KeepReactingSentence(fixedLine, oneOrTwo, request);
                 keptSources = SourcesOfKept(source, fixedLine, kept);

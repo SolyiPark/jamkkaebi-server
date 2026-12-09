@@ -275,7 +275,13 @@ namespace Jamkkaebi.Npc
         // 닮은 것 칸("{닮은것}" + 조사)마다 뒤 여섯 글자 안(문장·다른 칸을 넘지 않음)에 닮음·어울림이나 그 것과 이름을 잇는 말이 있는지 ("내 {닮은것}{것조사:이랑} 꼭 닮았어", "… 잘 어울려",
         // 2026-12-09 세 번째: "내 {닮은것}{것조사:을} 보고 지었구나?", "… 보니 그 이름이 생각났어?", "… 떠올라", "내 {닮은것}{것조사:이} 마음에 들었구나") — 어느 것을 채우든 맞는 말이다.
         // "내 털처럼 보송한"·"내 쿠키가 맛있었구나"는 그 것에 기대어 다른 것으로 채우면 어긋나 보관하지 않는다
-        private static readonly Regex ThingResembles = new Regex(Regex.Escape(ThingSlot) + "(?:\\{것조사:[^{}]+\\}|처럼|같이|하고)?[^.!?…~{}]{0,6}?(?:닮|어울|떠올|떠오|생각|보고|보니|보면|봤|마음에)", RegexOptions.CultureInvariant);
+        private static readonly Regex ThingResembles = new Regex(Regex.Escape(ThingSlot) + "(?:\\{것조사:[^{}]+\\}|처럼|같이|하고)?[^.!?…~{}]{0,6}?" + ThingLinkWords, RegexOptions.CultureInvariant);
+
+        /// <summary>
+        /// 닮은 것과 그 이름을 잇는 말: 닮음·어울림·떠올림·생각남·보고·마음에. 닮은 것 뒤 가까이에 있어야 한다 — 보관함 견본(위)과 모델 대사의 닮은 것 검사(NpcNaming.MissingThingIn)가 함께 쓴다.
+        /// "밤하늘, 내 옻칠이 반짝여!"는 닮은 것을 말했지만 그 이름과 잇지 않는다 (CodeRabbit 리뷰)
+        /// </summary>
+        public const string ThingLinkWords = "(?:닮|어울|떠올|떠오|생각|보고|보니|보면|봤|마음에)";
 
         private static bool ThingOnlyResembles(string text)
         {

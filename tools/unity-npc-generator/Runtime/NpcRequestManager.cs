@@ -2553,6 +2553,20 @@ namespace Jamkkaebi.Npc
         private async Task<ReactionResult> RunSlm(ReactionRequest request, Session session, TimeSpan timeout)
         {
             request.RequestId = NewId();
+            // 생성기가 닮은 이름의 다시 만들기를 이 남은 시간 안에서 한다 (ReactionRequest.TimeBudget — 생성기는 시작할 때 읽는다). 끝나면 지운다
+            request.TimeBudget = timeout;
+            try
+            {
+                return await RunSlmWithin(request, session, timeout).ConfigureAwait(false);
+            }
+            finally
+            {
+                request.TimeBudget = null;
+            }
+        }
+
+        private async Task<ReactionResult> RunSlmWithin(ReactionRequest request, Session session, TimeSpan timeout)
+        {
             using (var slmCts = CancellationTokenSource.CreateLinkedTokenSource(session.Token))
             using (var delayCts = CancellationTokenSource.CreateLinkedTokenSource(session.Token))
             {

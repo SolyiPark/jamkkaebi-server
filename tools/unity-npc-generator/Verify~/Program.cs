@@ -5256,6 +5256,12 @@ public static class Program
                         got = NpcLineChecks.KeepThanksSentences(line, int.Parse(parts[0], System.Globalization.CultureInfo.InvariantCulture), null, usable);
                         break;
                     }
+                case "thanksTo":
+                    {
+                        string[] parts = arg.Split('|');
+                        got = NpcLineChecks.KeepThanksSentences(line, int.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture), null, null, parts[0]);
+                        break;
+                    }
                 case "forgot":
                     got = NpcRequestManager.ForgotLineAt(int.Parse(arg, System.Globalization.CultureInfo.InvariantCulture),
                             line.Length > 0 ? new List<string>(line.Split('|')) : new List<string>());
@@ -6954,7 +6960,8 @@ public static class Program
         bg.PrefetchTemplate(tapAt(3), 3);
         Check(bg.PrefetchCompletion.Wait(5000) && !bg.LiveTooSlow, "뒤에서 SlmTimeout 안에 끝난 생성은 빠르다는 증거라 느린 기기에서 풀려남");
 
-        // ③ 요청의 값을 하나씩 바꾸면 다시 검사 열쇠(NpcLineCache.ValueOf)가 달라진다 — 식별자(RequestId·InteractionId)만 빼고, 목록 속 값의 칸까지
+        // ③ 요청의 값을 하나씩 바꾸면 다시 검사 열쇠(NpcLineCache.ValueOf)가 달라진다 — 식별자(RequestId·InteractionId)와 생성하는 동안만 붙는 시간(TimeBudget —
+        //    검사 결과를 바꾸지 않는다, CodeRabbit 리뷰)만 빼고, 목록 속 값의 칸까지
         Func<ReactionRequest> sampleRequest = () =>
         {
             ReactionRequest r = Request(8, InteractionMode.Owner, NpcInputs.Tap, NpcActions.Greet);
@@ -6970,7 +6977,7 @@ public static class Program
         var unseen = new List<string>();
         foreach (System.Reflection.PropertyInfo property in typeof(ReactionRequest).GetProperties())
         {
-            if (!property.CanWrite || property.Name == "RequestId" || property.Name == "InteractionId")
+            if (!property.CanWrite || property.Name == "RequestId" || property.Name == "InteractionId" || property.Name == "TimeBudget")
             {
                 continue;
             }
@@ -11434,17 +11441,23 @@ public static class Program
         Check(!RefusesPairing(new FakeBackend { Reply = reply }, plain, validator()), "형식 제약을 알리지 않는 백엔드(INpcFormatConstraint 없음)는 검사하지 않음 (예전 그대로)");
     }
 
+    // 짝 검사로 거절되면 true, 만들어지면 false. 그 밖의 예외(다른 인자의 ArgumentException 등)는 다시 던진다 — 예전에는 false 로 삼켜, 받아야 할 짝이
+    // 다른 까닭으로 만들어지지 않아도 "받음"으로 통과했다 (CodeRabbit 리뷰)
     private static bool RefusesPairing(INpcModelBackend backend, PromptAssembler assembler, NpcOutputValidator validator)
     {
         try
         {
             new SlmReactionGenerator(backend, assembler, validator);
-            return false;
         }
         catch (ArgumentException e)
         {
-            return e.ParamName == "assembler" && !(e is ArgumentNullException);
+            if (e.ParamName == "assembler" && !(e is ArgumentNullException))
+            {
+                return true;
+            }
+            throw;
         }
+        return false;
     }
 
     // 2026-12-09 대사 다양성 (2026-12-08 Kanana 시험 분석): ① 관리 감사의 두 문장 남기기 ② 보관함 뼈대 겹침 ④ 미리 만들기 샘플링(LM Studio 본문) ⑤ '오랜만에' 자리의 말 돌리기.
