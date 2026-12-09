@@ -18,7 +18,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /**
  * 선명도와 관리 플레이로 한 칸씩 오르는 규칙.
  *
- * <p>DB 없이 도는 순수 계산이라 시각만 옮기면 14일 뒤를 그 자리에서 확인할 수 있다. 실제로 기다려서
+ * <p>DB 없이 도는 순수 계산이라 시각만 옮기면 6일 뒤를 그 자리에서 확인할 수 있다. 실제로 기다려서
  * 확인할 수 없는 규칙이라 여기에 테스트를 몰아 둔다 (백엔드 계획 결정 ④).
  */
 class ClarityPolicyTest {
@@ -33,16 +33,16 @@ class ClarityPolicyTest {
     class 선명도 {
 
         @Test
-        @DisplayName("7일 미만이면 선명, 7일부터 흐려짐, 14일부터 재봉인")
+        @DisplayName("3일 미만이면 선명, 3일부터 흐려짐, 6일부터 재봉인 — 3일마다 한 단계씩 떨어진다")
         void 경계값() {
             UserRelic spirit = completed();
 
-            assertThat(policy.clarityOf(spirit, PURIFIED_AT.plusDays(7).minusMinutes(1)))
+            assertThat(policy.clarityOf(spirit, PURIFIED_AT.plusDays(3).minusMinutes(1)))
                     .isEqualTo(Clarity.CLEAR);
-            assertThat(policy.clarityOf(spirit, PURIFIED_AT.plusDays(7))).isEqualTo(Clarity.FADED);
-            assertThat(policy.clarityOf(spirit, PURIFIED_AT.plusDays(14).minusMinutes(1)))
+            assertThat(policy.clarityOf(spirit, PURIFIED_AT.plusDays(3))).isEqualTo(Clarity.FADED);
+            assertThat(policy.clarityOf(spirit, PURIFIED_AT.plusDays(6).minusMinutes(1)))
                     .isEqualTo(Clarity.FADED);
-            assertThat(policy.clarityOf(spirit, PURIFIED_AT.plusDays(14))).isEqualTo(Clarity.RESEALED);
+            assertThat(policy.clarityOf(spirit, PURIFIED_AT.plusDays(6))).isEqualTo(Clarity.RESEALED);
         }
 
         @Test
@@ -59,7 +59,7 @@ class ClarityPolicyTest {
             UserRelic spirit = completed();
 
             assertThat(policy.resealAt(spirit, PURIFIED_AT.plusDays(1)))
-                    .isEqualTo(PURIFIED_AT.plusDays(14));
+                    .isEqualTo(PURIFIED_AT.plusDays(6));
             assertThat(policy.resealAt(spirit, PURIFIED_AT.plusDays(20))).isNull();
         }
     }
@@ -73,9 +73,9 @@ class ClarityPolicyTest {
         void 선명도별() {
             UserRelic spirit = completed();
 
-            assertThat(policy.nextChangeAt(spirit, PURIFIED_AT.plusDays(1))).isEqualTo(PURIFIED_AT.plusDays(7));
-            assertThat(policy.nextChangeAt(spirit, PURIFIED_AT.plusDays(8))).isEqualTo(PURIFIED_AT.plusDays(14));
-            assertThat(policy.nextChangeAt(spirit, PURIFIED_AT.plusDays(14))).isNull();
+            assertThat(policy.nextChangeAt(spirit, PURIFIED_AT.plusDays(1))).isEqualTo(PURIFIED_AT.plusDays(3));
+            assertThat(policy.nextChangeAt(spirit, PURIFIED_AT.plusDays(4))).isEqualTo(PURIFIED_AT.plusDays(6));
+            assertThat(policy.nextChangeAt(spirit, PURIFIED_AT.plusDays(6))).isNull();
         }
 
         @Test
@@ -93,14 +93,14 @@ class ClarityPolicyTest {
                 new ClarityProperties(null, null, null), relic -> BuildingEffects.ofLevel(3));
 
         @Test
-        @DisplayName("8일 미만이면 선명, 8일부터 흐려짐, 15일부터 재봉인 — 흐려짐 구간 7일은 그대로다")
+        @DisplayName("4일 미만이면 선명, 4일부터 흐려짐, 7일부터 재봉인 — 흐려짐 구간 3일은 그대로다")
         void 경계값() {
             UserRelic spirit = completed();
 
-            assertThat(extended.clarityOf(spirit, PURIFIED_AT.plusDays(8).minusMinutes(1))).isEqualTo(Clarity.CLEAR);
-            assertThat(extended.clarityOf(spirit, PURIFIED_AT.plusDays(8))).isEqualTo(Clarity.FADED);
-            assertThat(extended.clarityOf(spirit, PURIFIED_AT.plusDays(15).minusMinutes(1))).isEqualTo(Clarity.FADED);
-            assertThat(extended.clarityOf(spirit, PURIFIED_AT.plusDays(15))).isEqualTo(Clarity.RESEALED);
+            assertThat(extended.clarityOf(spirit, PURIFIED_AT.plusDays(4).minusMinutes(1))).isEqualTo(Clarity.CLEAR);
+            assertThat(extended.clarityOf(spirit, PURIFIED_AT.plusDays(4))).isEqualTo(Clarity.FADED);
+            assertThat(extended.clarityOf(spirit, PURIFIED_AT.plusDays(7).minusMinutes(1))).isEqualTo(Clarity.FADED);
+            assertThat(extended.clarityOf(spirit, PURIFIED_AT.plusDays(7))).isEqualTo(Clarity.RESEALED);
         }
 
         @Test
@@ -122,9 +122,9 @@ class ClarityPolicyTest {
             ClarityPolicy owner = new ClarityPolicy(new ClarityProperties(null, null, null), reader).forOwner(1L);
             UserRelic spirit = completed();
 
-            assertThat(owner.clarityOf(spirit, PURIFIED_AT.plusDays(7))).isEqualTo(Clarity.CLEAR);
-            assertThat(owner.nextChangeAt(spirit, PURIFIED_AT.plusDays(1))).isEqualTo(PURIFIED_AT.plusDays(8));
-            assertThat(owner.resealAt(spirit, PURIFIED_AT.plusDays(1))).isEqualTo(PURIFIED_AT.plusDays(15));
+            assertThat(owner.clarityOf(spirit, PURIFIED_AT.plusDays(3))).isEqualTo(Clarity.CLEAR);
+            assertThat(owner.nextChangeAt(spirit, PURIFIED_AT.plusDays(1))).isEqualTo(PURIFIED_AT.plusDays(4));
+            assertThat(owner.resealAt(spirit, PURIFIED_AT.plusDays(1))).isEqualTo(PURIFIED_AT.plusDays(7));
             assertThat(preloads).hasValue(1);
         }
 
@@ -133,22 +133,22 @@ class ClarityPolicyTest {
         void 다음_변화_시각() {
             UserRelic spirit = completed();
 
-            assertThat(extended.nextChangeAt(spirit, PURIFIED_AT.plusDays(1))).isEqualTo(PURIFIED_AT.plusDays(8));
-            assertThat(extended.nextChangeAt(spirit, PURIFIED_AT.plusDays(9))).isEqualTo(PURIFIED_AT.plusDays(15));
-            assertThat(extended.resealAt(spirit, PURIFIED_AT.plusDays(1))).isEqualTo(PURIFIED_AT.plusDays(15));
+            assertThat(extended.nextChangeAt(spirit, PURIFIED_AT.plusDays(1))).isEqualTo(PURIFIED_AT.plusDays(4));
+            assertThat(extended.nextChangeAt(spirit, PURIFIED_AT.plusDays(5))).isEqualTo(PURIFIED_AT.plusDays(7));
+            assertThat(extended.resealAt(spirit, PURIFIED_AT.plusDays(1))).isEqualTo(PURIFIED_AT.plusDays(7));
         }
 
         @Test
-        @DisplayName("흐려짐으로 오르면 기준 시각을 8일 당겨 재봉인까지 흐려짐 7일을 온전히 받는다")
+        @DisplayName("흐려짐으로 오르면 기준 시각을 4일 당겨 재봉인까지 흐려짐 3일을 온전히 받는다")
         void 흐려짐_기준_시각() {
             UserRelic spirit = completed();
             LocalDateTime now = PURIFIED_AT.plusDays(20);
 
             spirit.clearCarePlay(extended.anchorFor(spirit, Clarity.FADED, now), now);
 
-            assertThat(spirit.getClarityAnchorAt()).isEqualTo(now.minusDays(8));
+            assertThat(spirit.getClarityAnchorAt()).isEqualTo(now.minusDays(4));
             assertThat(extended.clarityOf(spirit, now)).isEqualTo(Clarity.FADED);
-            assertThat(extended.nextChangeAt(spirit, now)).isEqualTo(now.plusDays(7));
+            assertThat(extended.nextChangeAt(spirit, now)).isEqualTo(now.plusDays(3));
         }
 
         @Test
@@ -158,7 +158,7 @@ class ClarityPolicyTest {
             ClarityPolicy level2 = new ClarityPolicy(
                     new ClarityProperties(null, null, null), relic -> BuildingEffects.ofLevel(2));
 
-            assertThat(level2.clarityOf(spirit, PURIFIED_AT.plusDays(7))).isEqualTo(Clarity.FADED);
+            assertThat(level2.clarityOf(spirit, PURIFIED_AT.plusDays(3))).isEqualTo(Clarity.FADED);
         }
     }
 
@@ -167,13 +167,13 @@ class ClarityPolicyTest {
     class 기준_시각 {
 
         @Test
-        @DisplayName("선명은 지금, 흐려짐은 지금 - 7일. 재봉인으로는 오를 수 없다")
+        @DisplayName("선명은 지금, 흐려짐은 지금 - 3일. 재봉인으로는 오를 수 없다")
         void 오른_선명도의_기준_시각() {
             LocalDateTime now = PURIFIED_AT.plusDays(20);
             UserRelic spirit = completed();
 
             assertThat(policy.anchorFor(spirit, Clarity.CLEAR, now)).isEqualTo(now);
-            assertThat(policy.anchorFor(spirit, Clarity.FADED, now)).isEqualTo(now.minusDays(7));
+            assertThat(policy.anchorFor(spirit, Clarity.FADED, now)).isEqualTo(now.minusDays(3));
             assertThatThrownBy(() -> policy.anchorFor(spirit, Clarity.RESEALED, now))
                     .isInstanceOf(IllegalArgumentException.class);
         }
@@ -200,7 +200,7 @@ class ClarityPolicyTest {
     class 관리_플레이_기록 {
 
         @Test
-        @DisplayName("재봉인에서 흐려짐으로 오르면 7일 뒤 재봉인되고, 마지막 정화 시각은 지금이 된다")
+        @DisplayName("재봉인에서 흐려짐으로 오르면 3일 뒤 재봉인되고, 마지막 정화 시각은 지금이 된다")
         void 재봉인에서_흐려짐으로() {
             UserRelic spirit = completed();
             LocalDateTime now = PURIFIED_AT.plusDays(20);
@@ -209,22 +209,22 @@ class ClarityPolicyTest {
             spirit.clearCarePlay(policy.anchorFor(spirit, Clarity.FADED, now), now);
 
             assertThat(policy.clarityOf(spirit, now)).isEqualTo(Clarity.FADED);
-            assertThat(policy.nextChangeAt(spirit, now)).isEqualTo(now.plusDays(7));
+            assertThat(policy.nextChangeAt(spirit, now)).isEqualTo(now.plusDays(3));
             assertThat(spirit.getLastPurifiedAt()).isEqualTo(now);
-            assertThat(spirit.getClarityAnchorAt()).isEqualTo(now.minusDays(7));
+            assertThat(spirit.getClarityAnchorAt()).isEqualTo(now.minusDays(3));
             assertThat(spirit.getCareCount()).isEqualTo(1);
         }
 
         @Test
-        @DisplayName("흐려짐에서 선명으로 오르면 7일 뒤 흐려진다")
+        @DisplayName("흐려짐에서 선명으로 오르면 3일 뒤 흐려진다")
         void 흐려짐에서_선명으로() {
             UserRelic spirit = completed();
-            LocalDateTime now = PURIFIED_AT.plusDays(10);
+            LocalDateTime now = PURIFIED_AT.plusDays(4);
 
             spirit.clearCarePlay(policy.anchorFor(spirit, Clarity.CLEAR, now), now);
 
             assertThat(policy.clarityOf(spirit, now)).isEqualTo(Clarity.CLEAR);
-            assertThat(policy.nextChangeAt(spirit, now)).isEqualTo(now.plusDays(7));
+            assertThat(policy.nextChangeAt(spirit, now)).isEqualTo(now.plusDays(3));
         }
 
         @Test

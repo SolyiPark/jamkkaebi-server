@@ -7,7 +7,7 @@ import com.example.jamkkaebi.relic.domain.BuildingEffects;
  *
  * @param extraThreatHits 허용 위협 수에 더하는 값(Lv.1 부터 1). 위협 하나의 손상도가 1/3 에서 1/4 로 준다
  * @param extraCareScouts 관리 플레이 돋보기에 더하는 값(Lv.2 부터 1)
- * @param extraClearDays  선명 유지에 더하는 일수(Lv.3 부터 1). 선명 → 흐려짐이 7일에서 8일로 늦어진다
+ * @param extraClearDays  선명 유지에 더하는 일수(Lv.3 부터 1). 선명 → 흐려짐이 3일에서 4일로 늦어진다
  */
 public record BuildingEffectView(int extraThreatHits, int extraCareScouts, int extraClearDays) {
 

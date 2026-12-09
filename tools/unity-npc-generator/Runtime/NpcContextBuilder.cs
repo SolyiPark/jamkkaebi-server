@@ -30,7 +30,7 @@ namespace Jamkkaebi.Npc
         /// <summary>
         /// 마지막으로 정화(관리 플레이 포함)에 성공한 시각 — 내 전시관 spirits[].lastPurifiedAt. 관리하기면 이번 관리 <b>전</b> 값이다.
         /// 서버는 판을 깰 때마다 이 값을 바꾸고 선명도는 따로 둔 기준 시각으로 센다. 그래서 재봉인에서 보통 난이도로 한 판 깨 흐려짐이 된 정령은
-        /// 흐려짐이면서 이 값이 최근이다(7일 안). 흐려짐·재봉인이라고 늘 오래 방치된 것이 아니다.
+        /// 흐려짐이면서 이 값이 최근이다(3일 안). 흐려짐·재봉인이라고 늘 오래 방치된 것이 아니다.
         /// </summary>
         public DateTime? LastPurifiedAt { get; set; }
 
@@ -196,14 +196,14 @@ namespace Jamkkaebi.Npc
         /// <summary>최근 30일에 이만큼 이상 온 손님은 단골이다 (규칙 기반 생성기와 같다).</summary>
         public const int RegularVisitorDays = RuleBasedReactionGenerator.RegularVisitorDays;
 
-        /// <summary>관리 전 이만큼 지났으면 "오랜만에" 관리한 것이다. 서버에서 7일이 지나면 흐려진다.</summary>
-        public const int LongGapDays = 7;
+        /// <summary>관리 전 이만큼 지났으면 "오랜만에" 관리한 것이다. 서버에서 3일이 지나면 흐려진다 (ClarityPolicy.fadedAfter 기본 3일).</summary>
+        public const int LongGapDays = 3;
 
         /// <summary>
-        /// 서버에서 선명도 기준 시각 뒤 이만큼 지나면 재봉인된다 (ClarityPolicy.resealedAfter 기본 14일). 7일(LongGapDays)이 지나면 흐려진다.
-        /// 기준 시각은 마지막 정화 시각과 다르다 — 재봉인에서 한 칸 올라 흐려짐이 되면 기준 시각은 "지금 - 7일"이라, 마지막 정화 뒤 7일이면 다시 재봉인된다.
+        /// 서버에서 선명도 기준 시각 뒤 이만큼 지나면 재봉인된다 (ClarityPolicy.resealedAfter 기본 6일). 3일(LongGapDays)이 지나면 흐려진다.
+        /// 기준 시각은 마지막 정화 시각과 다르다 — 재봉인에서 한 칸 올라 흐려짐이 되면 기준 시각은 "지금 - 3일"이라, 마지막 정화 뒤 3일이면 다시 재봉인된다.
         /// </summary>
-        public const int ResealedAfterDays = 14;
+        public const int ResealedAfterDays = 6;
 
         /// <summary>이 일수 안의 대화 기억만 꺼낸다.</summary>
         public const int RecallWindowDays = 7;
@@ -603,7 +603,7 @@ namespace Jamkkaebi.Npc
         }
 
         // 정화(관리)는 지금 상태가 아니라 <b>다음 정화 때의 상태</b>로 쓸 대사다. 다음 정화가 언제일지 모르므로 세 상태(선명·흐려짐·재봉인)를 모두 견본으로 만든다.
-        // 날 수는 견본(1·9·16일)이고 대사에서는 {날수} 칸으로 남는다. 관리 뒤 선명도는 보통 난이도로 한 판 깬 값이다(재봉인 → 흐려짐, 흐려짐 → 선명) —
+        // 날 수는 견본(1·5·8일)이고 대사에서는 {날수} 칸으로 남는다. 관리 뒤 선명도는 보통 난이도로 한 판 깬 값이다(재봉인 → 흐려짐, 흐려짐 → 선명) —
         // 어려움으로 재봉인에서 바로 선명이 되면 견본과 달라 그 자리에서 만든다.
         // 지금 재봉인이거나 한 칸 올라 흐려짐이면(PartlyRestored) 마저 닦는 정화(최근에 관리받은 흐려짐 → 선명)가 곧 온다 — 그 견본도 만든다.
         // 다른 선택지는 지금 상태 하나만 쓴다
@@ -628,8 +628,8 @@ namespace Jamkkaebi.Npc
         }
 
         /// <summary>
-        /// 흐려짐인데 마지막 정화가 7일(LongGapDays) 안인지: 재봉인에서 보통 난이도로 한 칸 올라 흐려짐이 된 정령이다.
-        /// 오래 방치한 것이 아니라 아직 덜 나은 것이다 (방치해서 흐려지려면 마지막 정화 뒤 7일이 지나야 한다).
+        /// 흐려짐인데 마지막 정화가 3일(LongGapDays) 안인지: 재봉인에서 보통 난이도로 한 칸 올라 흐려짐이 된 정령이다.
+        /// 오래 방치한 것이 아니라 아직 덜 나은 것이다 (방치해서 흐려지려면 마지막 정화 뒤 3일이 지나야 한다).
         /// </summary>
         public static bool PartlyRestored(string clarity, int? daysSinceCare)
         {
@@ -824,6 +824,8 @@ namespace Jamkkaebi.Npc
             string thing = null;
             // 되돌림은 원래 이름이 반가운 것 하나만 말한다 (원래 이름의 생김새를 기뻐할 거리로 삼으면 새 이름을 깎아내리는 말처럼 들릴 수 있다)
             string hook = usable && change != NpcNaming.Restore ? NpcNaming.Hook(applied, persona, request.Nickname, out thing) : null;
+            // 아무것도 닮지 않은 이름에는 그 도깨비의 것을 싣지 않는다 (2026-12-09 결정) — 미리 만든 보통 대사를 그대로 쓴다.
+            // 닮은 이름(ownThings·looks)만 그 것을 상황 문장에 싣고, 그 것을 말한 대사만 쓴다 (NpcNaming.MissingThingIn)
             request.Situation = NpcNaming.Situation(change, hook, thing);
             request.Facts.Add(new Fact(NpcFactKeys.NameChange, change));
             if (usable)

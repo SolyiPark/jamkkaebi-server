@@ -101,7 +101,7 @@
         {
           "key": "clarity",
           "value": "흐려짐",
-          "text": "너는 7일 넘게 관리를 받지 못해 흐려졌다"
+          "text": "너는 3일 넘게 관리를 받지 못해 흐려졌다"
         },
         {
           "key": "last_care_days_ago",
@@ -1071,7 +1071,7 @@
         {
           "key": "clarity",
           "value": "흐려짐",
-          "text": "너는 7일 넘게 관리를 받지 못해 흐려졌다"
+          "text": "너는 3일 넘게 관리를 받지 못해 흐려졌다"
         },
         {
           "key": "last_care_days_ago",
@@ -1489,7 +1489,7 @@
         {
           "key": "clarity",
           "value": "흐려짐",
-          "text": "너는 7일 넘게 관리를 받지 못해 흐려졌다"
+          "text": "너는 3일 넘게 관리를 받지 못해 흐려졌다"
         },
         {
           "key": "last_care_days_ago",

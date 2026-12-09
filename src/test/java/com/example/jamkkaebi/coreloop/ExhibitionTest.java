@@ -180,16 +180,16 @@ class ExhibitionTest extends CoreLoopApiTestSupport {
         patch(player, "/api/relics/{id}/spirit-name", "{\"name\":\"향로지기\"}", INCENSE_BURNER)
                 .andExpect(status().isOk());
 
-        clock.advance(Duration.ofDays(8));
+        clock.advance(Duration.ofDays(4));
         get(player, "/api/exhibition")
                 .andExpect(jsonPath("$.data.spirits[0].spiritName").value("향로지기"))
                 .andExpect(jsonPath("$.data.spirits[0].spiritDefaultName").value("향산이"))
                 .andExpect(jsonPath("$.data.spirits[0].awakeningStage").doesNotExist())
                 .andExpect(jsonPath("$.data.spirits[0].clarity").value("FADED"));
 
-        clock.advance(Duration.ofDays(7));
+        clock.advance(Duration.ofDays(3));
         get(player, "/api/exhibition")
-                .andExpect(jsonPath("$.data.today").value("2026-09-27"))
+                .andExpect(jsonPath("$.data.today").value("2026-09-19"))
                 .andExpect(jsonPath("$.data.spirits[0].clarity").value("RESEALED"))
                 // 재봉인돼도 공개 단계는 내려가지 않는다 — 실루엣 연출은 클라이언트가 clarity 로 한다.
                 .andExpect(jsonPath("$.data.spirits[0].revealLevel").value("NAMED"));
@@ -202,18 +202,18 @@ class ExhibitionTest extends CoreLoopApiTestSupport {
         giveCompleted(player, INCENSE_BURNER);
 
         // 재봉인 — 보통 한 판이면 흐려짐까지 오르고, 마지막 정화 시각은 그 판의 시각이 된다.
-        clock.advance(Duration.ofDays(15));
+        clock.advance(Duration.ofDays(7));
         get(player, "/api/exhibition")
                 .andExpect(jsonPath("$.data.spirits[0].lastPurifiedAt").value(startsWith("2026-09-12T10:00")));
         clearPhase(player, INCENSE_BURNER, Difficulty.NORMAL).andExpect(status().isOk());
         get(player, "/api/exhibition")
                 .andExpect(jsonPath("$.data.spirits[0].clarity").value("FADED"))
-                .andExpect(jsonPath("$.data.spirits[0].lastPurifiedAt").value(startsWith("2026-09-27T10:01")));
+                .andExpect(jsonPath("$.data.spirits[0].lastPurifiedAt").value(startsWith("2026-09-19T10:01")));
 
         clearPhase(player, INCENSE_BURNER, Difficulty.NORMAL).andExpect(status().isOk());
         get(player, "/api/exhibition")
                 .andExpect(jsonPath("$.data.spirits[0].clarity").value("CLEAR"))
-                .andExpect(jsonPath("$.data.spirits[0].lastPurifiedAt").value(startsWith("2026-09-27T10:02")));
+                .andExpect(jsonPath("$.data.spirits[0].lastPurifiedAt").value(startsWith("2026-09-19T10:02")));
     }
 
     @Test

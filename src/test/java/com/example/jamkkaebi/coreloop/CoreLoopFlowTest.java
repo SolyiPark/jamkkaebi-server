@@ -140,7 +140,7 @@ class CoreLoopFlowTest extends CoreLoopApiTestSupport {
                 .andExpect(jsonPath("$.data.nextPlay.difficulties[1]").value("NORMAL"))
                 .andExpect(jsonPath("$.data.nextPlay.difficulties[2]").value("HARD"));
 
-        clock.advance(Duration.ofDays(8));
+        clock.advance(Duration.ofDays(4));
         get(player, "/api/relics/{id}", relicId)
                 .andExpect(jsonPath("$.data.clarity").value("FADED"))
                 .andExpect(jsonPath("$.data.nextPlay.difficulties.length()").value(2))
@@ -163,15 +163,15 @@ class CoreLoopFlowTest extends CoreLoopApiTestSupport {
     void 쉬움은_선명도_회복만() throws Exception {
         Player player = player("산책러");
         int relicId = completedRelic(player);
-        clock.advance(Duration.ofDays(6));
+        clock.advance(Duration.ofDays(2));
 
         clearPhase(player, relicId, Difficulty.EASY)
                 .andExpect(jsonPath("$.data.next.action").value("DONE"))
                 .andExpect(jsonPath("$.data.careCount").value(1))
                 .andExpect(jsonPath("$.data.clarity").value("CLEAR"));
 
-        // 6일 방치 뒤 갱신했으므로 다시 6일이 지나도 아직 선명하다.
-        clock.advance(Duration.ofDays(6));
+        // 2일 방치 뒤 갱신했으므로 다시 2일이 지나도 아직 선명하다.
+        clock.advance(Duration.ofDays(2));
         get(player, "/api/relics/{id}", relicId)
                 .andExpect(jsonPath("$.data.clarity").value("CLEAR"))
                 .andExpect(jsonPath("$.data.careCount").value(1));
@@ -182,7 +182,7 @@ class CoreLoopFlowTest extends CoreLoopApiTestSupport {
     void 어려움은_한_판에_선명() throws Exception {
         Player player = player("한방이");
         int relicId = completedRelic(player);
-        clock.advance(Duration.ofDays(15));
+        clock.advance(Duration.ofDays(7));
 
         get(player, "/api/relics/{id}", relicId)
                 .andExpect(jsonPath("$.data.clarity").value("RESEALED"))
@@ -193,7 +193,7 @@ class CoreLoopFlowTest extends CoreLoopApiTestSupport {
         clearPhase(player, relicId, Difficulty.HARD)
                 .andExpect(jsonPath("$.data.next.action").value("DONE"))
                 .andExpect(jsonPath("$.data.clarity").value("CLEAR"))
-                .andExpect(jsonPath("$.data.clarityChangesAt").value(startsWith(at(Duration.ofDays(7)))))
+                .andExpect(jsonPath("$.data.clarityChangesAt").value(startsWith(at(Duration.ofDays(3)))))
                 .andExpect(jsonPath("$.data.lastClearedPhase").doesNotExist())
                 .andExpect(jsonPath("$.data.careCount").value(1));
     }
@@ -203,9 +203,9 @@ class CoreLoopFlowTest extends CoreLoopApiTestSupport {
     void 보통은_한_칸씩() throws Exception {
         Player player = player("꾸준이");
         int relicId = completedRelic(player);
-        clock.advance(Duration.ofDays(15));
+        clock.advance(Duration.ofDays(7));
 
-        // 봉인 해제 → 흐려짐. 재봉인까지 흐려짐 구간 7일을 온전히 받는다.
+        // 봉인 해제 → 흐려짐. 재봉인까지 흐려짐 구간 3일을 온전히 받는다.
         clearPhase(player, relicId, Difficulty.NORMAL)
                 .andExpect(jsonPath("$.data.clarity").value("FADED"))
                 .andExpect(jsonPath("$.data.next.action").value("CONTINUE_RESTORE"))
@@ -216,7 +216,7 @@ class CoreLoopFlowTest extends CoreLoopApiTestSupport {
         get(player, "/api/relics/{id}", relicId)
                 .andExpect(jsonPath("$.data.clarity").value("FADED"))
                 .andExpect(jsonPath("$.data.lastPurifiedAt").value(startsWith(at(Duration.ZERO))))
-                .andExpect(jsonPath("$.data.clarityChangesAt").value(startsWith(at(Duration.ofDays(7)))))
+                .andExpect(jsonPath("$.data.clarityChangesAt").value(startsWith(at(Duration.ofDays(3)))))
                 .andExpect(jsonPath("$.data.nextPlay.phase").value("RECALL"))
                 .andExpect(jsonPath("$.data.nextPlay.difficulties[0]").value("NORMAL"));
 
@@ -227,7 +227,7 @@ class CoreLoopFlowTest extends CoreLoopApiTestSupport {
                 .andExpect(jsonPath("$.data.careCount").value(2));
 
         get(player, "/api/relics/{id}", relicId)
-                .andExpect(jsonPath("$.data.clarityChangesAt").value(startsWith(at(Duration.ofDays(7)))))
+                .andExpect(jsonPath("$.data.clarityChangesAt").value(startsWith(at(Duration.ofDays(3)))))
                 .andExpect(jsonPath("$.data.nextPlay.phase").value("GUARD"))
                 .andExpect(jsonPath("$.data.nextPlay.remainingPhases.length()").value(1));
     }
@@ -237,7 +237,7 @@ class CoreLoopFlowTest extends CoreLoopApiTestSupport {
     void 흐려짐은_보통_한_판() throws Exception {
         Player player = player("부지런");
         int relicId = completedRelic(player);
-        clock.advance(Duration.ofDays(8));
+        clock.advance(Duration.ofDays(4));
 
         get(player, "/api/relics/{id}", relicId)
                 .andExpect(jsonPath("$.data.nextPlay.phase").value("RECALL"));
@@ -254,7 +254,7 @@ class CoreLoopFlowTest extends CoreLoopApiTestSupport {
         Player player = player("헛손질");
         int relicId = completedRelic(player);
         UserRelic before = userRelicRepository.findByUserIdAndRelicId(player.id(), relicId).orElseThrow();
-        clock.advance(Duration.ofDays(15));
+        clock.advance(Duration.ofDays(7));
 
         String token = startPurification(player, relicId, Difficulty.NORMAL);
         clock.advance(Duration.ofMinutes(1));
@@ -279,7 +279,7 @@ class CoreLoopFlowTest extends CoreLoopApiTestSupport {
         Player player = player("아슬이");
         int relicId = completedRelic(player);
         // 선명의 마지막 순간에 쉬움을 시작한다.
-        clock.advance(Duration.ofDays(7).minusSeconds(30));
+        clock.advance(Duration.ofDays(3).minusSeconds(30));
         String token = startPurification(player, relicId, Difficulty.EASY);
         clock.advance(Duration.ofMinutes(1));
 
@@ -298,7 +298,7 @@ class CoreLoopFlowTest extends CoreLoopApiTestSupport {
         Player player = player("아슬아슬");
         int relicId = completedRelic(player);
         // 흐려짐의 마지막 순간에 기억 회복을 시작하고, 끝낼 때는 재봉인이다.
-        clock.advance(Duration.ofDays(14).minusSeconds(30));
+        clock.advance(Duration.ofDays(6).minusSeconds(30));
         String token = startPurification(player, relicId, Difficulty.NORMAL);
         clock.advance(Duration.ofMinutes(1));
 
@@ -316,7 +316,7 @@ class CoreLoopFlowTest extends CoreLoopApiTestSupport {
     void 계획_선명도_없는_세션은_한_번만_오른다() throws Exception {
         Player player = player("옛세션");
         int relicId = completedRelic(player);
-        clock.advance(Duration.ofDays(15));
+        clock.advance(Duration.ofDays(7));
         String token = startPurification(player, relicId, Difficulty.NORMAL);
         // 계획 선명도를 저장하기 전에 시작한 세션을 흉내 낸다.
         jdbcTemplate.update("UPDATE play_sessions SET plan_clarity = NULL WHERE session_token = ?", token);
@@ -347,7 +347,7 @@ class CoreLoopFlowTest extends CoreLoopApiTestSupport {
         Player player = player("시계공");
         int relicId = completedRelic(player);
         LocalDateTime completedAt = LocalDateTime.now(clock);
-        clock.advance(Duration.ofDays(8));
+        clock.advance(Duration.ofDays(4));
 
         get(player, "/api/workbench")
                 .andExpect(jsonPath("$.data.spirits[0].relicId").value(relicId))
@@ -355,7 +355,7 @@ class CoreLoopFlowTest extends CoreLoopApiTestSupport {
                 .andExpect(jsonPath("$.data.spirits[0].clarity").value("FADED"))
                 .andExpect(jsonPath("$.data.spirits[0].lastPurifiedAt").value(startsWith(completedAt.toString())))
                 .andExpect(jsonPath("$.data.spirits[0].clarityChangesAt")
-                        .value(startsWith(completedAt.plusDays(14).toString())));
+                        .value(startsWith(completedAt.plusDays(6).toString())));
     }
 
     @Test
@@ -440,12 +440,12 @@ class CoreLoopFlowTest extends CoreLoopApiTestSupport {
         int clear = giveAndReturnId(player, 3);
 
         completeFirstPurification(player, resealed);
-        clock.advance(Duration.ofDays(8));
+        clock.advance(Duration.ofDays(4));
         completeFirstPurification(player, faded);
-        clock.advance(Duration.ofDays(8));
+        clock.advance(Duration.ofDays(4));
         completeFirstPurification(player, clear);
 
-        // 1번은 16일, 2번은 8일 방치됐다.
+        // 1번은 8일, 2번은 4일 방치됐다.
         get(player, "/api/workbench")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.spirits[0].relicId").value(resealed))
