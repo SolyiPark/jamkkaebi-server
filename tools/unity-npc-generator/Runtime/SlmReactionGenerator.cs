@@ -140,7 +140,8 @@ namespace Jamkkaebi.Npc
             this.backend = backend;
             this.assembler = assembler;
             this.validator = validator;
-            MaxAttempts = 2;
+            MaxAttempts = 1;
+            BackgroundMaxAttempts = 2;
             RetryOnlyWithin = TimeSpan.FromMilliseconds(1500);
         }
 
@@ -151,10 +152,17 @@ namespace Jamkkaebi.Npc
         public TimeSpan RetryOnlyWithin { get; set; }
 
         /// <summary>
-        /// 출력 검사에 걸렸을 때 몇 번까지 생성하는지 (처음 포함). 다시 할 때는 곁들일 거리를 다음 것으로 바꾼다(Variation + 1).
-        /// 기본 2 (최근 대사와 90% 이상 겹치거나 문장이 끝나지 않으면 새로 만든다). 요청 관리자의 SlmTimeout 안에서만 다시 하고, 넘으면 기본 대사로 대신된다.
+        /// 그 자리 생성(플레이어가 기다리는 요청)이 출력 검사에 걸렸을 때 몇 번까지 생성하는지 (처음 포함). 기본 1 — 다시 만들지 않는다 (2026-12-09).
+        /// 다시 만들면 기기에서 기다림이 두 배가 되어, 한 번 걸리면 요청 관리자가 곧바로 "하려던 말이 있었는데 까먹어버렸어…"를 띄운다(NpcRequestManager.ForgetOnFailure).
+        /// 2 이상이면 곁들일 거리를 다음 것으로 바꿔(Variation + 1) 다시 만든다 — 요청 관리자의 SlmTimeout 안에서만.
         /// </summary>
         public int MaxAttempts { get; set; }
+
+        /// <summary>
+        /// 뒤에서 만드는 생성(미리 만들기, ReactionRequest.Background)이 출력 검사에 걸렸을 때 몇 번까지 생성하는지 (처음 포함). 기본 2 — 예전과 같다.
+        /// 플레이어가 기다리지 않으므로 그 자리 생성(MaxAttempts)과 달리 다시 만들기를 남겨 보관함이 차는 속도를 지킨다.
+        /// </summary>
+        public int BackgroundMaxAttempts { get; set; }
 
         public bool IsReady
         {
@@ -244,7 +252,7 @@ namespace Jamkkaebi.Npc
 
             // 검사(자기 이름·어미·반복 등)에 걸리면 곁들일 거리를 바꿔 다시 만든다. 걸린 이유는 결과의 Note·FailDetail 에 남긴다
             var rejected = new List<string>();
-            int attempts = Math.Max(1, MaxAttempts);
+            int attempts = Math.Max(1, request.Background ? BackgroundMaxAttempts : MaxAttempts);
             for (int attempt = 1; ; attempt++)
             {
                 Stopwatch attemptWatch = Stopwatch.StartNew();
@@ -289,7 +297,18 @@ namespace Jamkkaebi.Npc
                 {
                     return ReactionResult.Failed(id, FailReason.Error, ReactionSource.Slm, "출력 검사 실패: " + e.Message);
                 }
-                if (check.IsValid || attempt >= attempts || attemptWatch.Elapsed > RetryOnlyWithin)
+                bool canRetry = attemptWatch.Elapsed <= RetryOnlyWithin;
+                int allowed = attempts;
+                string echoMissing = check.IsValid ? EchoMissing(check, request) : null;
+                if (echoMissing != null)
+                {
+                    // 닮은 이름인데 닮은 것을 말하지 않은 대사 (2026-12-09 세 번째): "어흠, 이제부터 사또라 불리고 싶어."는 어느 이름에나 할 말이다 — 쓰지 않는다.
+                    // 그 자리 생성(MaxAttempts 1)도 한 번은 더 만든다(모델 호출은 많아야 두 번, 느린 기기는 RetryOnlyWithin 을 넘겨 더 만들지 않는다).
+                    // 그래도 말하지 않으면 실패 — 요청 관리자가 닮은 것을 칸으로 넣은 기본 대사를 띄운다 (까먹은 말이 아니다, NpcNaming.SaysEchoThing)
+                    check = new OutputCheck(OutputProblem.EchoMissing, echoMissing, check.ActionId, check.TargetId, check.Line, check.FullLine, check.Truncated);
+                    allowed = Math.Max(attempts, 2);
+                }
+                if (check.IsValid || attempt >= allowed || !canRetry)
                 {
                     ReactionResult result = check.ToResult(id).WithCareAsk(request);
                     return rejected.Count == 0 ? result : result.WithEarlierRejections(rejected);
@@ -297,6 +316,13 @@ namespace Jamkkaebi.Npc
                 rejected.Add(check.Problem + ": " + check.Detail);
                 request.Variation++;
             }
+        }
+
+        // 통과한 이름 짓기 대사가 닮은 이름인데 닮은 것을 말하지 않았으면 그 까닭 (NpcNaming.MissingThingIn — 받은 이름은 가리고 본다). 아니면 null
+        private static string EchoMissing(OutputCheck check, ReactionRequest request)
+        {
+            string thing = NpcNaming.EchoThingOf(request);
+            return thing == null ? null : NpcNaming.MissingThingIn(NpcNaming.Masked(check.Line, NpcNaming.SpokenName(request), thing), request);
         }
     }
 }

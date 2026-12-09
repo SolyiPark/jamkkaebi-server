@@ -56,6 +56,13 @@ for scene in content["scenes"]:
 
 prompt_count = len(expected)
 
+# 그 자리 생성이 실패했을 때 띄울 것의 종류 (2026-12-09): 정화 부탁 장면은 "기본 대사", 그 밖은 "까먹은 말". C# 은 기본 대사가 고른 행동으로 NpcActions.AsksCare 를 본다
+expected["_failureKind"] = {}
+for scene in content["scenes"]:
+    if run.is_fixed(scene) or not scene.get("candidates"):
+        continue
+    expected["_failureKind"][scene["id"]] = run.failure_kind(content, scene)
+
 # 자기 기분을 '-어하다'로 남이 보듯 말한 대사 (2026-12-01): 금칙어(설명문 묶음)가 거르는지 run.py 와 C# NpcLineFilter 가 같게 보는지 견준다.
 # blocked 가 True 면 걸러야 하는 말. 앞 넷은 실제 시험에서 통과한 대사다
 SELF_EMOTION_SAMPLES = [
@@ -343,6 +350,29 @@ for text in ("안부를 물었다. 너는 3일 전 내 자개가 공들인 거�
     FN_SAMPLES.append(("dropRecall", text, ""))
 for text in ("오랜만에 관리해 주었다.", "오랜만에 관리해 주었다. 너는 아직 흐리다.", "관리해 주었다.", "오랜만에 찾아왔다.", "아주오랜만에 관리해 주었다."):
     FN_SAMPLES.append(("dropLongGap", text, ""))
+# 2026-12-09 다양성: '오랜만에' 자리의 말 돌리기(thisWay·longAbsence·noRecord — arg 의 마지막 칸이 번호)와 관리 감사의 두 문장 남기기(thanks — arg 는 "길이|최근 대사|…")
+for text, variant in (("와, 오랜만에 찾아왔네.", 0), ("와, 오랜만에 찾아왔네.", 1), ("와, 오랜만에 찾아왔네.", 2), ("와, 오랜만에 찾아왔네.", 3),
+                      ("오늘은 오랜만에 와 줘서 고마워.", 0), ("오늘은 오랜만에 와 줘서 고마워.", 1), ("또 오랜만에 와 줘서 고마워.", 1),
+                      ("오랜만에 와서 오랜만에 놀자.", 1), ("정말 오랜만에 이렇게 와 줘서 고마워.", 1), ("이렇게 오랜만에 찾아왔네.", 0),
+                      ("오랜만에, 반가워!", 2), ("지금 오랜만에 찾아왔구나.", 2), ("오랜만에왔네.", 1)):
+    FN_SAMPLES.append(("thisWay", text, str(variant)))
+for text, arg in (("오랜만에 와 줘서 고마워!", "오늘|1"), ("오랜만에 와 줘서 고마워!", "오늘|2"), ("또 왔네, 오랜만에 찾아줘서 고마워!", "오늘, 3일 전|1"),
+                  ("오랜만에 와 줘서 고마워.", "오늘, 3일 전, 9일 전|2"), ("오랜만에 와 줘서 고마워!", "오늘, 12일 전|1")):
+    FN_SAMPLES.append(("longAbsence", text, arg))
+for text, variant in (("오랜만에 찾아와 줘서 고마워!", 1), ("오랜만이야! 오랜만에 와 줘서 기뻐.", 2), ("오랜만에 보네, 반가워!", 1)):
+    FN_SAMPLES.append(("noRecord", text, str(variant)))
+for text, arg in (("몸이 너무 가뿐해! 관리해 줘서 고마워, 진짜!", "30"), ("몸이 너무 가뿐해! 관리해 줘서 고마워, 진짜!", "20"),
+                  ("몸이 너무 가뿐해! 관리해 줘서 고마워, 진짜!", "30|몸이 너무 가뿐해! 관리해 줘서 고마워, 진짜!"),
+                  ("몸이 너무 가뿐해! 관리해 줘서 고마워, 진짜!", "30|몸이 너무 가뿐해! 관리해 줘서 고마워, 진짜!|몸이 너무 가뿐해!"),
+                  ("고마워. 몸이 선명해졌어.", "30"), ("와! 개운해. 반짝반짝 빛나! 닦아 줘서 고마워!", "30"), ("와! 개운해. 반짝반짝 빛나! 닦아 줘서 고마워!", "20"),
+                  ("정말 개운해. 관리해 줘서 고마워! 또 놀", "40"), ("한 문장이야.", "30"), ("기분이 좋아. 몸이 가벼워.", "30")):
+    FN_SAMPLES.append(("thanks", text, arg))
+# 2026-12-09 까먹은 말(그 자리 생성 실패): line 은 최근 대사를 '|'로 이은 것, arg 는 차례(0부터). 끝말 목록·차례·최근 대사 피하기가 C# 과 같은지
+for recent, turn in (("", 0), ("", 1), ("", 2), ("", 3), ("하려던 말이 있었는데 까먹어버렸어...", 0),
+                     ("하려던 말이 있었는데 까먹어버렸어...|하려던 말이 있었는데 까먹어버렸어ㅠ", 0),
+                     ("하려던 말이 있었는데 까먹어버렸어...|하려던 말이 있었는데 까먹어버렸어ㅠ|하려던 말이 있었는데 까먹어버렸어ㅜㅜ", 1),
+                     ("하려던 말이 있었는데 까먹어버렸어ㅜㅜ", 2)):
+    FN_SAMPLES.append(("forgot", recent, str(turn)))
 # 새 4종(개굴이·석류동이)의 것 가운데 한 글자 것이 든 목록. C# Program 의 ownShort 와 같다
 OWN_SHORT = ["몸", "모자", "볼", "배", "다리", "석류", "귀", "모습"]
 # 다른 이름이 있는 것(향산이 '향', 봉이 '깃')이 든 목록. C# Program 의 ownAlias 와 같다
@@ -406,6 +436,19 @@ def run_fn(kind, line, arg):
         return run.drop_recall_sentence(line)
     if kind == "modelView":
         return run.model_view(line, arg or None)
+    if kind == "thisWay":
+        return run.absence_to_this_way(line, int(arg))
+    if kind == "longAbsence":
+        visit_days, variant = arg.rsplit("|", 1)
+        return run.fix_long_absence(line, visit_days, int(variant))
+    if kind == "noRecord":
+        return run.fix_no_record(line, int(arg))
+    if kind == "thanks":
+        parts = arg.split("|")
+        recent = parts[1:]
+        return run.keep_thanks_sentences(line, int(parts[0]), None, (lambda text: run.find_repeat(text, recent) is None) if recent else None)
+    if kind == "forgot":
+        return run.forgot_line_at(int(arg), line.split("|") if line else [])
     if kind == "relicAsOther":
         origin, own = arg.split("|")
         return run.relic_as_other(line, {"origin": origin, "ownThings": own.split(",")}, "greet") or ""
