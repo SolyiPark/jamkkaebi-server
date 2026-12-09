@@ -3867,18 +3867,20 @@ public static class Program
         Check(new NpcRequestManager(new PacedGenerator(), rule).SkipLiveWhenSlow, "느린 기기에서 그 자리 생성 빼기는 기본으로 켬");
 
         // 2) 상황마다 하나씩 먼저 (모든 상황에 1개 → 2개 → …). 예전에는 한 상황을 목표 수까지 다 채운 뒤에야 다음 상황으로 넘어갔다
-        var orderGate = new TaskCompletionSource<bool>();   // 생성기는 첫 생성을 시작하며 Gate 를 비운다 — 풀 때는 이것으로
-        var orderGen = new PacedGenerator { Gate = orderGate };
-        var order = new NpcRequestManager(orderGen, rule) { SlmTimeout = TimeSpan.FromSeconds(5), PrefetchIdleDelay = TimeSpan.Zero };
-        order.PrefetchTemplate(Tap(8), 3);
-        Check(SpinWait.SpinUntil(() => Volatile.Read(ref orderGen.Started) == 1, 5000), "차례 시험: 첫 생성이 시작됨");
-        order.PrefetchTemplate(Care(8), 3);
-        order.PrefetchTemplate(PacingAsk(8), 3);
-        orderGate.TrySetResult(true);
-        Check(order.PrefetchCompletion.Wait(5000), "차례 시험: 다 만듦");
-        string got = string.Join(",", orderGen.OrderSnapshot());
+        // 안부 먼저(AskStatusPriorityCount)를 끄면 고르게 채운다 — 아래 안부 먼저 시험이 그 고침을 가려낸다는 증거
+        string got = PacingOrder(rule, 0, 3);
         Check(got == "8:tap,8:ask_status,8:care,8:tap,8:ask_status,8:care,8:tap,8:ask_status,8:care",
-                "모든 상황에 1개씩 먼저, 같은 수면 탭 인사·안부 → 정화 (예전: 탭 3번 → 정화 3번 → 안부 3번) ← " + got);
+                "안부 먼저를 끄면: 모든 상황에 1개씩 먼저, 같은 수면 탭 인사·안부 → 정화 (예전: 탭 3번 → 정화 3번 → 안부 3번) ← " + got);
+        // 2026-12-10: 상호작용 버튼이 안부 묻기뿐이라 그것만 잇달아 누른다 — 모든 상황에 1개씩 채운 뒤 안부를 먼저(5개까지), 다 채우면 탭 인사·관리 감사
+        Check(new NpcRequestManager(new PacedGenerator(), rule).AskStatusPriorityCount == 5, "안부 묻기는 기본 5개까지 먼저 채움");
+        // 1개씩 채울 때도 안부 묻기 → 탭 인사 → 관리 감사 (탭 인사를 먼저 넣어도)
+        got = PacingOrder(rule, 5, 3);
+        Check(got == "8:ask_status,8:tap,8:care,8:ask_status,8:ask_status,8:tap,8:care,8:tap,8:care",
+                "모든 상황에 1개씩 먼저(안부 → 탭 인사 → 정화), 그다음 안부를 목표 수(3)까지, 그 뒤 탭 인사·정화 ← " + got);
+        got = PacingOrder(rule, 5, 8);
+        Check(got.StartsWith("8:ask_status,8:tap,8:care,8:ask_status,8:ask_status,8:ask_status,8:ask_status,8:tap,8:care,", StringComparison.Ordinal)
+                && got.Split(',').Count(x => x == "8:ask_status") == 8 && got.Split(',').Length == 24,
+                "보관함 한도(8)까지 채울 때: 1개씩 → 안부를 5개까지 먼저 → 탭 인사·정화 → 그 뒤로는 적은 것부터 (모두 8개) ← " + got);
         // 도깨비 둘: 모두 1개가 될 때까지 넓게, 같은 수면 모델이 읽어 둔 도깨비 먼저
         var spiritGate = new TaskCompletionSource<bool>();   // 생성기는 첫 생성을 시작하며 Gate 를 비운다 — 풀 때는 이것으로
         var spiritGen = new PacedGenerator { Gate = spiritGate };
@@ -3978,6 +3980,19 @@ public static class Program
         NpcPrefetchProgress loaded = loading.WaitForPrefetchAsync(new[] { Tap(8) }, TimeSpan.FromSeconds(5), CancellationToken.None, null).Result;
         Check(loaded.Stop == NpcPrefetchStop.AllReady && loaded.Waited >= TimeSpan.FromMilliseconds(650), "모델을 올리는 시간도 기다리는 시간에 들어감 ← " + loaded);
         loading.CancelPrefetch();
+    }
+
+    // 도깨비 8 의 탭 인사·정화·안부를 이 차례로 count 개씩 넣고 미리 만든 차례 ("도깨비:선택지"). 모델이 올라오기 전에 셋을 다 넣어, 첫 생성부터 고르는 차례를 본다
+    private static string PacingOrder(RuleBasedReactionGenerator rule, int askFirst, int count)
+    {
+        var orderGen = new PacedGenerator { Ready = false };
+        var order = new NpcRequestManager(orderGen, rule) { SlmTimeout = TimeSpan.FromSeconds(5), PrefetchIdleDelay = TimeSpan.Zero, AskStatusPriorityCount = askFirst };
+        order.PrefetchTemplate(Tap(8), count);
+        order.PrefetchTemplate(Care(8), count);
+        order.PrefetchTemplate(PacingAsk(8), count);
+        orderGen.Ready = true;
+        Check(order.PrefetchCompletion.Wait(10000), "차례 시험: 다 만듦");
+        return string.Join(",", orderGen.OrderSnapshot());
     }
 
     private static ReactionRequest PacingAsk(int relicId)

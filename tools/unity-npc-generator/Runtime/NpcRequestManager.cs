@@ -274,6 +274,8 @@ namespace Jamkkaebi.Npc
             // 2026-12-08: 탭 인사·손님 2, 나머지 1 → 상황마다 보관함 한도(Cache.MaxPerKey)까지. 폰은 대사 하나에 10~20초라, 쓴 만큼만 채우면
             // 플레이어가 꺼내 쓰는 속도를 따라가지 못해 보관함이 늘 비었다 (기기 시험: '안부 묻기'가 기본 대사 2~4개만 번갈아 나옴)
             RefillTarget = request => Cache.MaxPerKey;
+            AskStatusPriorityCount = 5; // 2026-12-10: 상호작용 버튼이 안부 묻기뿐이라 그것만 잇달아 누른다 — 1개씩 채운 뒤 안부를 5개까지 먼저
+
             SaveDelay = TimeSpan.FromSeconds(1);
             // 꺼낼 때 지금 규칙의 출력 검사를 한 번 더 한다 (파일에 남겨 둔 대사는 그 뒤에 바뀐 규칙을 모르고 만들어졌을 수 있다)
             SlmReactionGenerator generator = slm as SlmReactionGenerator;
@@ -1211,11 +1213,12 @@ namespace Jamkkaebi.Npc
         // gate 안에서 부른다. 다음에 대사 <b>하나</b>를 만들 작업 (작업은 한 번에 하나만 만들고 줄로 돌아온다 — RunPrefetchJob). 할 일이 없으면 null.
         // 고르는 차례 (2026-12-08):
         //  1) 보관함이 비어 요청이 빗나간 상황(UrgentSeq) — 가장 최근에 빗나간 것. 플레이어가 지금 보는 도깨비의 비어 있는 상황이다
-        //  2) 보관한 대사가 가장 적은 상황 — 모든 상황에 1개 → 2개 → … 로 넓게 채운다. 예전에는 한 상황을 목표 수까지 다 채운 뒤에야 다음 상황으로 넘어가,
+        //  2) 채우는 층(FillTier, 2026-12-10) — 쓸 대사가 없는 상황 → 안부 묻기를 AskStatusPriorityCount(5)개까지 → 그 밖. 층이 같으면
+        //     보관한 대사가 가장 적은 상황 — 모든 상황에 1개 → 2개 → … 로 넓게 채운다. 예전에는 한 상황을 목표 수까지 다 채운 뒤에야 다음 상황으로 넘어가,
         //     로딩이 짧으면 앞 상황만 차고 나머지('안부 묻기' 등)는 비었다. 수는 그 요청이 꺼내 쓸 수 있는 것만 센다(UsableCount — 작업이 끝났는지 보는 것과 같다).
         //     보관된 수를 그대로 세면, 지금 규칙에 걸리는 지난 견본 3개가 남은 이름 짓기 열쇠(쓸 수 있는 것 0)를 쓸 수 있는 것 1개인 열쇠보다 늦게 만들었다 (CodeRabbit 리뷰)
         //  3) 같은 수면 모델이 시스템 메시지를 읽어 둔 도깨비 — 도깨비를 바꾸면 시스템 메시지를 다시 읽는다 (PrefetchSwitchIdleDelay 참고)
-        //  4) 선택지 차례 (InputRank: 이름 짓기 > 탭 인사·안부 > 손님 관람 > 정화), 5) 넣은 차례
+        //  4) 선택지 차례 (InputRank: 이름 짓기 > 안부 > 탭 인사 > 손님 관람 > 정화 — 안부 먼저를 끄면 탭 인사·안부가 같은 차례), 5) 넣은 차례
         // 단, 고른 것이 다른 도깨비로 넘어가는 작업인데 아직 넘어가면 안 되는 때(PrefetchSwitchIdleDelay)이고 지금 도깨비의 작업이 있으면 그것을 먼저 만든다 —
         // 쉬는 동안 손 놓고 기다리지 않게 (예전처럼 지금 도깨비의 작업을 이어 만든다)
         // stocked: 잠금 밖에서 센 작업마다의 쓸 수 있는 대사 수 (StockOf). 그 뒤에 줄에 들어온 작업은 여기서 센다
@@ -1277,6 +1280,12 @@ namespace Jamkkaebi.Npc
             {
                 return a.UrgentSeq > b.UrgentSeq;
             }
+            int aTier = FillTier(a, stocked);
+            int bTier = FillTier(b, stocked);
+            if (aTier != bTier)
+            {
+                return aTier < bTier;
+            }
             if (stocked[a] != stocked[b])
             {
                 return stocked[a] < stocked[b];
@@ -1290,22 +1299,48 @@ namespace Jamkkaebi.Npc
             return InputRank(a.Template.Input) < InputRank(b.Template.Input);
         }
 
-        // 선택지의 미리 만들기 차례. 이름 짓기는 이름 짓기 화면을 열 때 넣어 곧 쓴다. 탭 인사·안부는 가장 자주 누른다. 정화는 다음 정화 뒤에 쓴다
-        private static int InputRank(string input)
+        // gate 안에서 부른다. 채우는 층 (NextJob 의 차례 2, 2026-12-10): 0 = 쓸 대사가 하나도 없는 상황, 1 = 쓸 대사가 AskStatusPriorityCount 개보다 적은 안부 묻기,
+        // 2 = 그 밖. 모든 상황에 1개씩 채운 뒤 안부 묻기를 먼저 채우고, 다 채우면 탭 인사·관리 감사 등을 적은 것부터 채운다
+        private int FillTier(PrefetchJob job, Dictionary<PrefetchJob, int> stocked)
+        {
+            int stock = stocked[job];
+            if (stock == 0)
+            {
+                return 0;
+            }
+            return job.Template.Input == NpcInputs.AskStatus && stock < AskStatusPriorityCount ? 1 : 2;
+        }
+
+        /// <summary>
+        /// 뒤에서 만들 때 안부 묻기를 먼저 채울 수 (기본 5, 2026-12-10). 모든 상황(탭 인사·안부·관리 감사…)에 1개씩 채운 뒤, 안부 묻기의 쓸 수 있는 대사가 이만큼 될 때까지
+        /// 다른 상황보다 먼저 만들고, 그다음 다른 상황을 적은 것부터 채운다(그 뒤로는 안부도 다시 적은 것부터, 보관함 한도 Cache.MaxPerKey 까지).
+        /// <para>왜: 주인 장면의 상호작용 버튼이 안부 묻기뿐이라 플레이어가 그것만 잇달아 누른다. 예전처럼 모든 상황을 고르게 채우면 대사 하나 만들 때마다 탭 인사·관리 감사·안부를
+        /// 번갈아 만들어, 안부는 세 번에 한 번(폰에서 30초 넘게)만 차고 나머지는 기본 대사였다. 0 이하면 예전처럼 고르게 채운다.</para>
+        /// </summary>
+        public int AskStatusPriorityCount { get; set; }
+
+        // 선택지의 미리 만들기 차례. 이름 짓기는 이름 짓기 화면을 열 때 넣어 곧 쓴다. 안부·탭 인사는 가장 자주 누른다. 정화는 다음 정화 뒤에 쓴다.
+        // 안부 먼저(AskStatusPriorityCount > 0, 2026-12-10)면 같은 층·같은 수에서 안부 → 탭 인사 — 1개씩 채울 때도 안부 묻기 → 탭 인사 → 관리 감사 차례다.
+        // 끄면 예전처럼 탭 인사와 안부가 같은 차례(넣은 차례대로)
+        private int InputRank(string input)
         {
             if (input == NpcInputs.Name)
             {
                 return 0;
             }
-            if (input == NpcInputs.Tap || input == NpcInputs.AskStatus)
+            if (input == NpcInputs.AskStatus)
             {
                 return 1;
             }
+            if (input == NpcInputs.Tap)
+            {
+                return AskStatusPriorityCount > 0 ? 2 : 1;
+            }
             if (input == NpcInputs.Visit)
             {
-                return 2;
+                return 3;
             }
-            return input == NpcInputs.Care ? 3 : 4;
+            return input == NpcInputs.Care ? 4 : 5;
         }
 
         // gate 안에서 부른다. 다른 도깨비로 넘어가면 안 되는 때인지 — 모델을 마지막으로 쓴 지 PrefetchSwitchIdleDelay 가 안 지났다 (느린 기기는 늘 넘어가도 된다, PlayerHoldMs)
