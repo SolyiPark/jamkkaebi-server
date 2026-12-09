@@ -58,6 +58,13 @@ namespace Jamkkaebi.Npc
         /// </summary>
         public List<string> ownThings = new List<string>();
 
+        /// <summary>
+        /// 이름 짓기의 생김새·성격 (2026-12-09): 아트의 생김새와 성격·좋아하는 것에서 고른 것과, 그것을 떠올리게 하는 이름 속 낱말.
+        /// 지어 준 이름에 그 낱말이 들면 그 것을 닮은 이름으로 보고(NpcNaming.Hook — '밤바다'에게 '밤'이면 까만 옻칠) 그 것을 말한 대사만 쓴다(NpcNaming.MissingThingIn).
+        /// 아무것도 닮지 않은 이름에는 싣지 않는다. 프롬프트에 목록째 싣지 않는다.
+        /// </summary>
+        public List<PersonaLook> looks = new List<PersonaLook>();
+
         public List<string> examples = new List<string>();
 
         /// <summary>상황별 곁들일 거리. 같은 상황이 거듭될 때 대사가 갈리도록 요청마다 하나씩 돌려 싣는다.</summary>
@@ -77,6 +84,17 @@ namespace Jamkkaebi.Npc
     /// 상황별 곁들일 거리 (personas.json 의 flavors). 성향·생김새에서 고른 짧은 이름씨다. 요청마다 ReactionRequest.Variation 번째
     /// 것을 프롬프트에 하나 싣는다 — 같은 상황이 거듭될 때 프롬프트가 같으면 작은 모델이 같은 대사를 내서다.
     /// </summary>
+    /// <summary>
+    /// 이름 짓기의 생김새·성격 하나 (personas.json 의 looks). thing 은 도깨비가 '내 …'로 말할 수 있는 제 것("까만 옻칠"·"비취 리본"·"구운 쿠키"),
+    /// words 는 그것을 떠올리게 하는 이름 속 낱말("밤"·"까망"·"검정")이다.
+    /// </summary>
+    [Serializable]
+    public sealed class PersonaLook
+    {
+        public string thing;
+        public List<string> words = new List<string>();
+    }
+
     [Serializable]
     public sealed class PersonaFlavors
     {

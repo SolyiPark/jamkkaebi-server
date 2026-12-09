@@ -251,7 +251,22 @@ namespace Jamkkaebi.Npc
             {
                 return null;
             }
-            return Pick(request.RelicId + ":" + NpcActions.LikeName + ":" + variant, lines, request.RecentLines);
+            // 닮음 풀은 닮은 것 칸("내 {닮은것}{것조사:이랑} 꼭 닮은 이름이야!")으로 그 이름이 닮은 것을 말한다 (2026-12-09 세 번째) — 채울 수 없는 대사(닮은 것이 없음)는 뺀다
+            SlotValues actual = SlotValues.FromRequest(request);
+            var filled = new List<string>(lines.Count);
+            foreach (string line in lines)
+            {
+                string text = NpcLineSlots.Fill(line, actual);
+                if (!string.IsNullOrEmpty(text))
+                {
+                    filled.Add(text);
+                }
+            }
+            if (filled.Count == 0)
+            {
+                return null;
+            }
+            return Pick(request.RelicId + ":" + NpcActions.LikeName + ":" + variant, filled, request.RecentLines);
         }
 
         private string StoryLine(ReactionRequest request, SpiritLines spirit)

@@ -12,7 +12,10 @@ namespace Jamkkaebi.Npc
     /// <para>무엇을 말할지는 AI 가 아니라 이 규칙이 정한다 (작은 모델은 이름에서 기뻐할 거리를 스스로 찾지 못한다).</para>
     /// <list type="bullet">
     /// <item>바뀐 꼴(<see cref="Change"/>): 처음 지어 줌 · 새 이름으로 바꿈 · 원래 이름으로 되돌림. 이름이 그대로면 반응하지 않는다.</item>
-    /// <item>기뻐할 거리(<see cref="Hook"/>): 주인의 닉네임이 들어 있음 · 내 것(ownThings)을 닮음 · 소리가 되풀이됨 · 짧음 · 긺. 없으면 그냥 기뻐한다.</item>
+    /// <item>기뻐할 거리(<see cref="Hook"/>): 주인의 닉네임이 들어 있음 · 내 것(ownThings)이나 생김새·성격(looks)을 닮음 · 소리가 되풀이됨 · 짧음 · 긺.</item>
+    /// <item>닮은 이름이면 그 닮은 것과 이름을 잇는 할 일(EchoTasks)을 주고, 닮은 것을 말한 대사만 쓴다(<see cref="MissingThingIn"/>, 2026-12-09) —
+    /// 미리 만든 것은 닮은 것 칸이 있는 견본만(NpcLineCache), 모델은 말하지 않으면 한 번 더 만들고(SlmReactionGenerator) 그래도 아니면 닮은 것을 넣은 기본 대사.
+    /// 아무것도 닮지 않은 이름에는 도깨비의 것을 싣지 않고 미리 만든 보통 대사를 쓴다.</item>
     /// <item>이름은 모델이 제 말로 부른다(프롬프트의 '받은 이름'). 2026-11-30 Kanana 시험에서 모델은 거의 늘 이름을 스스로 넣었고, 코드가 붙이던 앞 문장("새 이름, '…'!")은
     /// 같은 이름을 두 번 말하게 해 어색했다 — 그래서 뺐다. 검사는 그 이름을 자리 표시(<see cref="Placeholder"/>)로 바꿔 보고 띄울 때 되돌린다.</item>
     /// <item>원래 이름으로 되돌리면 반가운 인사("다시 만나서 반가워")가 아니라 원래 이름도 좋다는 마음을 말한다 — 인사 낱말은 출력 검사가 거른다(<see cref="GreetingIn"/>).</item>
@@ -30,7 +33,7 @@ namespace Jamkkaebi.Npc
         public const string Restore = "restore";
 
         public const string HookOwner = "owner";     // 이름에 주인의 닉네임이 들어 있다
-        public const string HookEcho = "echo";       // 이름이 도깨비의 것(ownThings: 구름 무늬·자개·꼬리…)을 닮았다
+        public const string HookEcho = "echo";       // 이름이 도깨비의 것(ownThings: 구름 무늬·자개·꼬리…)이나 생김새·성격(looks: '밤' → 까만 옻칠)을 닮았다
         public const string HookRhythm = "rhythm";   // 같은 소리가 되풀이된다 (몽몽이·토리토리)
         public const string HookShort = "short";     // 두 글자
         public const string HookLong = "long";       // 여섯 글자 이상
@@ -309,7 +312,8 @@ namespace Jamkkaebi.Npc
         /// <para>echoThing: 닮음 거리의 닮은 것(사실 name_echo). 있으면 나의 것을 가리키는 말("내 날개")은 이름이 아니라 그 것이라 가리지 않는다 — 이름이 닮은 것과
         /// 같으면('날개') "날개, 내 날개랑 닮아서 좋아!"의 둘째 '날개'까지 가려 "내 도래솔랑"을 남처럼 쓴 이름으로 보았다 (Copilot 리뷰).
         /// '내 …'를 건너뛰는 것은 이름이 닮은 것 안에 들어 있을 때('날개'·'날개'·'구름'·'구름 무늬')뿐이다 — 그때만 '내 이름'이 그 것을 가리킬 수 있다.
-        /// 이름이 닮은 것보다 길면('날개별'·'날개') "내 날개별이 마음에 들어!"의 '날개별'은 이름이다. 건너뛰면 이름이 있는데도 받은 이름이 없다(NameMissing)고 걸렀다 (CodeRabbit 리뷰).</para>
+        /// 이름이 닮은 것보다 길면('날개별'·'날개') "내 날개별이 마음에 들어!"의 '날개별'은 이름이다. 건너뛰면 이름이 있는데도 받은 이름이 없다(NameMissing)고 걸렀다 (CodeRabbit 리뷰).
+        /// 다만 받침 있는 것 + '이'('연꽃이'·'연꽃')는 "내 연꽃이랑"이 그 것 + 조사라 건너뛴다 (2026-12-09).</para>
         /// </summary>
         public static string Masked(string line, string name, string echoThing = null)
         {
@@ -319,11 +323,18 @@ namespace Jamkkaebi.Npc
                 return line;
             }
             string thing = Clean(echoThing);
-            if (thing == null || !thing.Replace(" ", "").Contains(clean.Replace(" ", "")))
+            if (thing == null || !(thing.Replace(" ", "").Contains(clean.Replace(" ", "")) || ThingWithI(clean, thing)))
             {
                 return line.Replace(clean, Placeholder);
             }
             return NpcLineChecks.Cached("(?<!(?:내|나의)\\s*)" + Regex.Escape(clean)).Replace(line, Placeholder);
+        }
+
+        // 이름이 받침 있는 닮은 것 + '이'('연꽃' → '연꽃이')면 "내 연꽃이랑"은 그 것('연꽃' + 이랑)이다 (2026-12-09) — 이름으로 가리면 닮은 것을 말하지 않은 대사로 보았다
+        private static bool ThingWithI(string name, string thing)
+        {
+            string bare = thing.Replace(" ", "");
+            return HasBatchim(bare) && name.Replace(" ", "") == bare + "이";
         }
 
         /// <summary>이미 불러 준 것처럼 말한 곳. 없으면 null.</summary>
@@ -408,7 +419,7 @@ namespace Jamkkaebi.Npc
                 RegexOptions.CultureInvariant);
         // ③의 곁들이는 말 한 마디. 다른 마디를 이어 붙인 꼴('와아' = '와'+'아')은 따로 두지 않는다 — 마디는 띄어쓰기 없이도 이어 읽는다(OnlyThanks)
         private const string ThanksFiller = "(?:" + Modifiers + "|와|오|아|우와"
-                + "|호호|히힛|히히|헤헤|킁킁|끼끼|어흠|아이고|후훗|야호|앗|어머|흐흥"
+                + "|호호|히힛|히히|헤헤|킁킁|끼끼|어흠|아이고|후훗|야호|앗|어머|흐흥|흠|저기"   // 흠·저기: 밤바다·구름결의 이름 짓기 첫 낱말 (PromptAssembler.NameInterjections)
                 + "|이름(?:을|도|으로)?|(?:지어|돌려|되돌려) ?(?:줘서|주어서|준 ?것|준 ?거|준))";
         // 고맙다는 말: '고마운/감사한 마음(을) 전할게'처럼 이어지는 말까지 한 덩어리로, 아니면 그 줄기로 시작하는 한 낱말(끝은 네 글자까지 — 띄어 쓰지 않은 "고마워정말좋아"를 삼키지 않게).
         // 낱말 끝(띄어쓰기·글 끝)에서만 끝난다
@@ -652,6 +663,14 @@ namespace Jamkkaebi.Npc
                 return null;
             }
             string change = request.FindFact(NpcFactKeys.NameChange);
+            string thing = EchoThingOf(request);
+            if (thing != null && change != Restore && SpokenName(request) != null)
+            {
+                // 닮은 이름 (2026-12-09 세 번째): 보통 할 일("그 이름으로 불리고 싶은 마음")을 주면 상황 문장의 닮은 것을 두고 "사또라 불리고 싶어"처럼
+                // 이름에만 반응했다 (E 장면 17건 중 15건). 닮은 것과 이름을 잇는 할 일을 준다 — "내 분홍빛 몸을 보니 복숭아가 생각났어?"
+                int at = ((request.Variation + request.RelicId) % EchoTasks.Length + EchoTasks.Length) % EchoTasks.Length;
+                return string.Format(EchoTasks[at], thing, Josa(thing, "을", "를"), Josa(thing, "이", "가"), Josa(thing, "과", "와"));
+            }
             string[] tasks = change == Restore ? RestoreTasks
                     : SpokenName(request) == null ? UnnamedTasks
                     : change == Rename ? RenameTasks : FirstTasks;
@@ -687,6 +706,19 @@ namespace Jamkkaebi.Npc
             "그 이름을 오래 아끼고 싶은 마음을 한 문장으로 말한다"
         };
 
+        // 닮은 이름의 할 일 (2026-12-09 세 번째): 닮은 것({0})과 그 이름을 잇는다 — 보고 떠올렸는지 궁금함·닮아 뿌듯함·이름을 들으니 생각남·마음에 들어 지어 준 것 같음·어울림.
+        // 다른 할 일처럼 '…마음을 한 문장으로 말한다' 꼴이다 — 옮겨 써도 말이 된다 ("내 분홍빛 몸을 보고 복숭아를 떠올렸어?")
+        // {1}·{2}·{3} 은 닮은 것 뒤의 을/를·이/가·과/와. 미리 만든 대사는 닮은 것 칸으로 보관하므로 '보고·보니·떠올·생각·마음에·닮·어울' 가까이로 잇는 말만 준다
+        // (NpcLineSlots.ThingResembles — "내 쿠키가 맛있었구나"는 다른 것을 닮은 이름에 채우면 어긋난다)
+        private static readonly string[] EchoTasks =
+        {
+            "내 {0}{1} 보고 그 이름을 떠올렸는지 궁금한 마음을 한 문장으로 말한다",
+            "그 이름이 내 {0}{3} 꼭 닮아 뿌듯한 마음을 한 문장으로 말한다",
+            "그 이름을 들으니 내 {0}{2} 생각나 기쁜 마음을 한 문장으로 말한다",
+            "내 {0}{2} 마음에 들어 그 이름을 지어 준 것 같아 뿌듯한 마음을 한 문장으로 말한다",   // '반가운'은 인사로 이어진다 (GreetingIn)
+            "그 이름이 내 {0}{3} 잘 어울려 신나는 마음을 한 문장으로 말한다"
+        };
+
         // 원래 이름으로 되돌림: 반가운 인사가 아니라 원래 이름도 좋다는 마음 ('다시'는 다시 만난 인사로 이어져 쓰지 않는다).
         // '원래 이름으로 돌려 줘서 고마운 마음'은 뺐다 (2026-12-08) — 첫 지어 줌·바꿈과 같은 까닭(관리 감사와 같은 꼴)
         private static readonly string[] RestoreTasks =
@@ -718,10 +750,100 @@ namespace Jamkkaebi.Npc
             }
         }
 
-        // 이름에 든 도깨비의 것. 두 글자 이상인 낱말("구름 무늬"의 '구름')이나 한 글자로 된 것 전체('향'·'털')가 이름에 있으면 그 것 ("구름 무늬")
+        /// <summary>닮은 이름(처음·바꿈의 닮음 거리)이면 그 닮은 것 ("까만 옻칠"), 아니면 null.</summary>
+        public static string EchoThingOf(ReactionRequest request)
+        {
+            if (!IsNaming(request) || request.FindFact(NpcFactKeys.NameHook) != HookEcho)
+            {
+                return null;
+            }
+            return Clean(request.FindFact(NpcFactKeys.NameEcho));
+        }
+
+        /// <summary>대사(이름을 가리지 않은 것)가 닮은 이름의 닮은 것을 말했는지. 닮은 이름이 아니면 true. 받은 이름 속 글자는 세지 않는다.</summary>
+        public static bool SaysEchoThing(string line, ReactionRequest request)
+        {
+            string thing = EchoThingOf(request);
+            return thing == null || (!string.IsNullOrEmpty(line) && MissingThingIn(Masked(line, SpokenName(request), thing), request) == null);
+        }
+
+        private static string Josa(string word, string withFinal, string withoutFinal)
+        {
+            return HasBatchim(word) ? withFinal : withoutFinal;
+        }
+
+        /// <summary>
+        /// 닮은 이름(닮음 거리)인데 대사가 그 닮은 것을 말하지 않으면 그 까닭 (없으면 null, 2026-12-09). maskedLine 은 받은 이름을 자리 표시로 가린 대사다 —
+        /// 이름 속 글자('구름이'의 '구름')는 닮은 것을 말한 것으로 세지 않는다. 닮은 것 전체("까만 옻칠")나 그 두 글자 이상 낱말('옻칠'), 한 글자로 된 것('갓')이면 된다.
+        /// 닮은 이름에는 닮은 것을 말한 대사만 띄운다 (2026-12-09 세 번째) — "밤하늘, 정말 예쁜 이름이야!"는 어느 도깨비의 어느 이름에나 할 말이다.
+        /// 모델이 말하지 않으면 한 번 더 만들고(SlmReactionGenerator), 그래도 아니면 닮은 것을 칸으로 넣은 기본 대사를 띄운다(까먹은 말이 아니다 — NpcRequestManager).
+        /// 보관함은 닮은 것 칸이 있는 견본만 쓴다(NpcLineCache).
+        /// 닮음이 아니면(보통·짧음·긺·되풀이·닉네임·되돌림) null.
+        /// </summary>
+        public static string MissingThingIn(string maskedLine, ReactionRequest request)
+        {
+            if (!IsNaming(request) || request.FindFact(NpcFactKeys.NameHook) != HookEcho || string.IsNullOrEmpty(maskedLine))
+            {
+                return null;
+            }
+            string thing = Clean(request.FindFact(NpcFactKeys.NameEcho));
+            if (thing == null)
+            {
+                return null;
+            }
+            string core = NpcLineFilter.Normalize(maskedLine);
+            if (core.Contains(NpcLineFilter.Normalize(thing)))
+            {
+                return null;
+            }
+            foreach (string part in thing.Split(' '))
+            {
+                if (part.Length >= 2 && core.Contains(NpcLineFilter.Normalize(part)))
+                {
+                    return null;
+                }
+            }
+            return "닮은 것 '" + thing + "'을(를) 말하지 않음 — 그 도깨비다운 말이 아니다";
+        }
+
+        // 이름에 든 도깨비의 것. 두 글자 이상인 낱말("구름 무늬"의 '구름')이나 한 글자로 된 것 전체('향'·'털')가 이름에 있으면 그 것 ("구름 무늬").
+        // 없으면 생김새·성격(looks) 가운데 이름에 그 낱말이 든 첫 것 ('밤바다'에게 '밤' → "까만 옻칠", '봉이'에게 '공주' → "아가씨 몸가짐", 2026-12-09).
+        // 제 것의 이름을 그대로 쓴 이름을 먼저 본다 — '리본'은 봉이의 "리본"이지 "비취 리본"이 아니다
         private static string EchoedThing(string compact, Persona persona)
         {
-            if (persona == null || persona.ownThings == null)
+            if (persona == null)
+            {
+                return null;
+            }
+            return OwnThingIn(compact, persona) ?? LookIn(compact, persona);
+        }
+
+        private static string LookIn(string compact, Persona persona)
+        {
+            if (persona.looks == null)
+            {
+                return null;
+            }
+            foreach (PersonaLook look in persona.looks)
+            {
+                if (look == null || string.IsNullOrEmpty(look.thing) || look.words == null)
+                {
+                    continue;
+                }
+                foreach (string word in look.words)
+                {
+                    if (!string.IsNullOrEmpty(word) && compact.Contains(word.Replace(" ", "")))
+                    {
+                        return look.thing.Trim();
+                    }
+                }
+            }
+            return null;
+        }
+
+        private static string OwnThingIn(string compact, Persona persona)
+        {
+            if (persona.ownThings == null)
             {
                 return null;
             }

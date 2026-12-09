@@ -200,11 +200,42 @@ namespace Jamkkaebi.Npc
         // '고마워'는 뺐다 (2026-12-08): 관리 감사의 첫 낱말('고마워'·'덕분에')과 같아 "고마워, 정말 기뻐!"처럼 관리 감사와 구분되지 않는 대사로 이어졌다.
         // 그 자리의 '이제'는 "이제 몽실이가 내 이름이야"처럼 이름이 생긴 일로 잇는다 (할 일 "이제 그 이름이 내 이름이 되어 …"와 같은 방향)
         private static readonly string[] StartersName = { "정말", "벌써", "와", "이제", "오", "이름이" };
+        // 닮은 이름 (2026-12-09 세 번째): 닮은 것으로 잇는 첫머리. '정말·벌써·이제'로 시작하면 "벌써 쿠키라는 이름이 생겨서 너무 설레!"처럼 이름에만 반응했다.
+        // '내'는 "내 까만 옻칠이랑 닮은 이름이네", '이름이'는 "이름이 내 리본이랑 꼭 닮았어", '와'·'우와'·'정말'·감탄사는 묻는 말로도 기쁜 말로도 잇는다.
+        // 여섯 개다 — 최근 대사 기준(5)보다 많아야 다섯 번 띄워도 피할 첫 낱말이 남는다 (첫 낱말 수 > 최근 대사 기준)
+        // 첫 낱말은 할 일과 따로 요청 번호로 고른다 — 그래서 할 일 다섯(묻기·뿌듯함·생각남·마음에 듦·어울림) 어느 것에도 맞는 낱말만 둔다.
+        // '혹시'는 묻는 말에만 맞아 "혹시 리본이라는 이름을 들으니 내 리본이 생각나 너무 기뻐."가 됐고, '어쩐지'·'그러고 보니'도 기쁜 마음 할 일과 어긋나 뺐다 (2026-12-09)
+        private static readonly string[] StartersNameEcho = { "내", "와", "정말", "오", "이름이", "우와" };
         // 원래 이름으로 되돌림: 원래 이름도 좋다는 말로 잇는 첫머리. '역시'는 "역시 기뻐"가 어색한 말 묶음('역시(기뻐|기쁘)')에 걸려 넣지 않았다.
         // '다시'는 "다시 만나서 반가워"처럼 다시 만난 인사로 이어져 넣지 않았다
         // '소중히'는 "소중히 묘작이, …"처럼, '익숙한'은 "익숙한 묘작이는 …"처럼 뒤의 이름을 꾸며(여섯째·일곱째 판) 뺐다 — 꾸밈말·어찌씨는 이름 앞에 붙는다
         // '고마워'는 처음·바꿈과 같은 까닭으로 '내 이름은'으로 바꿨다 (2026-12-08) — "내 이름은 역시 묘작이야"처럼 이름 이야기로 잇는다 (NameAsCall 은 '내 이름은 …야'를 통과시킨다)
         private static readonly string[] StartersNameRestore = { "원래", "정말", "내 이름은", "와", "이 이름도", "그래" }; // 2026-11-17 22:27 시험: "오늘도"는 "오늘도 정말 오래 만났네"(없는 일)·"오늘도 또 와줘서"(겹침)로 이어져 "어서"로 바꿨다
+
+        // 이름 짓기의 도깨비별 감탄사 (2026-12-09): 공통 목록의 감탄사 한 자리('오'·되돌림은 '와')를 그 도깨비의 것(emotionStyle·tap 목록의 감탄사)으로 바꾼다.
+        // 공통 목록만 쓰면 아홉 도깨비가 같은 말머리로 기뻐해 누구의 말인지 드러나지 않았다. 고마워뿐 검사는 이 낱말을 곁들이는 말로 안다 (NpcNaming.ThanksFiller)
+        private static readonly Dictionary<int, string> NameInterjections = new Dictionary<int, string>
+        {
+            { 8, "어흠" }, { 2, "호호" }, { 5, "저기" }, { 6, "흠" }, { 9, "히힛" }, { 1, "아이고" }, { 3, "야호" }, { 4, "끼끼" }, { 7, "후훗" }
+        };
+
+        /// <summary>그 도깨비의 이름 짓기 첫 낱말 목록 (사본). 감탄사가 없는 도깨비(페르소나 없음)는 공통 목록.</summary>
+        public static string[] NameStarters(int relicId, bool restore)
+        {
+            return NameStarters(relicId, restore, false);
+        }
+
+        /// <summary>그 도깨비의 이름 짓기 첫 낱말 목록 (사본). echo: 닮은 이름(처음·바꿈) — 닮은 것으로 잇는 첫머리 (되돌림에는 닮음이 없다).</summary>
+        public static string[] NameStarters(int relicId, bool restore, bool echo)
+        {
+            string[] list = (string[])(restore ? StartersNameRestore : echo ? StartersNameEcho : StartersName).Clone();
+            string own;
+            if (NameInterjections.TryGetValue(relicId, out own))
+            {
+                list[Array.IndexOf(list, restore ? "와" : "오")] = own;
+            }
+            return list;
+        }
 
         // 도깨비별 첫 낱말 (2026-12-01). 공통 목록만 쓰면 대사 앞부분이 모든 도깨비에 같아 말씨가 갈리지 않았고(새 4종 시험: 거북이·봉이가 둘 다
         // "왔구나, …찾아와줘서 고마워"), (번호 + 유물 번호) % 6 으로 고르니 1·7번, 3·9번, 2·8번이 늘 같은 낱말을 받았다.
@@ -271,7 +302,7 @@ namespace Jamkkaebi.Npc
             string[] list;
             if (key == "name")
             {
-                list = NpcNaming.IsRestore(request) ? StartersNameRestore : StartersName;
+                list = NameStarters(request.RelicId, NpcNaming.IsRestore(request), NpcNaming.EchoThingOf(request) != null);
             }
             else
             {
@@ -717,7 +748,7 @@ namespace Jamkkaebi.Npc
         }
 
         /// <summary>
-        /// 재봉인에서 한 칸 올라 흐려짐이 된 정령의 안부인지 (사실 칸이 흐려짐이고 마지막 관리가 7일 안). NpcContextBuilder.PartlyRestored 와 같다.
+        /// 재봉인에서 한 칸 올라 흐려짐이 된 정령의 안부인지 (사실 칸이 흐려짐이고 마지막 관리가 3일 안). NpcContextBuilder.PartlyRestored 와 같다.
         /// 방금 관리받았으므로 "몸이 흐려졌어"(나빠졌다)·"마지막 관리가 0일 전이었어"가 아니라 아직 덜 나았다고 말한다. run.py 의 partly_restored_ask 와 같다.
         /// </summary>
         public static bool PartlyRestoredAsk(ReactionRequest request)
