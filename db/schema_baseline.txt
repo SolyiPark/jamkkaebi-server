@@ -1,10 +1,11 @@
-# 운영 DB 에 이미 있는 표·컬럼 (2026-12-10 에 굳힘) — db/manual SQL 이 만들지 않은 것만 적었다.
-# SchemaMigrationGuardTest 가 본다: 엔티티의 컬럼은 여기 있거나 db/manual 의 한 SQL 파일에 표·컬럼 이름이 함께 나와야 한다.
+# 운영 DB 에 이미 있는 표·컬럼 (2026-12-10 에 굳힘) — db/manual SQL 이 만들지 않은 것만 적었다 (주석·채우기·MODIFY·인덱스로만 나오는 옛 컬럼 포함).
+# SchemaMigrationGuardTest 가 본다: 엔티티의 컬럼은 여기 있거나 db/manual SQL 의 만드는 문장(CREATE TABLE·ADD·RENAME COLUMN·CHANGE·jk_add_column_if_missing)이 만들어야 한다.
 # 이 목록에 새 컬럼을 더하지 않는다 — 새 표·컬럼은 db/manual/<날짜>_<이름>.sql 을 쓴다 (운영은 ddl-auto validate).
 auth_handoffs.code
 auth_handoffs.expires_at
 auth_handoffs.new_user
 auth_handoffs.used_at
+auth_handoffs.user_id
 auth_handoffs.verifier_hash
 blocks.blocked_id
 blocks.blocker_id
@@ -28,6 +29,7 @@ buildings.name
 buildings.real_story
 exhibition_snapshots.captured_at
 exhibition_snapshots.created_at
+exhibition_snapshots.payload
 exhibition_snapshots.updated_at
 exhibition_snapshots.user_id
 exhibition_visits.created_at
@@ -38,8 +40,10 @@ exhibition_visits.visit_date
 friend_recommendations.created_at
 friend_recommendations.id
 friend_recommendations.recommended_date
+friend_recommendations.recommended_user_id
 friend_recommendations.requested
 friend_recommendations.updated_at
+friend_recommendations.user_id
 friend_requests.created_at
 friend_requests.expires_at
 friend_requests.from_user_id
@@ -71,6 +75,7 @@ play_sessions.board_seed
 play_sessions.bonus_jeongseong_tiles
 play_sessions.created_at
 play_sessions.damage_final
+play_sessions.difficulty
 play_sessions.ended_at
 play_sessions.entry_route
 play_sessions.expires_at
@@ -103,6 +108,7 @@ relics.heritage_url
 relics.id
 relics.poetic_alias
 relics.real_name
+relics.real_story
 relics.report_url
 relics.seal_medium
 relics.spirit_default_name
@@ -124,6 +130,7 @@ user_relics.custom_name
 user_relics.id
 user_relics.is_displayed
 user_relics.is_hidden
+user_relics.last_purified_at
 user_relics.pos_x
 user_relics.pos_y
 user_relics.status
@@ -133,11 +140,13 @@ users.created_at
 users.email
 users.friend_code
 users.id
+users.jeongseong
 users.last_active_at
 users.nickname
 users.provider
 users.provider_user_id
 users.spirit_id
+users.streak_days
 users.updated_at
 visit_logs.created_at
 visit_logs.host_id
