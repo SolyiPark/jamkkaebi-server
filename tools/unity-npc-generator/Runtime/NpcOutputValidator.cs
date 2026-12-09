@@ -38,7 +38,8 @@ namespace Jamkkaebi.Npc
         NameCompare,    // 이름 짓기: 이름끼리 견줘 다른 이름을 깎아내렸다 ("원래 이름이 더 좋아서") (NpcNaming.NameMisuseIn)
         Narration,      // 이름 짓기: 제 기분을 설명문으로 말했다 ("설렘을 느낀다.") (NpcNaming.NarrationIn)
         NameMissing,    // 이름 짓기: 받은 이름(되돌림·부를 수 없는 이름이면 '이름'이라는 말)이 대사에 없다 ("정말 기뻐, 고마워!") — 무엇에 반응하는지 드러나지 않는다 (NpcNaming.MissingNameIn)
-        ThanksOnly      // 이름 짓기: 이름을 빼면 고맙다는 말뿐이다 ("몽실이, 고마워!", "이름 지어 줘서 고마워") — 관리 감사와 구분되지 않는다 (NpcNaming.ThanksOnlyIn)
+        ThanksOnly,     // 이름 짓기: 이름을 빼면 고맙다는 말뿐이다 ("몽실이, 고마워!", "이름 지어 줘서 고마워") — 관리 감사와 구분되지 않는다 (NpcNaming.ThanksOnlyIn)
+        EchoMissing     // 이름 짓기: 닮은 이름인데 닮은 것("까만 옻칠")을 말하지 않는다 ("사또라 불리고 싶어") — 출력 검사가 아니라 SLM 생성기가 본다 (NpcNaming.MissingThingIn, 2026-12-09)
     }
 
     /// <summary>모델 출력 한 건의 검사 결과.</summary>
@@ -450,7 +451,9 @@ namespace Jamkkaebi.Npc
 
         // 말투 다듬기 → 한 문장 줄이기 → 인사 끝·'오늘도'·자기 솜씨 고치기 (run.py 의 evaluate 앞부분과 같다)
         // keptSources: 남긴 문장마다 그 문장의 고치기 전 글 (OutputCheck.KeptSourcesBeforeSpeechFix)
-        private static string SpeechFixed(string line, string action, ReactionRequest request, Persona persona, bool noRecord, int noRecordVariant, out List<string> keptSources)
+        // thanksUsable·fitLimit: 관리 감사의 남길 문장 고르기(NpcLineChecks.KeepThanksSentences)에 준다 — 고른 문장이 출력 검사의 나머지를 통과하는지, 띄울 길이 제한
+        private static string SpeechFixed(string line, string action, ReactionRequest request, Persona persona, bool noRecord, int noRecordVariant,
+                Func<string, bool> thanksUsable, int fitLimit, out List<string> keptSources)
         {
             string source = line;
             // 닉네임이 든 이름(owner)의 반응: "네 이름이 들어 있어"의 '네'는 하려는 말 자체다 — 다듬기가 '네'를 호칭으로 바꿨다가 지워 "이름이 들어 있어서 더 좋아"가 됐다 (2026-11-30)
@@ -472,7 +475,13 @@ namespace Jamkkaebi.Npc
                 // 부탁 문장을 남길지는 모델이 고른 행동으로 본다 (정화 부탁 AsksCare 와 같은 판정)
                 bool asksCare = NpcActions.AsksCare(request, action);
                 // 이름 짓기: 고마움이 든 문장보다 이름을 지어 준 일에 반응한 문장을 남긴다 — 그 문장만 이름 검사(⑥)를 지난다 (CodeRabbit 리뷰)
-                string kept = NpcNaming.KeepReactingSentence(fixedLine, NpcLineChecks.KeepOneSentence(fixedLine, asksCare), request);
+                // 관리 감사는 두 문장까지 쓰는 행동이라, 길이에 들면 두 문장을 남기고 남긴 것이 최근 대사와 같으면 모델이 쓴 다른 문장으로 바꾼다 (KeepThanksSentences, 2026-12-09).
+                // 다듬은 글(finish)은 아래의 자기 솜씨·'네 ○○' 고치기를 거친 것 — 길이·검사를 띄울 글로 본다
+                string oneOrTwo = IsThanks(action)
+                        ? NpcLineChecks.KeepThanksSentences(fixedLine, fitLimit,
+                                text => NpcLineChecks.FixBareOwnThing(NpcLineChecks.FixCraftSpectator(text), persona.ownThings), thanksUsable, request.AddressName)
+                        : NpcLineChecks.KeepOneSentence(fixedLine, asksCare);
+                string kept = NpcNaming.KeepReactingSentence(fixedLine, oneOrTwo, request);
                 keptSources = SourcesOfKept(source, fixedLine, kept);
                 fixedLine = kept;
                 // 인사 끝을 먼저 고친다: "오늘도 무사히 왔구나"의 '무사히'를 지워야 '오늘도'가 와 있는 일 앞에 붙어 '오늘'로 고쳐진다 (2026-12-05). run.py 와 같은 차례
@@ -760,17 +769,25 @@ namespace Jamkkaebi.Npc
                 // 첫 낱말 앞에 붙은 글자를 뗀다 ("후훨씬" → "훨씬", 2026-12-04 시험 S33 #4)
                 string started = NpcLineChecks.FixStarterPrefix(line, PromptAssembler.Starter(request));
                 List<string> keptSource;
-                string fixedLine = SpeechFixed(started, action, request, persona, noRecord, 0, out keptSource);
-                // 기록 없는 '오랜만'을 바꿔 넣은 말 때문에 최근 대사와 같아졌으면 다른 말을 넣는다 (늘 "반가워"면 다른 인사들이 같은 대사로 모인다, 2026-11-18 22:16 시험)
-                // 견주는 것은 길이에 맞춰 줄인 뒤의 대사(마지막 반복 검사와 같은 글)이고, 인사에 지어낸 사정이 남는 말은 건너뛴다 (CodeRabbit 리뷰)
                 int fitLimit = FitLimitFor(request);
-                if (noRecord && NpcLineChecks.HasLongAbsenceWord(line) && request.RecentLines != null && request.RecentLines.Count > 0
+                // 관리 감사의 남길 문장: 아래 마지막 검사(내용·인사말뿐·첫 낱말뿐·대사 안 반복·최근 대사 반복)를 통과하는 것만 고른다 (ThanksPasses)
+                Func<string, bool> thanksUsable = finished => ThanksPasses(finished, rawLine, action, target, truncated, spoken, fitLimit, request, persona);
+                string fixedLine = SpeechFixed(started, action, request, persona, noRecord, 0, thanksUsable, fitLimit, out keptSource);
+                // '오랜만'을 바꿔 넣은 말 때문에 최근 대사와 같아졌으면 다른 말을 넣는다 (늘 "반가워"면 다른 인사들이 같은 대사로 모인다, 2026-11-18 22:16 시험).
+                // 기록 없는 장면의 인사말(NoRecordGreetings)과 꾸밈말 '오랜만에' 자리의 말(ThisWayWords — 방문 기록 장면도, 2026-12-09)을 같은 번호로 바꾼다.
+                // 견주는 것은 길이에 맞춰 줄인 뒤의 대사(마지막 반복 검사와 같은 글)이고, 인사에 지어낸 사정이 남는 말은 건너뛴다 (CodeRabbit 리뷰)
+                bool fixesAbsence = noRecord || request.FindFact(NpcFactKeys.VisitDays) != null;
+                if (fixesAbsence && NpcLineChecks.HasLongAbsenceWord(line) && request.RecentLines != null && request.RecentLines.Count > 0
                         && NpcLineChecks.FindSimilar(AsShown(FitShown(fixedLine, fitLimit, truncated, spoken) ?? fixedLine, rawLine, action, request, persona, fitLimit), request.RecentLines).HasValue)
                 {
-                    for (int variant = 1; variant < NpcLineChecks.NoRecordGreetings.Length; variant++)
+                    for (int variant = 1; variant < NpcLineChecks.AbsenceVariants; variant++)
                     {
                         List<string> otherKept;
-                        string other = SpeechFixed(started, action, request, persona, true, variant, out otherKept);
+                        string other = SpeechFixed(started, action, request, persona, noRecord, variant, thanksUsable, fitLimit, out otherKept);
+                        if (other == fixedLine)
+                        {
+                            continue; // 이 번호로도 같은 대사 (바꿔 넣을 '오랜만'이 그 말이 아니다)
+                        }
                         string otherFitted = string.IsNullOrEmpty(other) ? other : FitShown(other, fitLimit, truncated, spoken);
                         if (otherFitted == null)
                         {
@@ -918,6 +935,39 @@ namespace Jamkkaebi.Npc
                         action, target, fitted, line, truncated);
             }
             return new OutputCheck(OutputProblem.None, null, action, target, fitted, line, truncated);
+        }
+
+        private static bool IsThanks(string action)
+        {
+            return action == NpcActions.ThankCalm || action == NpcActions.ThankJoyful;
+        }
+
+        /// <summary>
+        /// 관리 감사에서 남길 문장 후보(finished — 다듬기를 마친 글)가 Inspect 의 마지막 검사를 통과하는지. 검사는 Inspect 의 차례 그대로다:
+        /// 길이 맞추기(FitShown) → 내용 검사(ContentCheck) → 인사말뿐(감사는 부르는 말을 붙이지 않아 걸린다) → 첫 낱말뿐 → 대사 안 반복 → 최근 대사 반복(FindRepeat).
+        /// 후보마다 같은 앞 검사(JSON·행동·대상·빈 대사·줄바꿈)는 고르는 일과 상관없어 보지 않는다. run.py 의 evaluate 가 keep_thanks_sentences 에 주는 thanks_usable 과 같다.
+        /// </summary>
+        private bool ThanksPasses(string finished, string rawLine, string action, string target, bool truncated, string spoken, int limit, ReactionRequest request, Persona persona)
+        {
+            string fitted = FitShown(finished, limit, truncated, spoken);
+            if (string.IsNullOrEmpty(fitted) || ContentCheck(fitted, rawLine, action, target, finished, truncated, request, persona) != null)
+            {
+                return false;
+            }
+            if (persona != null && Array.IndexOf(PlainCheckedActions, action) >= 0 && NpcLineChecks.Core(fitted).Length < MinGreetingCore)
+            {
+                return false;
+            }
+            string starter = persona != null ? PromptAssembler.Starter(request) : null;
+            if (starter != null && NpcLineChecks.Core(fitted) == NpcLineChecks.Core(starter))
+            {
+                return false;
+            }
+            if (persona != null && NpcLineChecks.InnerRepeat(fitted) != null)
+            {
+                return false;
+            }
+            return !PromptAssembler.FindRepeat(fitted, request.RecentLines).HasValue;
         }
 
         /// <summary>

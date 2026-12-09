@@ -4,8 +4,9 @@ rem Needs: the C# compiler bundled with Windows (.NET Framework 4.x) and Python 
 rem   PowerShell / cmd : .\verify.bat
 rem   Git Bash         : ./verify.bat
 rem Real model run (LM Studio server on): verify.bat --live [url] [model]
-rem Naming reaction scenarios only (LM Studio server on): verify.bat --live-name [url] [model] [--format] [--no-prefetch] [--react-only]
-rem   (url/model are optional and positional; the -- options may come in any order, e.g. verify.bat --live-name --react-only)
+rem Naming reaction scenarios only (LM Studio server on): verify.bat --live-name [url] [model] [--format] [--no-prefetch] [--react-only | --echo-only]
+rem   (url/model are optional and positional; the -- options may come in any order, e.g. verify.bat --live-name --react-only;
+rem    --react-only and --echo-only cannot be combined - exit code 2 with usage)
 rem Device test on PC (LM Studio, no checks): verify.bat --device [--repeat 4] [--gap 30] [--seed 0] [--fresh] ... (see DeviceRun.cs)
 setlocal
 cd /d "%~dp0"

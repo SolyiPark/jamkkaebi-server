@@ -318,7 +318,7 @@ public class PurificationService {
     /**
      * 관리 플레이 한 판 성공으로 오르는 선명도. 보통은 한 칸(재봉인 → 흐려짐 → 선명), 어려움·쉬움은 바로 선명이다.
      *
-     * <p>출발점은 <b>세션 시작 시점 계획의 선명도</b>다. 플레이 도중 7·14일 경계를 넘어 떨어졌어도 시작할 때의
+     * <p>출발점은 <b>세션 시작 시점 계획의 선명도</b>다. 플레이 도중 3·6일 경계를 넘어 떨어졌어도 시작할 때의
      * 선명도에서 한 칸 올린다(관대한 쪽). 세션 값만으로 정해지므로 같은 결과를 다시 보고해도 같은 값이 나온다.
      */
     private Clarity reachedClarity(PlaySession session, UserRelic userRelic, LocalDateTime now) {

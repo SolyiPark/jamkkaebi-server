@@ -95,7 +95,7 @@ class BuildingEffectTest extends CoreLoopApiTestSupport {
     }
 
     @Test
-    @DisplayName("Lv.3 건물은 선명 → 흐려짐을 8일로 늦추고, 다음 변화·재봉인 시각도 같은 규칙을 쓴다")
+    @DisplayName("Lv.3 건물은 선명 → 흐려짐을 4일로 늦추고, 다음 변화·재봉인 시각도 같은 규칙을 쓴다")
     void 레벨3_선명_유지() throws Exception {
         Player player = player("석공");
         giveBuilding(player, Era.GORYEO, 3);
@@ -104,12 +104,12 @@ class BuildingEffectTest extends CoreLoopApiTestSupport {
         giveCompleted(player, goryeo);
         giveCompleted(player, joseon);
 
-        clock.set(START.plusDays(7));
+        clock.set(START.plusDays(3));
         get(player, "/api/relics/{id}", goryeo)
                 .andExpect(jsonPath("$.data.clarity").value("CLEAR"))
-                .andExpect(jsonPath("$.data.clarityChangesAt").value("2026-09-20T10:00:00"))
-                .andExpect(jsonPath("$.data.resealAt").value("2026-09-27T10:00:00"));
-        // 다른 시대 유물은 7일에 흐려진다.
+                .andExpect(jsonPath("$.data.clarityChangesAt").value("2026-09-16T10:00:00"))
+                .andExpect(jsonPath("$.data.resealAt").value("2026-09-19T10:00:00"));
+        // 다른 시대 유물은 3일에 흐려진다.
         get(player, "/api/relics/{id}", joseon)
                 .andExpect(jsonPath("$.data.clarity").value("FADED"));
 
@@ -119,12 +119,12 @@ class BuildingEffectTest extends CoreLoopApiTestSupport {
                 .andExpect(jsonPath("$.data.spirits[?(@.relicId == %d)].clarity".formatted(joseon)).value("FADED"))
                 .andExpect(jsonPath("$.data.spirits[0].relicId").value(joseon));
 
-        clock.set(START.plusDays(8));
+        clock.set(START.plusDays(4));
         get(player, "/api/relics/{id}", goryeo)
                 .andExpect(jsonPath("$.data.clarity").value("FADED"))
-                .andExpect(jsonPath("$.data.clarityChangesAt").value("2026-09-27T10:00:00"));
+                .andExpect(jsonPath("$.data.clarityChangesAt").value("2026-09-19T10:00:00"));
 
-        clock.set(START.plusDays(15));
+        clock.set(START.plusDays(7));
         get(player, "/api/relics/{id}", goryeo)
                 .andExpect(jsonPath("$.data.clarity").value("RESEALED"));
     }

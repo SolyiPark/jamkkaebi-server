@@ -1,6 +1,6 @@
 {
-  "contentVersion": "lines-19",
-  "namePolicy": "like_name 은 주인이 지어 준 이름이 서버에 저장된 뒤의 반응이다(NpcNaming). 여기 대사에는 이름을 넣지 않는다 — 조사가 이름의 받침에 따라 달라지고, 부를 수 없는 이름에도 그대로 쓴다. 변형: first(처음 지어 줌)·rename(바꿈)·restore(원래 이름으로 되돌림 — 반가운 인사가 아니라 원래 이름도 좋다는 말), 그 이름에서 기뻐할 거리 owner(주인 닉네임이 들어 있음)·echo(내 것을 닮음)·rhythm(소리가 되풀이됨)·short(두 글자)·long(여섯 글자 이상)은 바뀐 꼴보다 먼저 쓴다. 어떤 이름이든 평가하거나 밀어내지 않고 기뻐한다.",
+  "contentVersion": "lines-20",
+  "namePolicy": "like_name 은 주인이 지어 준 이름이 서버에 저장된 뒤의 반응이다(NpcNaming). 여기 대사에는 이름을 넣지 않는다 — 조사가 이름의 받침에 따라 달라지고, 부를 수 없는 이름에도 그대로 쓴다. 변형: first(처음 지어 줌)·rename(바꿈)·restore(원래 이름으로 되돌림 — 반가운 인사가 아니라 원래 이름도 좋다는 말), 그 이름에서 기뻐할 거리 owner(주인 닉네임이 들어 있음)·echo(내 것을 닮음 — 대사에 {닮은것} 칸으로 그 이름이 닮은 것을 말한다, 2026-12-09)·rhythm(소리가 되풀이됨)·short(두 글자)·long(여섯 글자 이상)은 바뀐 꼴보다 먼저 쓴다. 어떤 이름이든 평가하거나 밀어내지 않고 기뻐한다.",
   "awakenPolicy": "thank_awaken 은 최초 정화를 마친 도깨비를 전시관에서 처음 탭했을 때의 감사다(입력 awaken, S-9). 처음 만난 사이라 관리 감사(thank_calm·thank_joyful)와 달리 지난 관리·오랜만·다시를 말하지 않는다. '깨어났'은 공통 금칙어(어색한 말 — 모델이 상황 문장 \"다시 깨어났지만\"을 옮긴 말)라 '눈을 떴'·'일어났'·'깼'으로 쓴다. 한 번뿐인 장면이라 모델을 부르지 않고 이 풀만 쓴다 — 페르소나 도깨비와 fallback 모두 3개 이상(Verify 가 검사).",
   "storyPolicy": "stories 는 실화를 담은 이야기 대사로(잠깨비 목적에 맞춰 고른 실화), npc-prompt-test/data/personas.json 의 stories 와 같은 순서다. 사실은 그대로 두고 말투만 입혔다. 돌려 가며 써서 다 들려줄 때까지 같은 이야기를 반복하지 않는다. fallback(페르소나가 아직 없는 도깨비)은 stories 없이 자료 문장(verified_story) 앞뒤에 storyPrefix·storyTail 을 붙인다.",
   "spirits": [
@@ -30,7 +30,7 @@
         { "actionId": "like_name", "variant": "rename", "lines": ["어흠, 새 이름도 아주 마음에 들어!", "장부의 이름을 고쳐 적을게. 고마워!", "새 이름으로 순찰 나가고 싶어. 고마워!"] },
         { "actionId": "like_name", "variant": "restore", "lines": ["어흠, 역시 원래 이름도 늠름하지!", "원래 이름도 내 마음에 쏙 들어. 고마워!", "어흠, 원래 이름으로 다시 순찰할게!"] },
         { "actionId": "like_name", "variant": "owner", "lines": ["어흠, 네 이름이 들어 있어서 더 든든해!", "우리 이름이 나란히 있네. 고마워!"] },
-        { "actionId": "like_name", "variant": "echo", "lines": ["어흠, 내 모습이랑 꼭 닮은 이름이야!", "딱 나다운 이름이야. 고마워!"] },
+        { "actionId": "like_name", "variant": "echo", "lines": ["어흠, 내 {닮은것}{것조사:을} 보고 지은 이름이구나!", "어흠, 내 {닮은것}{것조사:이랑} 꼭 닮은 이름이야!"] },
         { "actionId": "like_name", "variant": "rhythm", "lines": ["어흠, 입에 착 붙는 이름이야!", "부를 때마다 신나는 이름이야!"] },
         { "actionId": "like_name", "variant": "short", "lines": ["짧고 굵은 이름, 딱 내 취향이야!", "어흠, 부르기 쉬워서 좋아!"] },
         { "actionId": "like_name", "variant": "long", "lines": ["어흠, 길고 늠름한 이름이야!", "장부에 크게 적어 둘 이름이야. 고마워!"] }
@@ -62,7 +62,7 @@
         { "actionId": "like_name", "variant": "rename", "lines": ["호호, 새 이름도 참 곱네.", "어머, 새 이름이 포근해. 고마워.", "호호, 새 이름에 마음이 설레."] },
         { "actionId": "like_name", "variant": "restore", "lines": ["호호, 원래 이름도 참 정겨워.", "어머, 원래 이름도 참 고와. 고마워.", "호호, 다시 들으니 마음이 편해."] },
         { "actionId": "like_name", "variant": "owner", "lines": ["어머, 네 이름이 담겨 있어 더 소중해.", "호호, 우리가 이어진 것 같아. 고마워."] },
-        { "actionId": "like_name", "variant": "echo", "lines": ["호호, 나랑 꼭 닮은 이름이야.", "어머, 내 모습이 떠오르는 이름이야. 고마워."] },
+        { "actionId": "like_name", "variant": "echo", "lines": ["호호, 내 {닮은것}{것조사:을} 보고 떠올린 이름이구나?", "어머, 내 {닮은것}{것조사:이랑} 잘 어울리는 이름이야."] },
         { "actionId": "like_name", "variant": "rhythm", "lines": ["호호, 부를 때마다 노래 같아.", "어머, 소리가 참 귀여워. 고마워."] },
         { "actionId": "like_name", "variant": "short", "lines": ["호호, 짧아서 부르기 편하겠어.", "어머, 작고 고운 이름이야. 고마워."] },
         { "actionId": "like_name", "variant": "long", "lines": ["호호, 길고 우아한 이름이야.", "어머, 천천히 불러 보고 싶은 이름이야."] }
@@ -94,7 +94,7 @@
         { "actionId": "like_name", "variant": "rename", "lines": ["새 이름도 마음에 들어. 고마워.", "새 이름에 날개가 살랑거려.", "조금 쑥스럽지만… 새 이름 좋아."] },
         { "actionId": "like_name", "variant": "restore", "lines": ["익숙한 이름이라 마음이 놓여.", "원래 이름도 소중해. 고마워.", "원래 이름도 정갈해서 좋아."] },
         { "actionId": "like_name", "variant": "owner", "lines": ["네 이름이 담겨 있어서 마음이 따뜻해.", "우리 이름이 이어진 것 같아. 고마워."] },
-        { "actionId": "like_name", "variant": "echo", "lines": ["나랑 꼭 닮은 이름이라 설레.", "내 모습이 담긴 이름 같아. 고마워."] },
+        { "actionId": "like_name", "variant": "echo", "lines": ["저기, 내 {닮은것}{것조사:을} 보고 지어 준 거야?", "내 {닮은것}{것조사:이랑} 닮은 이름이라 설레."] },
         { "actionId": "like_name", "variant": "rhythm", "lines": ["부를 때마다 구름처럼 가벼워.", "소리가 참 예뻐. 고마워."] },
         { "actionId": "like_name", "variant": "short", "lines": ["짧고 정갈한 이름이라 좋아.", "부르기 편해서 마음에 들어."] },
         { "actionId": "like_name", "variant": "long", "lines": ["길고 우아한 이름이야. 고마워.", "천천히 불러 보고 싶은 이름이야."] }
@@ -126,7 +126,7 @@
         { "actionId": "like_name", "variant": "rename", "lines": ["…새 이름도 꽤 좋네.", "…새 이름, 마음에 들어.", "…고마워. 자주 불러 줘."] },
         { "actionId": "like_name", "variant": "restore", "lines": ["…역시 익숙한 게 좋아.", "…원래 이름도 꽤 마음에 들어.", "…원래 이름도 좋아. 고마워."] },
         { "actionId": "like_name", "variant": "owner", "lines": ["…네 이름이 들어 있네. 고마워.", "…너랑 이어진 것 같아. 좋아."] },
-        { "actionId": "like_name", "variant": "echo", "lines": ["…나랑 닮은 이름이네. 고마워.", "…딱 나다운 이름이야."] },
+        { "actionId": "like_name", "variant": "echo", "lines": ["…내 {닮은것}{것조사:을} 보고 지었구나.", "…흠, 내 {닮은것}{것조사:이랑} 어울리는 이름이네."] },
         { "actionId": "like_name", "variant": "rhythm", "lines": ["…소리가 예쁘네. 고마워.", "…부르기 좋은 이름이야."] },
         { "actionId": "like_name", "variant": "short", "lines": ["…짧아서 마음에 들어.", "…부르기 편하겠네. 고마워."] },
         { "actionId": "like_name", "variant": "long", "lines": ["…길지만 근사한 이름이야.", "…반짝이는 이름이네. 고마워."] }
@@ -158,7 +158,7 @@
         { "actionId": "like_name", "variant": "rename", "lines": ["히힛, 새 이름 최고야!", "앗, 새 이름이다! 고마워!", "킁킁, 새 이름도 마음에 쏙 들어!"] },
         { "actionId": "like_name", "variant": "restore", "lines": ["히힛, 익숙한 이름이 좋아!", "앗, 다시 그 이름이다! 고마워!", "킁킁, 역시 이 이름이 편해!"] },
         { "actionId": "like_name", "variant": "owner", "lines": ["히힛, 너의 이름이 들어 있어! 좋아!", "앗, 우리 이름이 붙어 있어! 고마워!"] },
-        { "actionId": "like_name", "variant": "echo", "lines": ["히힛, 나랑 꼭 닮은 이름이야!", "킁킁, 딱 내 이름이야! 고마워!"] },
+        { "actionId": "like_name", "variant": "echo", "lines": ["히힛, 내 {닮은것}{것조사:을} 보고 지었지?", "킁킁, 내 {닮은것}{것조사:이랑} 꼭 닮은 이름이야!"] },
         { "actionId": "like_name", "variant": "rhythm", "lines": ["히힛, 부를 때마다 통통 튀어!", "앗, 노래 같은 이름이야! 신나!"] },
         { "actionId": "like_name", "variant": "short", "lines": ["히힛, 짧아서 부르기 쉬워!", "앗, 금방 외웠어! 고마워!"] },
         { "actionId": "like_name", "variant": "long", "lines": ["히힛, 길고 멋진 이름이야!", "킁킁, 다 외워 볼게! 고마워!"] }
@@ -190,7 +190,7 @@
         { "actionId": "like_name", "variant": "rename", "lines": ["아이고, 새 이름도 참 곱다.", "새 이름이 포근해. 고마워.", "새 이름에 마음이 따뜻해져."] },
         { "actionId": "like_name", "variant": "restore", "lines": ["원래 이름도 참 정겨워.", "아이고, 원래 이름도 좋지. 고마워.", "익숙한 이름이 편안해."] },
         { "actionId": "like_name", "variant": "owner", "lines": ["아이고, 네 이름이 담겨 있네. 소중해.", "우리가 이어진 것 같아. 고마워."] },
-        { "actionId": "like_name", "variant": "echo", "lines": ["나랑 꼭 닮은 이름이야. 고마워.", "아이고, 내 모습이 떠오르는 이름이네."] },
+        { "actionId": "like_name", "variant": "echo", "lines": ["아이고, 내 {닮은것}{것조사:이} 마음에 들었구나!", "아이고, 내 {닮은것}{것조사:이랑} 닮은 이름이네."] },
         { "actionId": "like_name", "variant": "rhythm", "lines": ["부를 때마다 노래 같아.", "아이고, 소리가 참 귀엽다."] },
         { "actionId": "like_name", "variant": "short", "lines": ["짧아서 부르기 편하겠어.", "아이고, 작고 고운 이름이야."] },
         { "actionId": "like_name", "variant": "long", "lines": ["길고 근사한 이름이야. 고마워.", "길어도 한 코씩 외워 볼게."] }
@@ -222,7 +222,7 @@
         { "actionId": "like_name", "variant": "rename", "lines": ["야호, 새 이름 멋지다!", "새 이름 마음에 쏙 들어! 고마워!", "새 이름으로 놀이터 대장 할래!"] },
         { "actionId": "like_name", "variant": "restore", "lines": ["원래 이름도 좋아!", "야호, 익숙한 이름이다! 고마워!", "그 이름 부르면 바로 달려갈게!"] },
         { "actionId": "like_name", "variant": "owner", "lines": ["네 이름이 들어 있네! 우리 짝꿍이다!", "우리 이름이 붙어 있어! 고마워!"] },
-        { "actionId": "like_name", "variant": "echo", "lines": ["나랑 꼭 닮은 이름이야!", "딱 내 이름이다! 고마워!"] },
+        { "actionId": "like_name", "variant": "echo", "lines": ["야호, 내 {닮은것}{것조사:을} 보고 지었구나!", "야호, 내 {닮은것}{것조사:이랑} 꼭 닮은 이름이야!"] },
         { "actionId": "like_name", "variant": "rhythm", "lines": ["부를 때마다 통통 신나!", "노래 같은 이름이야! 야호!"] },
         { "actionId": "like_name", "variant": "short", "lines": ["짧아서 크게 부르기 좋아!", "금방 외웠어! 고마워!"] },
         { "actionId": "like_name", "variant": "long", "lines": ["길어서 더 멋있어!", "다 외워 볼게! 고마워!"] }
@@ -254,7 +254,7 @@
         { "actionId": "like_name", "variant": "rename", "lines": ["끼끼, 새 이름 좋다!", "새 이름이네? 고마워!", "새 이름 마음에 쏙 들어!"] },
         { "actionId": "like_name", "variant": "restore", "lines": ["끼끼, 원래 이름도 좋아!", "그 이름 들으니 기분 좋아. 고마워!", "역시 익숙한 이름이 편해!"] },
         { "actionId": "like_name", "variant": "owner", "lines": ["끼끼, 네 이름이 숨어 있네!", "우리 이름이 붙어 있어! 고마워!"] },
-        { "actionId": "like_name", "variant": "echo", "lines": ["끼끼, 나랑 꼭 닮은 이름이야!", "딱 내 이름이네! 고마워!"] },
+        { "actionId": "like_name", "variant": "echo", "lines": ["끼끼, 내 {닮은것}{것조사:을} 보고 지었지?", "끼끼, 내 {닮은것}{것조사:이랑} 닮은 이름이네!"] },
         { "actionId": "like_name", "variant": "rhythm", "lines": ["부를 때마다 통통 튀어!", "끼끼, 노래 같은 이름이야!"] },
         { "actionId": "like_name", "variant": "short", "lines": ["짧아서 부르기 쉬워!", "끼끼, 금방 외웠어!"] },
         { "actionId": "like_name", "variant": "long", "lines": ["길어서 더 재밌는 이름이야!", "끼끼, 다 외워 볼게! 고마워!"] }
@@ -286,7 +286,7 @@
         { "actionId": "like_name", "variant": "rename", "lines": ["새 이름도 곱네. 고마워.", "후훗, 새 이름이 마음에 들어.", "새 이름, 소중히 간직할게."] },
         { "actionId": "like_name", "variant": "restore", "lines": ["원래 이름도 고와.", "후훗, 원래 이름도 좋아. 고마워.", "익숙한 이름이 편안해."] },
         { "actionId": "like_name", "variant": "owner", "lines": ["후훗, 네 이름이 담겨 있네.", "우리가 이어진 이름이야. 고마워."] },
-        { "actionId": "like_name", "variant": "echo", "lines": ["나랑 꼭 닮은 고운 이름이야.", "후훗, 내 모습이 떠오르는 이름이네."] },
+        { "actionId": "like_name", "variant": "echo", "lines": ["후훗, 내 {닮은것}{것조사:이} 마음에 들었구나?", "후훗, 내 {닮은것}{것조사:이랑} 잘 어울리는 이름이야."] },
         { "actionId": "like_name", "variant": "rhythm", "lines": ["부를 때마다 노래 같아.", "후훗, 소리가 참 곱다."] },
         { "actionId": "like_name", "variant": "short", "lines": ["짧고 단정한 이름이야.", "후훗, 부르기 편하겠어."] },
         { "actionId": "like_name", "variant": "long", "lines": ["길고 우아한 이름이야. 고마워.", "후훗, 천천히 불러 볼게."] }

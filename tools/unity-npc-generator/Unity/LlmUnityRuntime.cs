@@ -139,11 +139,13 @@ namespace Jamkkaebi.Npc
             }
 
             public async Task<string> ChatOnceAsync(string system, string user, string grammar, int maxTokens, LlmUnityOptions options,
-                                                    Action onFirstToken)
+                                                    bool background, Action onFirstToken)
             {
                 agent.systemPrompt = system;
                 agent.grammar = string.IsNullOrEmpty(grammar) ? "" : grammar; // 빈 문자열 = 형식 제약 없음
-                agent.temperature = options.Temperature;
+                // 미리 만들기(background)는 더 높은 온도·min_p 로 (LlmUnityOptions.BackgroundTemperature). LLMUnity 는 생성마다 이 값들을 모두 보낸다(SetCompletionParameters)
+                agent.temperature = options.TemperatureFor(background);
+                agent.minP = options.MinPFor(background);
                 agent.numPredict = maxTokens;
                 agent.seed = options.SeedForCall(); // 생성마다 새 seed — 0 은 '무작위'가 아니라 늘 같은 seed 라 같은 프롬프트에 같은 대사가 나온다
                 // 대화 기록을 남기지 않는다. 지난 요청의 대사가 다음 프롬프트에 섞이면 안 된다 (기억은 프롬프트의 요약으로 준다)

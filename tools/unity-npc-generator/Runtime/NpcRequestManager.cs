@@ -260,6 +260,7 @@ namespace Jamkkaebi.Npc
             SlmEnabled = slm != null;
             SlmTimeout = TimeSpan.FromSeconds(3);
             ThinkingLine = "음...";
+            ForgetOnFailure = true;
             RecentLineCount = 5; // 2026-11-26: 10 → 5. 15자 인사를 같은 도깨비가 거듭하면 10개와 겹치지 않을 말이 모자라 반복 실패가 가장 많았다 (ver8 기기 시험 57건 중 20건)
             Cache = new NpcLineCache();
             UsePrefetched = true;
@@ -789,6 +790,49 @@ namespace Jamkkaebi.Npc
         public string ThinkingLine { get; set; }
 
         /// <summary>
+        /// 그 자리 생성이 실패했을 때(출력 검사에 걸림·시간 초과·모델 오류 — 모델을 부른 뒤의 실패) 기본 대사 대신 <see cref="ForgotLines"/> 중 하나를 띄운다 (기본 true, 2026-12-09).
+        /// 행동·대상은 기본 대사가 고른 것 그대로다. 정화 부탁 장면(흐려짐·재봉인 안부 — 결과의 AsksCare)은 부탁이 빠지지 않게 기본 대사 그대로 띄운다.
+        /// 모델을 부르지 않은 경우(SLM 꺼짐·모델 미준비·느린 기기에서 건너뜀·같은 상황을 기다리다 시간 초과·페르소나 없음)도 기본 대사 그대로다.
+        /// false 면 예전처럼 늘 기본 대사.
+        /// </summary>
+        public bool ForgetOnFailure { get; set; }
+
+        /// <summary>그 자리 생성이 실패했을 때 띄우는 말 (<see cref="ForgetOnFailure"/>). 최근 대사에 없는 것을 차례로 고른다.</summary>
+        public static readonly string[] ForgotLines =
+        {
+            "하려던 말이 있었는데 까먹어버렸어...",
+            "하려던 말이 있었는데 까먹어버렸어ㅠ",
+            "하려던 말이 있었는데 까먹어버렸어ㅜㅜ"
+        };
+
+        /// <summary>까먹은 말을 띄운 응답의 Note 끝 (NpcResponse.Note — "SLM 실패 … → " 뒤).</summary>
+        public const string ForgotNote = "까먹은 말";
+
+        private int forgotTurn;
+
+        // 까먹은 말 하나 (이 관리자가 띄운 차례로 돈다, ForgotLineAt)
+        private string PickForgotLine(IEnumerable<string> recent)
+        {
+            return ForgotLineAt(Interlocked.Increment(ref forgotTurn) - 1, recent);
+        }
+
+        /// <summary>turn 번째(0부터) 까먹은 말: turn 번째 끝부터 돌며 최근 대사(recent)에 없는 것, 모두 있으면 turn 번째 것. run.py 의 forgot_line_at 과 같다.</summary>
+        public static string ForgotLineAt(int turn, IEnumerable<string> recent)
+        {
+            int start = (turn & int.MaxValue) % ForgotLines.Length;
+            var shown = recent != null ? new List<string>(recent) : new List<string>();
+            for (int k = 0; k < ForgotLines.Length; k++)
+            {
+                string line = ForgotLines[(start + k) % ForgotLines.Length];
+                if (!shown.Contains(line))
+                {
+                    return line;
+                }
+            }
+            return ForgotLines[start];
+        }
+
+        /// <summary>
         /// 반응을 만든다. 예외를 던지지 않고(요청이 null 일 때만 ArgumentNullException) 늘 NpcResponse 를 돌려준다.
         /// ct 는 부르는 쪽의 취소(화면 종료 등)다 — 취소되면 기본 대사로 대신하지 않고 버린다.
         /// </summary>
@@ -862,6 +906,7 @@ namespace Jamkkaebi.Npc
             Interlocked.Increment(ref activeRequests);
             Session session = Begin(request.RelicId, ct);
             bool usedModel = false; // 모델을 쓰려 한 요청인지 (MarkPlayerActivity)
+            bool generationFailed = false; // 그 자리에서 모델을 불렀는데 쓸 대사가 없었는지(검사에 걸림·시간 초과·오류) — ForgetOnFailure
             try
             {
                 if (session.Token.IsCancellationRequested)
@@ -957,6 +1002,7 @@ namespace Jamkkaebi.Npc
                         Refill(request, true);
                         return NpcResponse.Show(request, slmAttempt, slmAttempt, slmAttempt.Note != null ? "SLM (" + slmAttempt.Note + ")" : "SLM");
                     }
+                    generationFailed = session.TimedOut || slmAttempt.FailReason == FailReason.InvalidOutput || slmAttempt.FailReason == FailReason.Error;
                     fallbackNote = session.TimedOut
                             ? "SLM 시간 초과(" + (int)SlmTimeout.TotalMilliseconds + "ms"
                               + (waitedBefore >= SameSituationNoteThreshold ? ", 같은 상황을 기다린 " + (int)waitedBefore.TotalMilliseconds + "ms 포함" : "") + ") → 기본 대사"
@@ -979,6 +1025,17 @@ namespace Jamkkaebi.Npc
                 {
                     return NpcResponse.Discard(slmAttempt, session.CancelNote());
                 }
+                // 닮은 이름은 닮은 것을 넣은 기본 대사가 까먹은 말보다 낫다 (2026-12-09 세 번째) — "야호, 내 개구리 모자랑 꼭 닮은 이름이야!"는 그 이름에 대한 반응이다
+                bool echoDefault = NpcNaming.EchoThingOf(request) != null && fallback.IsSuccess && NpcNaming.SaysEchoThing(fallback.Line, request);
+                if (fallback.IsSuccess && fallback.RequestId == request.RequestId && generationFailed && ForgetOnFailure && !fallback.WithCareAsk(request).AsksCare && !echoDefault)
+                {
+                    // 그 자리 생성이 실패했다 — 다시 만들지 않고(SlmReactionGenerator.MaxAttempts 1) 까먹은 말을 띄운다. 행동·대상은 기본 대사가 고른 것
+                    string forgot = PickForgotLine(request.RecentLines);
+                    ReactionResult forgotten = ReactionResult.Success(fallback.RequestId, fallback.ActionId, fallback.TargetId, forgot, ReactionSource.Rule);
+                    Remember(request, forgot);
+                    Refill(request, true);
+                    return NpcResponse.Show(request, forgotten, slmAttempt, ForgotNoteOf(fallbackNote));
+                }
                 if (fallback.IsSuccess && fallback.RequestId == request.RequestId)
                 {
                     Remember(request, fallback.Line);
@@ -994,6 +1051,15 @@ namespace Jamkkaebi.Npc
                 MarkPlayerActivity(usedModel);
                 Interlocked.Decrement(ref activeRequests);
             }
+        }
+
+        // 그 자리 생성 실패의 메모 끝("→ 기본 대사")을 까먹은 말로 바꾼다
+        private static string ForgotNoteOf(string fallbackNote)
+        {
+            const string tail = "→ 기본 대사";
+            return fallbackNote != null && fallbackNote.EndsWith(tail, StringComparison.Ordinal)
+                    ? fallbackNote.Substring(0, fallbackNote.Length - tail.Length) + "→ " + ForgotNote
+                    : (fallbackNote ?? "SLM 실패") + " → " + ForgotNote;
         }
 
         // 그 자리 생성 한 번의 시간을 남긴다 (LiveTooSlow). 모델이 답을 냈으면(통과·검사 실패) 걸린 시간, 시간을 넘겼으면 — 받은 시간이 SlmTimeout 의
@@ -1286,7 +1352,7 @@ namespace Jamkkaebi.Npc
         /// template 은 요청과 같은 모양이어야 한다 (NpcContextBuilder.PrefetchRequests 가 만든다: 탭 인사·안부·관리 감사·손님 관람).
         /// 한가할 때(진행 중인 요청·미리 읽기가 없고, 마지막 것이 끝난 지 PrefetchIdleDelay 가 지났을 때)만 새로 만들기 시작하고, 모델을 쓰는 요청이나 미리 읽기가 오면
         /// 멈췄다가 다시 한가해지면 이어 만든다. 만든 대사는 서로, 그리고 이미 띄운 최근 대사와
-        /// 90% 이상 겹치지 않아야 보관한다(NpcLineChecks.Similar). SLM 을 쓰지 않거나 이야기·끌려갈 때처럼 모델을 안 쓰는 요청이면 아무것도 하지 않는다.
+        /// 90% 이상 겹치지 않아야 하고, 보관한 대사끼리는 뼈대도 80% 이상 겹치지 않아야 보관한다(NpcLineCache.TooClose). SLM 을 쓰지 않거나 이야기·끌려갈 때처럼 모델을 안 쓰는 요청이면 아무것도 하지 않는다.
         /// </summary>
         public void Prefetch(ReactionRequest template, int count)
         {
@@ -1880,7 +1946,7 @@ namespace Jamkkaebi.Npc
                         }
                         if (!result.IsSuccess || !(job.IsTemplate ? Cache.AddTemplate(CacheVariants(variant, variants), result, MaxLineLength(variant)) : Cache.Add(variant, result, RecentFor(variant))))
                         {
-                            // 검사에 걸렸거나 보관한 대사·최근 대사와 90% 이상 겹침 → 다음 곁들일 거리·첫 낱말로 다시
+                            // 검사에 걸렸거나 보관한 대사와 너무 가까움(NpcLineCache.TooClose: 90% 또는 뼈대 80%)·꽉 찬 칸에 넣을 자리 없음 → 다음 곁들일 거리·첫 낱말로 다시
                             job.Failures++;
                         }
                         else
@@ -2487,6 +2553,20 @@ namespace Jamkkaebi.Npc
         private async Task<ReactionResult> RunSlm(ReactionRequest request, Session session, TimeSpan timeout)
         {
             request.RequestId = NewId();
+            // 생성기가 닮은 이름의 다시 만들기를 이 남은 시간 안에서 한다 (ReactionRequest.TimeBudget — 생성기는 시작할 때 읽는다). 끝나면 지운다
+            request.TimeBudget = timeout;
+            try
+            {
+                return await RunSlmWithin(request, session, timeout).ConfigureAwait(false);
+            }
+            finally
+            {
+                request.TimeBudget = null;
+            }
+        }
+
+        private async Task<ReactionResult> RunSlmWithin(ReactionRequest request, Session session, TimeSpan timeout)
+        {
             using (var slmCts = CancellationTokenSource.CreateLinkedTokenSource(session.Token))
             using (var delayCts = CancellationTokenSource.CreateLinkedTokenSource(session.Token))
             {

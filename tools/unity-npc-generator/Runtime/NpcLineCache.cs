@@ -9,7 +9,10 @@ namespace Jamkkaebi.Npc
     /// 미리 만들어 둔 대사 보관함. 기기에서 SLM 은 한 번 만드는 데 몇 초가 걸려서, 요청이 오기 전에 한가할 때 대사를 백그라운드로 만들어 두고
     /// 요청이 오면 바로 꺼내 쓴다 (NpcRequestManager.Prefetch). 같은 상황(도깨비·선택지·상황 문장·사실·기억·호칭)에서 만든 대사만 꺼내 쓴다.
     ///
-    /// <para>중복: 보관함의 대사끼리, 그리고 이미 띄운 최근 대사와 <b>90% 이상 겹치면</b>(PromptAssembler.SimilarLine — 출력 검사와 같은 기준) 넣지도 꺼내지도 않는다.
+    /// <para>중복: 이미 띄운 최근 대사와 <b>90% 이상 겹치면</b>(PromptAssembler.SimilarLine — 출력 검사와 같은 기준) 꺼내지 않는다.
+    /// 보관함의 대사끼리는 그 기준에 더해 <b>뼈대가 80% 이상 겹쳐도</b>(첫 낱말·꾸밈말·칸을 뺀 글, SkeletonOverlap — TooClose) 넣지 않고,
+    /// 꺼낼 때는 최근 대사와 뼈대가 덜 겹치는 대사부터, 꽉 찼을 때는 다른 대사와 뼈대가 가장 많이 겹치는 대사부터 비운다 (2026-12-09, 보관함 다양성 — 아래 TooClose).
+    /// 그 자리 생성의 반복 기준(90%)은 그대로다 — 더 엄하게 하면 다시 만들기(기기에서 생성 한 번 더)가 늘어, 엄한 기준은 한가할 때 만드는 보관함에만 둔다.
     /// 흐려진 안부 대사는 코드가 붙인 앞 문장까지 포함한 전체 대사로 본다 (앞 문장이 같다는 것만으로 '시작이 같음'으로 버리지 않는다).
     /// 상황마다 MaxPerKey 개까지, 오래된 것(MaxAge)은 버린다 — 시간대가 바뀌었는데 "좋은 아침"이 나가지 않게.</para>
     ///
@@ -203,7 +206,7 @@ namespace Jamkkaebi.Npc
         /// 방문 횟수(상황 문장의 "7번"·사실 visit_count_30d·visit_days), 마지막 관리 날 수(사실 last_care_days_ago — 대사에서는 {날수} 칸). 그래서 서버 값을 모르는 채로
         /// 미리 만든 대사를, 서버 값이 온 뒤의 요청이 같은 열쇠로 찾는다. 이번 정화 때 다음 정화의 날 수를 몰라도 다음 정화가 같은 열쇠로 찾는다.
         /// 선명도·관리 결과(선명→선명/흐려짐→선명/재봉인→흐려짐 등)·기억처럼 어떤 말을 할지 정하는 사실은 그대로 넣는다 — 상태마다 열쇠가 하나씩이다.
-        /// 한 칸 올라 흐려짐이 된 정령(마지막 정화가 7일 안)은 상황 문장이 달라("아직 흐리다"·"다시 맑아졌다") 오래 흐려진 정령과 열쇠가 다르다.
+        /// 한 칸 올라 흐려짐이 된 정령(마지막 정화가 3일 안)은 상황 문장이 달라("아직 흐리다"·"다시 맑아졌다") 오래 흐려진 정령과 열쇠가 다르다.
         /// </summary>
         public static string TemplateKeyOf(ReactionRequest request)
         {
@@ -252,7 +255,7 @@ namespace Jamkkaebi.Npc
 
         /// <summary>
         /// 서버 값을 모르는 채로(또는 견본 값으로) 만든 대사를 칸 있는 대사로 바꿔 넣는다. 요청 자신의 값(시간대·호칭·방문 횟수)이 견본이다.
-        /// 칸으로 만들 수 없는 대사(며칠 전·"아침 일찍" 등, NpcLineSlots 참고)·꽉 찬 보관함·이미 있는 대사와 90% 이상 겹치는 대사는 넣지 않고 false.
+        /// 칸으로 만들 수 없는 대사(며칠 전·"아침 일찍" 등, NpcLineSlots 참고)·꽉 찬 보관함(비울 대사가 없을 때)·이미 있는 대사와 너무 가까운 대사(TooClose: 90% 또는 뼈대 80%)는 넣지 않고 false.
         /// </summary>
         public bool AddTemplate(ReactionRequest request, ReactionResult result)
         {
@@ -288,11 +291,159 @@ namespace Jamkkaebi.Npc
         }
 
         /// <summary>
+        /// 보관함의 대사끼리 같은 대사로 보는 뼈대 겹침(SkeletonOverlap). 2026-12-08 시험의 보관 파일(같은 열쇠의 대사 쌍 가운데 90% 기준을 지난 819쌍)에서
+        /// 0.8 이상은 45쌍이었고 "관리해줘서 정말 고마워." / "관리해 줘서 고마워."·"안녕, 오늘 처음 방문해줘서 반가워!" / "오늘 처음 방문해줘서 정말 반가워!"처럼
+        /// 첫 낱말·꾸밈말만 다른 대사였다.
+        /// </summary>
+        public const double SkeletonCloseness = 0.8;
+
+        /// <summary>
+        /// 두 대사의 뼈대 겹침. 흐려진 안부처럼 코드가 붙인 앞 문장의 꼴이 같으면 부탁 부분끼리 견준다 — 반복 기준(PromptAssembler.SimilarLine)과 같은 까닭이다:
+        /// 앞 문장은 코드가 쓴 같은 글이라 전체로 견주면 부탁이 달라도 같은 대사가 되어, 그 상황의 보관함이 차지 않았다.
+        /// </summary>
+        public static double SkeletonOverlap(string line, string other)
+        {
+            return SkeletonText.Of(line).Overlap(SkeletonText.Of(other));
+        }
+
+        // 한 대사의 뼈대를 한 번만 만들어 두는 것 — 꺼낼 차례(TakeOrder)·비울 대사(MostRedundant)는 같은 대사를 여러 대사와 견주므로, 짝마다 정규식·낱말 나누기를 다시 하지 않는다.
+        // 겹침은 SkeletonOverlap(line, other) 그대로다: 흐려진 안부의 앞 문장 꼴이 같으면 부탁 부분의 뼈대끼리, 아니면 전체 뼈대끼리
+        private sealed class SkeletonText
+        {
+            private string shape;
+            private string rest;
+            private string full;
+
+            public static SkeletonText Of(string line)
+            {
+                var text = new SkeletonText();
+                string after;
+                text.shape = PromptAssembler.AskPrefixShape(line, out after);
+                text.rest = text.shape != null ? NpcLineChecks.Skeleton(after) : null;
+                text.full = NpcLineChecks.Skeleton(line);
+                return text;
+            }
+
+            public double Overlap(SkeletonText other)
+            {
+                return shape != null && shape == other.shape ? NpcLineChecks.SkeletonsOverlap(rest, other.rest) : NpcLineChecks.SkeletonsOverlap(full, other.full);
+            }
+        }
+
+        /// <summary>
+        /// 보관함에 넣을 때 이미 있는 대사와 같은 대사로 보는지: 출력 검사의 반복 기준(PromptAssembler.SimilarLine, 90%) 또는 뼈대 겹침 SkeletonCloseness 이상.
+        /// 넣기(Add·AddTemplate)가 이것 하나를 쓴다. 파일에서 읽기(ImportTemplates)는 반복 기준만 본다(그 설명).
+        /// </summary>
+        public static bool TooClose(string line, string other)
+        {
+            return PromptAssembler.SimilarLine(line, other) != null || SkeletonOverlap(line, other) >= SkeletonCloseness;
+        }
+
+        // line 과 live 의 다른 대사(skip 번째는 빼고) 사이의 가장 큰 뼈대 겹침 — 꽉 찬 칸에서 비울 대사를 고를 때 쓴다
+        private static double Redundancy(string line, List<Entry> live, int skip)
+        {
+            return Redundancy(SkeletonText.Of(line), Skeletons(live), skip);
+        }
+
+        private static double Redundancy(SkeletonText line, List<SkeletonText> live, int skip)
+        {
+            double most = 0;
+            for (int j = 0; j < live.Count; j++)
+            {
+                if (j != skip)
+                {
+                    most = Math.Max(most, line.Overlap(live[j]));
+                }
+            }
+            return most;
+        }
+
+        private static List<SkeletonText> Skeletons(List<Entry> live)
+        {
+            var list = new List<SkeletonText>(live.Count);
+            foreach (Entry entry in live)
+            {
+                list.Add(SkeletonText.Of(entry.Result.Line));
+            }
+            return list;
+        }
+
+        // 비울 대사: candidates 가운데 다른 대사와 뼈대가 가장 많이 겹치는 것 (같으면 먼저 넣은 것). 없으면 -1
+        private static int MostRedundant(List<Entry> live, List<int> candidates)
+        {
+            List<SkeletonText> skeletons = Skeletons(live);
+            int worst = -1;
+            double worstOverlap = -1;
+            foreach (int i in candidates)
+            {
+                double overlap = Redundancy(skeletons[i], skeletons, i);
+                if (overlap > worstOverlap)
+                {
+                    worst = i;
+                    worstOverlap = overlap;
+                }
+            }
+            return worst;
+        }
+
+        // 꺼낼 차례: 최근 대사(recent)와 뼈대가 덜 겹치는 대사부터, 같으면 넣은 차례대로 (최근 대사가 없으면 넣은 차례 그대로 — 예전과 같다).
+        // 보관한 글(칸이 든 견본)로 견준다 — 뼈대는 칸을 지우므로 채운 대사와 같은 말끼리 견준다
+        private static List<Entry> TakeOrder(List<Entry> live, List<string> recent)
+        {
+            if (recent.Count == 0)
+            {
+                return new List<Entry>(live); // 견줄 것이 없으면 넣은 차례 그대로 — 뼈대를 만들지 않는다
+            }
+            var shownSkeletons = new List<SkeletonText>(recent.Count);
+            foreach (string shown in recent)
+            {
+                shownSkeletons.Add(SkeletonText.Of(shown));
+            }
+            var order = new List<KeyValuePair<double, int>>(live.Count);
+            for (int i = 0; i < live.Count; i++)
+            {
+                SkeletonText entry = SkeletonText.Of(live[i].Result.Line);
+                double overlap = 0;
+                foreach (SkeletonText shown in shownSkeletons)
+                {
+                    overlap = Math.Max(overlap, entry.Overlap(shown));
+                }
+                order.Add(new KeyValuePair<double, int>(overlap, i));
+            }
+            order.Sort((x, y) => x.Key != y.Key ? x.Key.CompareTo(y.Key) : x.Value.CompareTo(y.Value));
+            var entriesInOrder = new List<Entry>(live.Count);
+            foreach (KeyValuePair<double, int> item in order)
+            {
+                entriesInOrder.Add(live[item.Value]);
+            }
+            return entriesInOrder;
+        }
+
+        private static List<string> RecentList(IEnumerable<string> recent)
+        {
+            var list = new List<string>();
+            if (recent != null)
+            {
+                foreach (string line in recent)
+                {
+                    if (!string.IsNullOrEmpty(line))
+                    {
+                        list.Add(line);
+                    }
+                }
+            }
+            return list;
+        }
+
+        /// <summary>
         /// 같은 열쇠의 변형들(variants — 첫째가 이 대사를 만든 요청이다, 칸은 그 값으로 만든다)이 함께 쓰는 칸에 넣는다.
         /// <list type="bullet">
         /// <item>겹침: 만든 요청이 쓸 수 있는 대사하고만 견준다 — 그 요청에 못 쓰는 대사와 겹친다고 막으면 그 요청은 끝내 채워지지 않는다.</item>
-        /// <item>꽉 찼으면 <b>어느 변형도</b> 쓰지 못하는 가장 오래된 대사를 비운다. 한 변형에 못 쓰는 것만 보면 다른 변형이 쓰던 대사를 비워, 변형끼리 서로의 대사를
-        /// 번갈아 비우며 끝없이 만들었다(첫 방문 손님의 "처음 왔구나"와 단골의 "또 왔구나"). 모두 쓰는 대사로 꽉 찼으면 넣지 않는다(작업은 실패로 세어 그만둔다).</item>
+        /// <item>겹침은 TooClose(반복 기준 90% 또는 뼈대 80%)로 본다.</item>
+        /// <item>꽉 찼으면 <b>어느 변형도</b> 쓰지 못하는 대사 가운데 다른 대사와 뼈대가 가장 많이 겹치는 것(같으면 오래된 것)을 비운다. 한 변형에 못 쓰는 것만 보면 다른 변형이 쓰던 대사를 비워, 변형끼리 서로의 대사를
+        /// 번갈아 비우며 끝없이 만들었다(첫 방문 손님의 "처음 왔구나"와 단골의 "또 왔구나"). 모두 쓰는 대사로 꽉 찼으면, 새 대사를 쓸 수 있는 변형이 <b>모두</b> 쓰던 대사
+        /// (그 대사를 쓰던 변형이 새 대사도 쓴다 — 어느 변형도 쓸 대사가 줄지 않는다) 가운데 가장 많이 겹치는 것을, 새 대사가 그보다 덜 겹칠 때만 바꿔 넣는다.
+        /// 아니면 넣지 않는다(작업은 실패로 세어 그만둔다).</item>
         /// </list>
         /// </summary>
         public bool AddTemplate(IList<Variant> variants, ReactionResult result, int maxLength)
@@ -303,7 +454,7 @@ namespace Jamkkaebi.Npc
                 return false;
             }
             string slotted = NpcLineSlots.Slotify(result.Line, SlotValues.FromRequest(request));
-            if (slotted == null)
+            if (slotted == null || !EchoUsable(request, slotted))
             {
                 return false;
             }
@@ -321,57 +472,103 @@ namespace Jamkkaebi.Npc
                 List<Entry> live = LiveForWrite(key);
                 // 어느 요청에도 못 쓰는 대사(어떤 이름에도 반응하지 않는 지난 이름 짓기 대사 등)는 먼저 버린다 — 남겨 두면 겹침 검사에 끼어,
                 // 지난 "정말 마음에 들어!"가 새 "정말 마음에 들어, 보리야…"를 겹친다고 막아 다시 만들기가 잇단 실패로 멈췄다 (Copilot 리뷰). 꺼내기와 같은 판정(Judge)이다
-                var usableByMaker = new List<bool>(live.Count);
-                var usableByAny = new List<bool>(live.Count);
+                var usableBy = new List<bool[]>(live.Count); // 대사마다, 변형마다 쓸 수 있는지
                 for (int i = 0; i < live.Count; i++)
                 {
-                    bool discard = false;
-                    bool maker = false;
-                    bool any = false;
-                    for (int k = 0; k < users.Count && !discard; k++)
-                    {
-                        Verdict verdict = Judge(live[i], users[k].Request, SlotValues.FromRequest(users[k].Request), maxLength, users[k].Recent, true).Verdict;
-                        discard = verdict == Verdict.Discard;
-                        any |= verdict == Verdict.Usable;
-                        maker |= k == 0 && verdict == Verdict.Usable;
-                    }
-                    if (discard)
+                    bool[] usable;
+                    if (VerdictsFor(live[i], users, maxLength, out usable))
                     {
                         live.RemoveAt(i);
                         i--;
                         continue;
                     }
-                    usableByMaker.Add(maker);
-                    usableByAny.Add(any);
+                    usableBy.Add(usable);
                 }
                 for (int i = 0; i < live.Count; i++)
                 {
-                    if (usableByMaker[i] && PromptAssembler.SimilarLine(slotted, live[i].Result.Line) != null)
+                    if (usableBy[i][0] && TooClose(slotted, live[i].Result.Line))
                     {
                         return false;
                     }
                 }
-                if (live.Count >= MaxPerKey)
-                {
-                    int unused = usableByAny.IndexOf(false);
-                    if (unused < 0)
-                    {
-                        return false;
-                    }
-                    live.RemoveAt(unused); // 어느 변형도 못 쓰는 가장 오래된 것부터 (넣은 차례대로 들어 있다)
-                }
-                live.Add(new Entry
+                var added = new Entry
                 {
                     Result = ReactionResult.Success(result.RequestId, result.ActionId, result.TargetId, slotted, result.Source, result.Note),
                     At = Now()
-                });
+                };
+                if (live.Count >= MaxPerKey)
+                {
+                    var unused = new List<int>();
+                    for (int i = 0; i < live.Count; i++)
+                    {
+                        if (Array.IndexOf(usableBy[i], true) < 0)
+                        {
+                            unused.Add(i);
+                        }
+                    }
+                    int evict = MostRedundant(live, unused); // 어느 변형도 못 쓰는 것 가운데 가장 많이 겹치는 것 (같으면 오래된 것 — 넣은 차례대로 들어 있다)
+                    if (evict < 0)
+                    {
+                        // 모두 누군가 쓰는 대사다. 새 대사를 쓸 수 있는 변형들이 그 대사를 쓰던 변형을 모두 덮는 것만 바꿀 수 있다
+                        bool[] addedUsable;
+                        if (VerdictsFor(added, users, maxLength, out addedUsable))
+                        {
+                            return false;
+                        }
+                        var replaceable = new List<int>();
+                        for (int i = 0; i < live.Count; i++)
+                        {
+                            if (Covers(addedUsable, usableBy[i]))
+                            {
+                                replaceable.Add(i);
+                            }
+                        }
+                        evict = MostRedundant(live, replaceable);
+                        if (evict < 0 || Redundancy(slotted, live, evict) >= Redundancy(live[evict].Result.Line, live, evict))
+                        {
+                            return false;
+                        }
+                    }
+                    live.RemoveAt(evict);
+                }
+                live.Add(added);
                 return true;
             }
+        }
+
+        // 잠금 안에서 부른다. 보관한 대사를 변형마다 판정한다(꺼내기와 같은 Judge). 어느 변형에서든 버림(Discard)이면 true — 버림은 열쇠의 모든 요청에 대한 말이다
+        private bool VerdictsFor(Entry entry, List<Variant> users, int maxLength, out bool[] usable)
+        {
+            usable = new bool[users.Count];
+            for (int k = 0; k < users.Count; k++)
+            {
+                Verdict verdict = Judge(entry, users[k].Request, SlotValues.FromRequest(users[k].Request), maxLength, users[k].Recent, true).Verdict;
+                if (verdict == Verdict.Discard)
+                {
+                    return true;
+                }
+                usable[k] = verdict == Verdict.Usable;
+            }
+            return false;
+        }
+
+        // wider 가 narrower 를 덮는지: narrower 가 쓸 수 있는 변형은 모두 wider 도 쓸 수 있다
+        private static bool Covers(bool[] wider, bool[] narrower)
+        {
+            for (int k = 0; k < narrower.Length; k++)
+            {
+                if (narrower[k] && !wider[k])
+                {
+                    return false;
+                }
+            }
+            return true;
         }
 
         /// <summary>
         /// 그 상황으로 미리 만든 칸 있는 대사 하나를, 요청의 서버 값(시간대·호칭·방문 횟수)을 칸에 넣어 완성해 꺼낸다. 칸에 넣을 값이 없거나 넣은 뒤 시간대·호칭이
         /// 규칙과 어긋나면 그 대사는 두고 다음 것을 본다. recent 와 90% 이상 겹치는 것은 건너뛴다(최근 대사가 다른 요청을 위해 둔다). 없으면 null. 결과의 Note 에 채운 칸이 적힌다.
+        /// 보는 차례는 recent 와 뼈대가 덜 겹치는 대사부터다(TakeOrder) — 예전에는 가장 먼저 넣은 것부터 꺼내, 방금 띄운 말과 첫 낱말만 다른 대사가 이어 나왔다.
         /// </summary>
         public ReactionResult TryTakeTemplate(ReactionRequest request, IEnumerable<string> recent)
         {
@@ -393,25 +590,23 @@ namespace Jamkkaebi.Npc
             lock (gate)
             {
                 List<Entry> live = Live(key);
-                for (int i = 0; i < live.Count; i++)
+                foreach (Entry entry in TakeOrder(live, RecentList(recent)))
                 {
-                    Judged judged = Judge(live[i], request, actual, maxLength, recent, false);
+                    Judged judged = Judge(entry, request, actual, maxLength, recent, false);
                     if (judged.Verdict != Verdict.Usable)
                     {
                         if (judged.Verdict == Verdict.Discard)
                         {
-                            live.RemoveAt(i);
-                            i--;
+                            live.Remove(entry);
                         }
                         continue; // 버리지 않은 것은 이 요청에는 못 쓰는 대사 — 다른 요청을 위해 둔다
                     }
-                    ReactionResult taken = judged.Taken;
-                    if (live[i].FromStore)
+                    if (entry.FromStore)
                     {
                         System.Threading.Interlocked.Increment(ref takenFromStore);
                     }
-                    live.RemoveAt(i);
-                    return taken;
+                    live.Remove(entry);
+                    return judged.Taken;
                 }
                 return null;
             }
@@ -524,7 +719,7 @@ namespace Jamkkaebi.Npc
         }
 
         /// <summary>
-        /// 요청의 모든 값을 한 글로 (식별자 RequestId·InteractionId 만 뺀다 — 검사가 읽지 않는다). 다시 검사 결과를 다시 쓸지 가리는 데 쓴다.
+        /// 요청의 모든 값을 한 글로 (식별자 RequestId·InteractionId 와 생성하는 동안만 붙는 TimeBudget 만 뺀다 — 검사가 읽지 않는다). 다시 검사 결과를 다시 쓸지 가리는 데 쓴다.
         /// ReactionRequest 에 값이 늘면 여기에도 넣어야 한다 — Verify 가 모든 속성을 하나씩 바꿔 글이 달라지는지 본다.
         /// </summary>
         internal static string ValueOf(ReactionRequest request)
@@ -626,9 +821,21 @@ namespace Jamkkaebi.Npc
 
         // 칸을 채운 대사. 이 요청에 못 쓰면 null (넣을 값이 없음·길이 넘음·시간대·호칭·방문 기록과 어긋남·이름에 반응하지 않음).
         // obsolete: 못 쓰는 까닭이 이 요청의 값과 상관없어 어느 요청에도 못 쓰는지 (지금은 어떤 이름에도 반응하지 않는 이름 짓기 견본 — 견본으로 가른다)
+        // 닮은 이름에는 닮은 것을 칸({닮은것})으로 말한 견본만 쓴다 (2026-12-09 세 번째). 칸이 없는 견본은 닮은 것을 말하지 않았거나("흠, 진주라 불리고 싶어.")
+        // 견본의 것('향')이 아닌 다른 것("내 분홍빛과 잘 어울려")을 말해, 실제 닮은 것을 말하지 않는다 — E 장면 17건 중 15건이 이 견본이었다
+        private static bool EchoUsable(ReactionRequest request, string storedLine)
+        {
+            return NpcNaming.EchoThingOf(request) == null || NpcLineSlots.HasThingSlot(storedLine);
+        }
+
         private static string FilledIfUsable(ReactionResult stored, ReactionRequest request, SlotValues actual, int maxLength, out bool obsolete)
         {
             obsolete = false;
+            if (!EchoUsable(request, stored.Line))
+            {
+                obsolete = true;   // 열쇠가 닮음이면 그 열쇠의 모든 요청이 닮은 이름이다 — 어느 요청에도 못 쓴다
+                return null;
+            }
             string filled = NpcLineSlots.Fill(stored.Line, actual);
             if (filled == null || filled.Length > maxLength)
             {
@@ -729,7 +936,7 @@ namespace Jamkkaebi.Npc
         }
 
         /// <summary>
-        /// 만든 대사를 넣는다. 성공한 결과이고, 보관함이 차지 않았고, 이미 있는 대사와 90% 이상 겹치지 않을 때만 넣고 true.
+        /// 만든 대사를 넣는다 (최근 대사 없이 — 아래 Add(request, result, recent)). 성공한 결과이고, 이미 있는 대사와 너무 가깝지 않을 때(TooClose: 반복 기준 90% 또는 뼈대 80%)만 넣고 true.
         /// </summary>
         public bool Add(ReactionRequest request, ReactionResult result)
         {
@@ -737,8 +944,10 @@ namespace Jamkkaebi.Npc
         }
 
         /// <summary>
-        /// recent: 그 요청이 꺼낼 때 견줄 최근 대사. 겹침은 이 요청이 쓸 수 있는 대사하고만 견주고, 꽉 찼으면 이 요청이 못 쓰는(최근 대사와 겹치는) 가장 오래된 대사를
-        /// 비우고 넣는다 — 세기·꺼내기가 겹치는 대사를 지우지 않으므로(다른 시나리오는 쓸 수 있다) 넣기가 자리를 만든다 (칸 있는 대사의 AddTemplate 과 같다).
+        /// recent: 그 요청이 꺼낼 때 견줄 최근 대사. 겹침(TooClose)은 이 요청이 쓸 수 있는 대사하고만 견주고, 꽉 찼으면 이 요청이 못 쓰는(최근 대사와 겹치는) 대사 가운데
+        /// 다른 대사와 뼈대가 가장 많이 겹치는 것(같으면 오래된 것)을 비우고 넣는다 — 세기·꺼내기가 겹치는 대사를 지우지 않으므로(다른 시나리오는 쓸 수 있다) 넣기가 자리를 만든다.
+        /// 이 요청이 쓰는 대사로만 꽉 찼으면 넣지 않는다(예전과 같다). 칸 있는 대사(AddTemplate)와 달리 같은 열쇠를 쓰는 다른 요청의 최근 대사를 모르므로, 바꿔 넣으면
+        /// 다른 요청이 쓰던 대사를 그 요청이 못 쓰는 대사로 바꿀 수 있어서다 — 그러면 그 요청이 다시 만들며 이 요청의 대사를 비워 서로 번갈아 비운다.
         /// </summary>
         public bool Add(ReactionRequest request, ReactionResult result, IEnumerable<string> recent)
         {
@@ -764,28 +973,37 @@ namespace Jamkkaebi.Npc
                 }
                 for (int i = 0; i < live.Count; i++)
                 {
-                    if (usable[i] && PromptAssembler.SimilarLine(result.Line, live[i].Result.Line) != null)
+                    if (usable[i] && TooClose(result.Line, live[i].Result.Line))
                     {
                         return false;
                     }
                 }
+                var added = new Entry { Result = result, At = Now() };
                 if (live.Count >= MaxPerKey)
                 {
-                    int unused = usable.IndexOf(false);
-                    if (unused < 0)
+                    var unused = new List<int>();
+                    for (int i = 0; i < live.Count; i++)
                     {
-                        return false;
+                        if (!usable[i])
+                        {
+                            unused.Add(i);
+                        }
                     }
-                    live.RemoveAt(unused);
+                    int evict = MostRedundant(live, unused);
+                    if (evict < 0)
+                    {
+                        return false; // 모두 이 요청이 쓰는 대사다(또는 MaxPerKey 가 0) — 예전처럼 넣지 않는다 (위 설명)
+                    }
+                    live.RemoveAt(evict);
                 }
-                live.Add(new Entry { Result = result, At = Now() });
+                live.Add(added);
                 return true;
             }
         }
 
         /// <summary>
-        /// 그 상황으로 미리 만든 대사 하나를 꺼낸다 (가장 먼저 만든 것부터). recent(이미 띄운 최근 대사)와 90% 이상 겹치는 것은 건너뛴다(최근 대사가 다른 요청을 위해 둔다).
-        /// 없으면 null.
+        /// 그 상황으로 미리 만든 대사 하나를 꺼낸다 (recent 와 뼈대가 덜 겹치는 것부터, 같으면 먼저 만든 것부터 — TakeOrder). recent(이미 띄운 최근 대사)와 90% 이상 겹치는 것은
+        /// 건너뛴다(최근 대사가 다른 요청을 위해 둔다). 없으면 null.
         /// </summary>
         public ReactionResult TryTake(ReactionRequest request, IEnumerable<string> recent)
         {
@@ -797,19 +1015,18 @@ namespace Jamkkaebi.Npc
             lock (gate)
             {
                 List<Entry> live = Live(key);
-                for (int i = 0; i < live.Count; i++)
+                foreach (Entry entry in TakeOrder(live, RecentList(recent)))
                 {
-                    Judged judged = JudgeExact(live[i], request, recent);
+                    Judged judged = JudgeExact(entry, request, recent);
                     if (judged.Verdict == Verdict.NotForThisRequest)
                     {
                         continue;
                     }
-                    live.RemoveAt(i); // 쓰거나(Usable) 버린다(Discard)
+                    live.Remove(entry); // 쓰거나(Usable) 버린다(Discard)
                     if (judged.Verdict == Verdict.Usable)
                     {
                         return judged.Taken;
                     }
-                    i--;
                 }
                 return null;
             }
@@ -867,7 +1084,7 @@ namespace Jamkkaebi.Npc
         }
 
         /// <summary>
-        /// 파일에서 읽은 칸 있는 대사를 넣는다. 지난 것(TemplateMaxAge)·꽉 찬 칸·이미 있는 대사와 90% 이상 겹치는 것은 넣지 않는다. 넣은 수를 돌려준다.
+        /// 파일에서 읽은 칸 있는 대사를 넣는다. 지난 것(TemplateMaxAge)·꽉 찬 칸·이미 있는 대사와 같은 대사(반복 기준 90%, SimilarLine — 예전과 같다)는 넣지 않는다. 뼈대 기준은 넣을 때 만든 요청 기준으로 본 것이라 여기서는 보지 않는다. 넣은 수를 돌려준다.
         /// </summary>
         public int ImportTemplates(IEnumerable<StoredTemplate> stored)
         {
@@ -892,6 +1109,8 @@ namespace Jamkkaebi.Npc
                         list.RemoveAll(entry => entry.At < limit); // 지난 것이 칸을 차지해 새것을 막지 않게 먼저 쓸어 낸다 (CodeRabbit 리뷰)
                     }
                     string line = item.Result.Line;
+                    // 파일의 줄끼리는 반복 기준(90%)만 본다 — 뼈대 기준(TooClose)은 넣을 때 '만든 요청이 쓸 수 있는 대사'하고만 견준 것이라(AddTemplate), 다른 변형을 위해
+                    // 함께 보관한 뼈대가 가까운 줄을 여기서 버리면 앱을 다시 켤 때마다 그 변형의 대사를 다시 만든다. 가까운 줄은 꺼낼 차례·꽉 찼을 때 비우기가 다룬다
                     if (list != null && (list.Count >= MaxPerKey || list.Exists(entry => PromptAssembler.SimilarLine(line, entry.Result.Line) != null)))
                     {
                         continue;

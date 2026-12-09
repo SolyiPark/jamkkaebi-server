@@ -7,9 +7,9 @@ package com.example.jamkkaebi.relic.domain;
  */
 public enum Clarity {
 
-    CLEAR,    // 선명 — 기준 시각에서 7일 미만
-    FADED,    // 흐려짐 — 7일 이상
-    RESEALED; // 재봉인 — 14일 이상
+    CLEAR,    // 선명 — 기준 시각에서 3일 미만
+    FADED,    // 흐려짐 — 3일 이상
+    RESEALED; // 재봉인 — 6일 이상
 
     // 이 선명도에서 관리 플레이로 하는 페이즈. 재봉인은 봉인 해제, 흐려짐은 기억 회복, 선명은 오염 관리
     public Phase restoreFrom() {

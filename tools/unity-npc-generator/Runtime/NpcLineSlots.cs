@@ -22,7 +22,7 @@ namespace Jamkkaebi.Npc
         /// <summary>이름 짓기에서 부르는 이름 (사실 spirit_name). 이름 짓기 반응에만 있다. 미리 만들 때는 견본 이름(NpcContextBuilder.PrefetchNamingTemplates)이다.</summary>
         public string SpiritName { get; set; }
 
-        /// <summary>이름 짓기의 닮음 거리에서 그 이름이 닮은 것 (사실 name_echo, "구름 무늬"). 칸 만들기가 그 낱말을 견본 이름의 조각으로 보지 않게 쓴다.</summary>
+        /// <summary>이름 짓기의 닮음 거리에서 그 이름이 닮은 것 (사실 name_echo, "구름 무늬"·"까만 옻칠"). 칸 만들기가 그 낱말을 견본 이름의 조각으로 보지 않게 쓴다.</summary>
         public string EchoThing { get; set; }
 
         public static SlotValues FromRequest(ReactionRequest request)
@@ -68,7 +68,7 @@ namespace Jamkkaebi.Npc
     /// <c>{날수}</c>(마지막 관리 "9일 만이야"·"9일 전" → 실제 날 수), <c>{이름}</c>(이름 짓기에서 지어 준 이름 — 뒤의 조사는 <c>{조사:이라는}</c> 칸으로 남겨
     /// 채울 때 실제 이름의 받침에 맞게 고른다: "누리봄이라는" → "보리라는"·"별빛이라는").</para>
     ///
-    /// <para>칸으로 만들 수 없는 대사는 보관하지 않는다(Slotify 가 null): 어제·사흘 전처럼 한글로 쓴 날짜, 마지막 관리가 아닌 날 수("3일 전"인데 견본은 9일),
+    /// <para>칸으로 만들 수 없는 대사는 보관하지 않는다(Slotify 가 null): 어제·사흘 전처럼 한글로 쓴 날짜, 마지막 관리가 아닌 날 수("3일 전"인데 견본은 5일),
     /// '일주일·열흘·보름·한 달·사흘'처럼 정해진 길이, "아침 일찍"처럼 시간대 뒤에 조사가 없는 말, 호칭 뒤에 조사가 바로 붙은 말("도윤이"), "세 번"처럼 한글 숫자.
     /// 이런 대사는 서버 값이 바뀌면 틀릴 수 있어서다.</para>
     ///
@@ -135,6 +135,12 @@ namespace Jamkkaebi.Npc
             return line != null && line.Contains(NameSlot);
         }
 
+        /// <summary>닮은 것 칸({닮은것})이 있는 대사인지 — 닮은 이름에는 닮은 것을 칸으로 말한 견본만 쓴다 (NpcLineCache, 2026-12-09).</summary>
+        public static bool HasThingSlot(string line)
+        {
+            return line != null && line.Contains(ThingSlot);
+        }
+
         /// <summary>대사에 들어 있는 칸의 이름 ("시간대·호칭" 꼴). 없으면 빈 글.</summary>
         public static string SlotNames(string line)
         {
@@ -169,8 +175,9 @@ namespace Jamkkaebi.Npc
                 return null;
             }
             text = SlotifyThing(text, sample.EchoThing);
-            // 닮은 것 칸은 '닮았다'는 말로만 쓴다 — 닮음 견본은 무엇을 닮았든 한 열쇠라, 그 것에 기대는 꾸밈("내 털처럼 보송한")은 '발톱'을 닮은 이름에 채우면
-            // "내 발톱처럼 보송한"이 된다 (Copilot 리뷰). 닮은 것 뒤 가까이에 '닮'이 없으면 보관하지 않는다
+            // 닮은 것 칸은 '닮았다'·'어울린다'는 말이나 그 것과 이름을 잇는 말(ThingResembles)로만 쓴다 — 닮음 견본은 무엇을 닮았든 한 열쇠라, 그 것에 기대는 꾸밈("내 털처럼 보송한")은 '발톱'을 닮은 이름에 채우면
+            // "내 발톱처럼 보송한"이 된다 (Copilot 리뷰). 닮은 것 뒤 가까이에 '닮'·'어울'이 없으면 보관하지 않는다. "내 리본이랑 잘 어울려"처럼
+            // '어울'도 받는다 (2026-12-09) — 어느 것을 채우든 그 것과 닮았다·어울린다는 말은 맞는다
             if (!ThingOnlyResembles(text))
             {
                 return null;
@@ -265,8 +272,16 @@ namespace Jamkkaebi.Npc
             return Unprotect(text, made);
         }
 
-        // 닮은 것 칸("{닮은것}" + 조사)마다 뒤 여섯 글자 안(문장·다른 칸을 넘지 않음)에 '닮'이 있는지 ("내 {닮은것}{것조사:이랑} 꼭 닮았어")
-        private static readonly Regex ThingResembles = new Regex(Regex.Escape(ThingSlot) + "(?:\\{것조사:[^{}]+\\}|처럼|같이|하고)?[^.!?…~{}]{0,6}?닮", RegexOptions.CultureInvariant);
+        // 닮은 것 칸("{닮은것}" + 조사)마다 뒤 여섯 글자 안(문장·다른 칸을 넘지 않음)에 닮음·어울림이나 그 것과 이름을 잇는 말이 있는지 ("내 {닮은것}{것조사:이랑} 꼭 닮았어", "… 잘 어울려",
+        // 2026-12-09 세 번째: "내 {닮은것}{것조사:을} 보고 지었구나?", "… 보니 그 이름이 생각났어?", "… 떠올라", "내 {닮은것}{것조사:이} 마음에 들었구나") — 어느 것을 채우든 맞는 말이다.
+        // "내 털처럼 보송한"·"내 쿠키가 맛있었구나"는 그 것에 기대어 다른 것으로 채우면 어긋나 보관하지 않는다
+        private static readonly Regex ThingResembles = new Regex(Regex.Escape(ThingSlot) + "(?:\\{것조사:[^{}]+\\}|처럼|같이|하고)?[^.!?…~{}]{0,6}?" + ThingLinkWords, RegexOptions.CultureInvariant);
+
+        /// <summary>
+        /// 닮은 것과 그 이름을 잇는 말: 닮음·어울림·떠올림·생각남·보고·마음에. 닮은 것 뒤 가까이에 있어야 한다 — 보관함 견본(위)과 모델 대사의 닮은 것 검사(NpcNaming.MissingThingIn)가 함께 쓴다.
+        /// "밤하늘, 내 옻칠이 반짝여!"는 닮은 것을 말했지만 그 이름과 잇지 않는다 (CodeRabbit 리뷰)
+        /// </summary>
+        public const string ThingLinkWords = "(?:닮|어울|떠올|떠오|생각|보고|보니|보면|봤|마음에)";
 
         private static bool ThingOnlyResembles(string text)
         {

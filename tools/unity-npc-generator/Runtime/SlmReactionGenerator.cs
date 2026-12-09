@@ -45,6 +45,17 @@ namespace Jamkkaebi.Npc
         NpcModelStatus Status { get; }
     }
 
+    /// <summary>
+    /// 출력 형식을 런타임이 강제하는지(GBNF·JSON 스키마) 알려 주는 백엔드 (<see cref="LlmUnityModelBackend"/>·<see cref="LmStudioModelBackend"/>).
+    /// 강제하지 않으면 모델은 프롬프트의 형식 설명(PromptOptions.DescribeFormat)만 보고 JSON 을 쓴다 — 둘 다 없으면 JSON 이 아닌 글이 나와
+    /// 모든 요청이 기본 대사로 바뀐다. SlmReactionGenerator 가 만들 때 그 짝을 검사한다. 이 인터페이스가 없는 백엔드는 검사하지 않는다.
+    /// </summary>
+    public interface INpcFormatConstraint
+    {
+        /// <summary>생성 요청에 형식 제약(GBNF·JSON 스키마)을 넘기는지.</summary>
+        bool ConstrainsFormat { get; }
+    }
+
     /// <summary>모델 상태. 한 번 읽은 값으로 판단과 메모를 함께 정한다 (두 번 읽으면 그 사이에 바뀔 수 있다).</summary>
     public enum NpcModelStatus
     {
@@ -137,24 +148,41 @@ namespace Jamkkaebi.Npc
             {
                 throw new ArgumentNullException("validator");
             }
+            var format = backend as INpcFormatConstraint;
+            if (format != null && !format.ConstrainsFormat && !assembler.DescribesFormat)
+            {
+                // 형식 제약도 형식 설명도 없으면 모델이 JSON 모양을 몰라 출력 검사(NotJson)에 걸리고, 모든 요청이 기본 대사로 바뀐다 — 조용히 그러지 않게 만들 때 거절한다
+                throw new ArgumentException("백엔드가 형식 제약(GBNF·JSON 스키마)을 넘기지 않는데 프롬프트에 형식 설명이 없다. "
+                        + "PromptAssembler 를 PromptOptions { DescribeFormat = true } 로 만들거나, 형식 제약을 켠다 "
+                        + "(LmStudioOptions.UseJsonSchema · LlmUnityOptions.Grammar)", "assembler");
+            }
             this.backend = backend;
             this.assembler = assembler;
             this.validator = validator;
-            MaxAttempts = 2;
+            MaxAttempts = 1;
+            BackgroundMaxAttempts = 2;
             RetryOnlyWithin = TimeSpan.FromMilliseconds(1500);
         }
 
         /// <summary>
         /// 한 번 만드는 데 이 시간보다 오래 걸렸으면 검사에 걸려도 다시 만들지 않는다 (기본 1.5초). 느린 기기에서는 한 번 만드는 데 몇 초가 걸려
         /// 다시 만들면 두 배가 되고 응답이 늦게 뜨므로, 빨리 끝난 시도만 한 번 더 만든다. 걸리면 곧바로 기본 대사로 대신한다.
+        /// 닮은 이름의 다시 만들기(EchoMissing)는 요청 관리자가 준 시간(ReactionRequest.TimeBudget)이 있으면 이 창 대신 그 남은 시간으로 본다 (CodeRabbit 리뷰).
         /// </summary>
         public TimeSpan RetryOnlyWithin { get; set; }
 
         /// <summary>
-        /// 출력 검사에 걸렸을 때 몇 번까지 생성하는지 (처음 포함). 다시 할 때는 곁들일 거리를 다음 것으로 바꾼다(Variation + 1).
-        /// 기본 2 (최근 대사와 90% 이상 겹치거나 문장이 끝나지 않으면 새로 만든다). 요청 관리자의 SlmTimeout 안에서만 다시 하고, 넘으면 기본 대사로 대신된다.
+        /// 그 자리 생성(플레이어가 기다리는 요청)이 출력 검사에 걸렸을 때 몇 번까지 생성하는지 (처음 포함). 기본 1 — 다시 만들지 않는다 (2026-12-09).
+        /// 다시 만들면 기기에서 기다림이 두 배가 되어, 한 번 걸리면 요청 관리자가 곧바로 "하려던 말이 있었는데 까먹어버렸어…"를 띄운다(NpcRequestManager.ForgetOnFailure).
+        /// 2 이상이면 곁들일 거리를 다음 것으로 바꿔(Variation + 1) 다시 만든다 — 요청 관리자의 SlmTimeout 안에서만.
         /// </summary>
         public int MaxAttempts { get; set; }
+
+        /// <summary>
+        /// 뒤에서 만드는 생성(미리 만들기, ReactionRequest.Background)이 출력 검사에 걸렸을 때 몇 번까지 생성하는지 (처음 포함). 기본 2 — 예전과 같다.
+        /// 플레이어가 기다리지 않으므로 그 자리 생성(MaxAttempts)과 달리 다시 만들기를 남겨 보관함이 차는 속도를 지킨다.
+        /// </summary>
+        public int BackgroundMaxAttempts { get; set; }
 
         public bool IsReady
         {
@@ -244,7 +272,10 @@ namespace Jamkkaebi.Npc
 
             // 검사(자기 이름·어미·반복 등)에 걸리면 곁들일 거리를 바꿔 다시 만든다. 걸린 이유는 결과의 Note·FailDetail 에 남긴다
             var rejected = new List<string>();
-            int attempts = Math.Max(1, MaxAttempts);
+            int attempts = Math.Max(1, request.Background ? BackgroundMaxAttempts : MaxAttempts);
+            // 요청 관리자가 준 시간(그 자리 생성). 시작할 때 한 번 읽는다 — 관리자는 생성이 끝나면 지운다
+            TimeSpan? budget = request.TimeBudget;
+            Stopwatch totalWatch = Stopwatch.StartNew();
             for (int attempt = 1; ; attempt++)
             {
                 Stopwatch attemptWatch = Stopwatch.StartNew();
@@ -289,7 +320,24 @@ namespace Jamkkaebi.Npc
                 {
                     return ReactionResult.Failed(id, FailReason.Error, ReactionSource.Slm, "출력 검사 실패: " + e.Message);
                 }
-                if (check.IsValid || attempt >= attempts || attemptWatch.Elapsed > RetryOnlyWithin)
+                bool canRetry = attemptWatch.Elapsed <= RetryOnlyWithin;
+                int allowed = attempts;
+                string echoMissing = check.IsValid ? EchoMissing(check, request) : null;
+                if (echoMissing != null)
+                {
+                    // 닮은 이름인데 닮은 것을 말하지 않은 대사 (2026-12-09 세 번째): "어흠, 이제부터 사또라 불리고 싶어."는 어느 이름에나 할 말이다 — 쓰지 않는다.
+                    // 그 자리 생성(MaxAttempts 1)도 한 번은 더 만든다(모델 호출은 많아야 두 번, 주어진 시간을 모르면 예전처럼 RetryOnlyWithin 안에 끝난 시도만).
+                    // 그래도 말하지 않으면 실패 — 요청 관리자가 닮은 것을 칸으로 넣은 기본 대사를 띄운다 (까먹은 말이 아니다, NpcNaming.SaysEchoThing)
+                    check = new OutputCheck(OutputProblem.EchoMissing, echoMissing, check.ActionId, check.TargetId, check.Line, check.FullLine, check.Truncated);
+                    allowed = Math.Max(attempts, 2);
+                    if (budget.HasValue)
+                    {
+                        // 요청 관리자가 준 시간이 있으면 1.5초 창(RetryOnlyWithin)이 아니라 그 남은 시간으로 본다 — 방금 한 번 만든 만큼 남았으면 한 번 더 만든다.
+                        // 첫 대사가 2초 걸려도 5초 중 3초가 남으면 다시 만든다. 남은 시간이 모자라면(느린 기기) 만들지 않고 곧바로 닮은 것을 넣은 기본 대사로 (CodeRabbit 리뷰)
+                        canRetry = budget.Value - totalWatch.Elapsed >= attemptWatch.Elapsed;
+                    }
+                }
+                if (check.IsValid || attempt >= allowed || !canRetry)
                 {
                     ReactionResult result = check.ToResult(id).WithCareAsk(request);
                     return rejected.Count == 0 ? result : result.WithEarlierRejections(rejected);
@@ -297,6 +345,13 @@ namespace Jamkkaebi.Npc
                 rejected.Add(check.Problem + ": " + check.Detail);
                 request.Variation++;
             }
+        }
+
+        // 통과한 이름 짓기 대사가 닮은 이름인데 닮은 것을 말하지 않았으면 그 까닭 (NpcNaming.MissingThingIn — 받은 이름은 가리고 본다). 아니면 null
+        private static string EchoMissing(OutputCheck check, ReactionRequest request)
+        {
+            string thing = NpcNaming.EchoThingOf(request);
+            return thing == null ? null : NpcNaming.MissingThingIn(NpcNaming.Masked(check.Line, NpcNaming.SpokenName(request), thing), request);
         }
     }
 }

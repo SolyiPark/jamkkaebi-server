@@ -235,9 +235,10 @@ namespace Jamkkaebi.Npc
             model = CreateBackend();
             if (model != null)
             {
-                // 형식 제약을 끄면(Grammar None) 모델이 JSON 모양을 알 수 있게 프롬프트에 형식 설명을 싣는다
-                // LM Studio 는 JSON 스키마를 끄면(lmStudioJsonSchema) 같은 방식으로 형식 설명을 싣는다
-                bool unconstrained = backend == BackendKind.LlmUnity ? grammar == LlmUnityGrammar.None : !lmStudioJsonSchema;
+                // 형식 제약을 끄면(Grammar None, lmStudioJsonSchema 끔) 모델이 JSON 모양을 알 수 있게 프롬프트에 형식 설명을 싣는다.
+                // 백엔드마다 따로 계산하지 않고 백엔드에게 묻는다 — SlmReactionGenerator 가 같은 값으로 짝을 검사한다
+                var format = model as INpcFormatConstraint;
+                bool unconstrained = format != null && !format.ConstrainsFormat;
                 var promptOptions = new PromptOptions { DescribeFormat = unconstrained };
                 // 게임처럼 페르소나를 넘겨 자기 이름·존댓말 반말 섞기도 거른다. 걸리면 곁들일 거리를 바꿔 한 번 더 만든다
                 slm = new SlmReactionGenerator(model, new PromptAssembler(personaCatalog, actionCatalog, promptOptions),

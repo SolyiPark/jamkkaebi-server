@@ -30,7 +30,7 @@ namespace Jamkkaebi.Npc
         /// <summary>
         /// 마지막으로 정화(관리 플레이 포함)에 성공한 시각 — 내 전시관 spirits[].lastPurifiedAt. 관리하기면 이번 관리 <b>전</b> 값이다.
         /// 서버는 판을 깰 때마다 이 값을 바꾸고 선명도는 따로 둔 기준 시각으로 센다. 그래서 재봉인에서 보통 난이도로 한 판 깨 흐려짐이 된 정령은
-        /// 흐려짐이면서 이 값이 최근이다(7일 안). 흐려짐·재봉인이라고 늘 오래 방치된 것이 아니다.
+        /// 흐려짐이면서 이 값이 최근이다(3일 안). 흐려짐·재봉인이라고 늘 오래 방치된 것이 아니다.
         /// </summary>
         public DateTime? LastPurifiedAt { get; set; }
 
@@ -193,17 +193,23 @@ namespace Jamkkaebi.Npc
         /// <summary>이 일수 안에 관리를 받았으면 안부에서 그 관리를 떠올린다 (규칙 기반 생성기와 같다).</summary>
         public const int RecentCareDays = RuleBasedReactionGenerator.RecentCareDays;
 
+        /// <summary>
+        /// 관리 뒤 이 일수부터는 꺼낼 지난 대화가 있으면 안부에서 최근 관리보다 먼저 꺼낸다 (2026-12-09). 그보다 이르면(오늘·어제) 최근 관리를 떠올린다.
+        /// 서버 기본 흐려짐이 3일이라 선명인 동안 마지막 관리는 늘 3일(RecentCareDays) 안이다 — 최근 관리를 먼저 보면 관리 기록이 있는 주인은 지난 대화를 듣지 못했다.
+        /// </summary>
+        public const int RecallAfterCareDays = 2;
+
         /// <summary>최근 30일에 이만큼 이상 온 손님은 단골이다 (규칙 기반 생성기와 같다).</summary>
         public const int RegularVisitorDays = RuleBasedReactionGenerator.RegularVisitorDays;
 
-        /// <summary>관리 전 이만큼 지났으면 "오랜만에" 관리한 것이다. 서버에서 7일이 지나면 흐려진다.</summary>
-        public const int LongGapDays = 7;
+        /// <summary>관리 전 이만큼 지났으면 "오랜만에" 관리한 것이다. 서버에서 3일이 지나면 흐려진다 (ClarityPolicy.fadedAfter 기본 3일).</summary>
+        public const int LongGapDays = 3;
 
         /// <summary>
-        /// 서버에서 선명도 기준 시각 뒤 이만큼 지나면 재봉인된다 (ClarityPolicy.resealedAfter 기본 14일). 7일(LongGapDays)이 지나면 흐려진다.
-        /// 기준 시각은 마지막 정화 시각과 다르다 — 재봉인에서 한 칸 올라 흐려짐이 되면 기준 시각은 "지금 - 7일"이라, 마지막 정화 뒤 7일이면 다시 재봉인된다.
+        /// 서버에서 선명도 기준 시각 뒤 이만큼 지나면 재봉인된다 (ClarityPolicy.resealedAfter 기본 6일). 3일(LongGapDays)이 지나면 흐려진다.
+        /// 기준 시각은 마지막 정화 시각과 다르다 — 재봉인에서 한 칸 올라 흐려짐이 되면 기준 시각은 "지금 - 3일"이라, 마지막 정화 뒤 3일이면 다시 재봉인된다.
         /// </summary>
-        public const int ResealedAfterDays = 14;
+        public const int ResealedAfterDays = 6;
 
         /// <summary>이 일수 안의 대화 기억만 꺼낸다.</summary>
         public const int RecallWindowDays = 7;
@@ -369,7 +375,7 @@ namespace Jamkkaebi.Npc
 
         /// <summary>
         /// <b>서버 값을 기다리지 않고</b> 미리 만들 요청들 (NpcRequestManager.PrefetchTemplate 에 넘긴다). 서버가 넘겨주는 값(시간대·닉네임·방문 횟수)은 견본으로 채운다:
-        /// 시간대는 낮(state.Now 가 없으면 Today 13시), 호칭은 '발굴자'(닉네임 없음), 손님 방문은 처음 온 친구(1번)·단골(3번)·같은 날 다시 온 친구(1번, 아까도 옴) 세 가지.
+        /// 시간대는 낮(state.Now 가 없으면 탭 인사만 Today 13시 — TemplateNow), 호칭은 '발굴자'(닉네임 없음), 손님 방문은 처음 온 친구(1번)·단골(3번)·같은 날 다시 온 친구(1번, 아까도 옴) 세 가지.
         /// 만든 대사에서 견본 값에 달린 말은 칸으로 남고(NpcLineSlots), 서버 값이 온 뒤의 요청이 그 칸에 실제 값을 넣어 완성한다.
         /// 주인 장면은 탭 인사, 선명도(state.Clarity)를 알면 안부 묻기·관리하기도. 손님 장면은 손님 관람. 선명도·마지막 관리·기억은 어떤 말을 할지 정하므로 견본이 아니라 state 의 값을 쓴다.
         /// 단 관리하기(정화)는 다음 정화 때 쓸 대사라 선명·흐려짐·재봉인 세 상태를 모두 만든다(CareSamples) — 주인 장면은 탭 인사·안부·정화 셋으로 5개.
@@ -426,7 +432,7 @@ namespace Jamkkaebi.Npc
                         RelicId = state.RelicId, Mode = state.Mode, Input = input, Today = state.Today, Clarity = clarity.Before,
                         ClarityAfterCare = clarity.After,
                         AwakeningStage = state.AwakeningStage, LastPurifiedAt = clarity.LastPurifiedAt, RealStory = state.RealStory,
-                        Now = state.Now.HasValue ? state.Now : state.Today.Date.AddHours(13),
+                        Now = TemplateNow(input, state),
                         Nickname = null,
                         VisitDates = visits,
                         VisitedEarlierToday = earlierToday[sample],
@@ -452,6 +458,21 @@ namespace Jamkkaebi.Npc
                 }
             }
             return requests;
+        }
+
+        /// <summary>
+        /// 견본 요청의 서버 시각. 서버 시각이 있으면 그대로, 없으면 탭 인사에만 견본 시간대(Today 13시, 낮)를 넣는다.
+        /// 서버 시각은 탭 인사의 시간대 말고도 덜 나은 흐려짐을 정하는 데 쓰인다(PartlyRestored — 시각이 있으면 지난 시간, 없으면 날짜로 센 날 수).
+        /// 안부·관리 견본에 지어낸 13시를 넣으면 같은 상태의 실제 요청(서버 시각 없음 → 날짜)과 다른 상황을 골라, 상황이 남는 열쇠(NpcLineCache.TemplateKeyOf)가
+        /// 어긋났다 — 12-01 23시 정화·12-04 흐려짐은 날짜로 3일(방치)인데 견본은 62시간(덜 나음)으로 만들었다 (CodeRabbit 리뷰)
+        /// </summary>
+        internal static DateTime? TemplateNow(string input, NpcContextInput state)
+        {
+            if (state.Now.HasValue)
+            {
+                return state.Now;
+            }
+            return input == NpcInputs.Tap ? state.Today.Date.AddHours(13) : (DateTime?)null;
         }
 
         /// <summary>
@@ -603,7 +624,7 @@ namespace Jamkkaebi.Npc
         }
 
         // 정화(관리)는 지금 상태가 아니라 <b>다음 정화 때의 상태</b>로 쓸 대사다. 다음 정화가 언제일지 모르므로 세 상태(선명·흐려짐·재봉인)를 모두 견본으로 만든다.
-        // 날 수는 견본(1·9·16일)이고 대사에서는 {날수} 칸으로 남는다. 관리 뒤 선명도는 보통 난이도로 한 판 깬 값이다(재봉인 → 흐려짐, 흐려짐 → 선명) —
+        // 날 수는 견본(1·5·8일)이고 대사에서는 {날수} 칸으로 남는다. 관리 뒤 선명도는 보통 난이도로 한 판 깬 값이다(재봉인 → 흐려짐, 흐려짐 → 선명) —
         // 어려움으로 재봉인에서 바로 선명이 되면 견본과 달라 그 자리에서 만든다.
         // 지금 재봉인이거나 한 칸 올라 흐려짐이면(PartlyRestored) 마저 닦는 정화(최근에 관리받은 흐려짐 → 선명)가 곧 온다 — 그 견본도 만든다.
         // 다른 선택지는 지금 상태 하나만 쓴다
@@ -620,7 +641,7 @@ namespace Jamkkaebi.Npc
             samples.Add(new ClaritySample("FADED", today.AddDays(-(LongGapDays + 2)), "CLEAR"));
             samples.Add(new ClaritySample("RESEALED", today.AddDays(-(ResealedAfterDays + 2)), "FADED"));
             string now = Upper(state.Clarity);
-            if (now == "RESEALED" || PartlyRestored(now, DaysSince(state.LastPurifiedAt, state.Today)))
+            if (now == "RESEALED" || PartlyRestored(now, state.LastPurifiedAt, state.Now, state.Today))
             {
                 samples.Add(new ClaritySample("FADED", today, "CLEAR"));
             }
@@ -628,13 +649,36 @@ namespace Jamkkaebi.Npc
         }
 
         /// <summary>
-        /// 흐려짐인데 마지막 정화가 7일(LongGapDays) 안인지: 재봉인에서 보통 난이도로 한 칸 올라 흐려짐이 된 정령이다.
-        /// 오래 방치한 것이 아니라 아직 덜 나은 것이다 (방치해서 흐려지려면 마지막 정화 뒤 7일이 지나야 한다).
+        /// 흐려짐인데 마지막 정화가 3일(LongGapDays) 안인지: 재봉인에서 보통 난이도로 한 칸 올라 흐려짐이 된 정령이다.
+        /// 오래 방치한 것이 아니라 아직 덜 나은 것이다 (방치해서 흐려지려면 마지막 정화 뒤 3일이 지나야 한다).
+        /// 날짜로 센 날 수만 있을 때 쓴다 — 서버 시각을 알면 지난 시간으로 보는 아래 겹쳐 쓰기를 쓴다.
         /// </summary>
         public static bool PartlyRestored(string clarity, int? daysSinceCare)
         {
             return Upper(clarity) == "FADED" && daysSinceCare.HasValue && daysSinceCare.Value < LongGapDays;
         }
+
+        /// <summary>
+        /// 덜 나은 흐려짐인지를 마지막 정화 뒤 <b>지난 시간</b>으로 정한다 (CodeRabbit 리뷰). 서버는 선명도를 기준 시각 뒤 지난 시간(Duration)으로 정해,
+        /// 23시에 한 칸 올라 흐려짐이 된 정령은 사흘 뒤 0시 1분(49시간 1분 뒤)에도 흐려짐이다 — 날짜로 세면 3일이라 오래 방치한 것으로 잘못 봤다.
+        /// 한 칸 올라 흐려짐이 되면 재봉인까지 흐려짐 구간(6일 − 3일, Lv.3 건물이면 7일 − 4일)이 3일 남고, 방치해서 흐려지려면 마지막 정화 뒤 3일(Lv.3 은 4일)이
+        /// 지나야 하므로 "흐려짐이고 마지막 정화 뒤 72시간이 안 지났다"면 덜 나은 것이다. 보여 주는 날 수(사실 last_care_days_ago·"N일 전")는 그대로 날짜로 센다.
+        /// 서버 시각(now)이나 마지막 정화 시각을 모르면 날짜로 센 날 수로 본다 — 날짜로 2일 안이면 지난 시간도 3일이 안 되므로 덜 나은 것이 확실하다.
+        /// </summary>
+        public static bool PartlyRestored(string clarity, DateTime? lastPurifiedAt, DateTime? now, DateTime today)
+        {
+            if (!lastPurifiedAt.HasValue || !now.HasValue)
+            {
+                return PartlyRestored(clarity, DaysSince(lastPurifiedAt, today));
+            }
+            return Upper(clarity) == "FADED" && now.Value - lastPurifiedAt.Value < TimeSpan.FromDays(LongGapDays);
+        }
+
+        /// <summary>
+        /// 덜 나은 흐려짐의 안부 상황 문장 가운데 상태 부분. PromptAssembler.PartlyRestoredAsk 가 이 문장으로도 덜 나은 흐려짐을 알아본다 —
+        /// 지난 시간으로 정하면 날짜로 센 날 수(사실 칸)가 3일이어도 덜 나은 흐려짐일 수 있다 (CodeRabbit 리뷰). run.py 의 PARTLY_RESTORED_EVENT 와 같다.
+        /// </summary>
+        public const string PartlyRestoredSituation = "너는 최근에 관리를 받아 다시 깨어났지만 아직 흐리다.";
 
         // 보통 난이도로 한 판 깬 뒤의 선명도: 재봉인 → 흐려짐, 그 밖은 선명. 모르면 null(선명으로 본다)
         private static string StepUp(string clarity)
@@ -672,9 +716,9 @@ namespace Jamkkaebi.Npc
                 // 둘로 쓴다 ("~해 흐려져서, ~" 를 옮겨 "닦아 주셔서 선명해져서"처럼 '~서'가 겹쳤다)
                 // 재봉인에서 한 칸 올라 흐려짐이 된 정령(PartlyRestored)은 방금 관리받았다 — "오래 관리를 받지 못해"가 아니라 아직 덜 나은 것으로 적는다.
                 // 날짜는 적지 않는다(상황 문장은 미리 만든 대사의 열쇠라, 날짜가 들어가면 날마다 다른 열쇠가 된다. 날 수는 사실 칸에 있다)
-                if (!resealed && PartlyRestored(clarity, days))
+                if (!resealed && PartlyRestored(clarity, input.LastPurifiedAt, input.Now, input.Today))
                 {
-                    request.Situation = situation + " 너는 최근에 관리를 받아 다시 깨어났지만 아직 흐리다. 주인에게 마저 닦아 달라고 부탁한다.";
+                    request.Situation = situation + " " + PartlyRestoredSituation + " 주인에게 마저 닦아 달라고 부탁한다.";
                 }
                 else
                 {
@@ -688,7 +732,11 @@ namespace Jamkkaebi.Npc
                 Candidates(request, NpcActions.AnswerStatus);
                 return;
             }
-            if (days.HasValue && days.Value <= RecentCareDays)
+            // 관리 뒤 2일(RecallAfterCareDays)부터는 꺼낼 지난 대화가 있으면 최근 관리보다 먼저 꺼낸다 (2026-12-09). 서버 기본 흐려짐이 3일이 되며
+            // 선명인 동안은 늘 3일 안이라, 최근 관리를 먼저 보면 관리 기록이 있는 주인은 지난 대화를 듣지 못했다 (CodeRabbit 리뷰). 꺼낼 것이 없으면 3일 안은 그대로 최근 관리
+            MemoryEntry recall = rest == null ? RecallTarget(input.Memory) : null;
+            bool recallFirst = recall != null && days.HasValue && days.Value >= RecallAfterCareDays;
+            if (days.HasValue && days.Value <= RecentCareDays && !recallFirst)
             {
                 // ② 최근 관리: 주인이 해 준 일을 떠올리게 한다. 일어난 일만 적으면 Mi:dm 이 "덕분에 더 맑아졌어요"처럼
                 // 언제 무엇을 해 줬는지 빼고 고마워했다(S04 2/3). 고마워할 일을 적되, '주인이'를 넣으면 Kanana 가 주인에게
@@ -701,7 +749,6 @@ namespace Jamkkaebi.Npc
                 Candidates(request, NpcActions.AnswerStatus);
                 return;
             }
-            MemoryEntry recall = rest == null ? RecallTarget(input.Memory) : null;
             if (recall != null)
             {
                 // ③ 지난 대화: 게임이 꺼내기로 정한다. 그 기억 하나만 주고, 상관없는 상태(선명도)는 뺀다. 띄우면 그 기억에 꺼냈음을 표시한다
@@ -726,9 +773,10 @@ namespace Jamkkaebi.Npc
             string before = Upper(input.Clarity);
             string after = string.IsNullOrEmpty(input.ClarityAfterCare) ? "CLEAR" : Upper(input.ClarityAfterCare);
             int? days = DaysSince(input.LastPurifiedAt, input.Today);
-            bool partly = PartlyRestored(before, days);
-            // 흐려짐·재봉인이어도 한 칸 올라 흐려짐이 된 정령(partly)은 며칠 전에 관리받았다 — "오랜만에"가 아니다
-            bool longGap = (days.HasValue && days.Value >= LongGapDays) || ((before == "FADED" || before == "RESEALED") && !partly);
+            bool partly = PartlyRestored(before, input.LastPurifiedAt, input.Now, input.Today);
+            // 흐려짐·재봉인이어도 한 칸 올라 흐려짐이 된 정령(partly)은 며칠 전에 관리받았다 — "오랜만에"가 아니다.
+            // 지난 시간으로 덜 나은 흐려짐이면 날짜로는 3일이어도(23시 → 사흘 뒤 0시 1분) "오랜만에"가 아니다 (CodeRabbit 리뷰)
+            bool longGap = !partly && ((days.HasValue && days.Value >= LongGapDays) || before == "FADED" || before == "RESEALED");
 
             // '너를'은 빼고 적는다 — 모델이 "너를 관리해 줘서"처럼 옮기면 다듬기가 지운다 (탭 상황 문장과 같은 까닭, 2026-11-27)
             string situation = longGap
@@ -824,6 +872,8 @@ namespace Jamkkaebi.Npc
             string thing = null;
             // 되돌림은 원래 이름이 반가운 것 하나만 말한다 (원래 이름의 생김새를 기뻐할 거리로 삼으면 새 이름을 깎아내리는 말처럼 들릴 수 있다)
             string hook = usable && change != NpcNaming.Restore ? NpcNaming.Hook(applied, persona, request.Nickname, out thing) : null;
+            // 아무것도 닮지 않은 이름에는 그 도깨비의 것을 싣지 않는다 (2026-12-09 결정) — 미리 만든 보통 대사를 그대로 쓴다.
+            // 닮은 이름(ownThings·looks)만 그 것을 상황 문장에 싣고, 그 것을 말한 대사만 쓴다 (NpcNaming.MissingThingIn)
             request.Situation = NpcNaming.Situation(change, hook, thing);
             request.Facts.Add(new Fact(NpcFactKeys.NameChange, change));
             if (usable)

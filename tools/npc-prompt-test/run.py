@@ -694,14 +694,19 @@ def ask_prefix(scene, variation):
     return ASK_PREFIXES["resealed" if clarity_of(fact_of(scene, "clarity")) == "재봉인" else "faded"][pick]
 
 
-LONG_GAP_DAYS = 7  # C# NpcContextBuilder.LongGapDays
+LONG_GAP_DAYS = 3  # C# NpcContextBuilder.LongGapDays
+# 덜 나은 흐려짐의 안부 상황 문장 가운데 상태 부분. C# NpcContextBuilder.PartlyRestoredSituation 과 같다
+PARTLY_RESTORED_EVENT = "너는 최근에 관리를 받아 다시 깨어났지만 아직 흐리다."
 
 
 def partly_restored_ask(scene):
-    """재봉인에서 한 칸 올라 흐려짐이 된 정령의 안부인지 (사실 칸이 흐려짐이고 마지막 관리가 7일 안). 방금 관리받았으므로 아직 덜 나았다고 말한다.
-    C# PromptAssembler.PartlyRestoredAsk 와 같다."""
+    """재봉인에서 한 칸 올라 흐려짐이 된 정령의 안부인지 (사실 칸이 흐려짐이고 마지막 관리가 3일 안). 방금 관리받았으므로 아직 덜 나았다고 말한다.
+    문맥 조립은 지난 시간으로 정해(23시 → 사흘 뒤 0시 1분은 날짜로 3일) 날 수 사실만으로는 모자라므로, 상황 문장에 덜 나은 흐려짐 문장이 있어도
+    덜 나은 흐려짐으로 본다 (CodeRabbit 리뷰). C# PromptAssembler.PartlyRestoredAsk 와 같다."""
     if not needs_ask(scene) or clarity_of(fact_of(scene, "clarity")) != "흐려짐":
         return False
+    if PARTLY_RESTORED_EVENT in (scene.get("event") or ""):
+        return True
     days = parse_int(fact_of(scene, "last_care_days_ago"))
     return days is not None and 0 <= days < LONG_GAP_DAYS
 
@@ -2005,8 +2010,8 @@ def fix_no_record(line, variant=0):
     line = re.sub("오(?:랜|래간)만에 ?(?:보는구나|보네|보는걸|보는군|보자(?![가-힣])|봤네|봤구나|봐(?![가-힣])|만났네|만났구나|마주쳤네)", greeting, line)
     line = re.sub("오(?:랜|래간)만에 ?보니", "만나니", line)
     line = re.sub("오(?:랜|래간)만에 ?봐서", "만나서", line)
-    # 그 밖의 '오랜만에'는 꾸밈말 자리라 지우지 않고 '이렇게'로 바꿔 넣는다 (absence_to_this_way, 2026-11-26)
-    line = absence_to_this_way(line)
+    # 그 밖의 '오랜만에'는 꾸밈말 자리라 지우지 않고 '이렇게'(variant 에 따라 '오늘'·'지금')로 바꿔 넣는다 (absence_to_this_way, 2026-11-26·12-09)
+    line = absence_to_this_way(line, variant)
     return re.sub("(?<![가-힣])(?:또|다시) ?(?=왔)", "", line)
 
 
@@ -2016,14 +2021,44 @@ ABSENCE_ADVERB_RE = re.compile("(?:(?:정말|진짜|참|너무|되게) )?오(?:�
 ABSENCE_ADVERB_ALONE_RE = re.compile("(?:(?:정말|진짜|참|너무|되게) )?오(?:랜|래간)만에(?=[ ,]|$),? ?")
 
 
-def absence_to_this_way(line):
+# 꾸밈말 '오랜만에' 자리에 바꿔 넣는 말 (absence_to_this_way). C# NpcLineChecks.ThisWayWords 와 같다
+THIS_WAY_WORDS = ("이렇게", "오늘", "지금")
+AGAIN_BEFORE_RE = re.compile("(?<![가-힣])(?:또|다시) $")
+# '오랜만'을 바꿔 넣는 말의 번호 수 (인사말·꾸밈말 자리의 말 가운데 많은 쪽). C# NpcLineChecks.AbsenceVariants 와 같다
+ABSENCE_VARIANTS = max(len(NO_RECORD_GREETINGS), len(THIS_WAY_WORDS))
+
+
+def this_way_word_at(line, at, variant, used):
+    """at 자리의 '오랜만에'에 넣을 말: variant 번째부터 차례로, 대사에 이미 있거나(낱말 머리로 — '오늘은'도 '오늘'이다) 이 대사에 넣은 말이면 건너뛴다.
+    '또·다시' 바로 뒤에는 '이렇게'만. 맞는 말이 없으면 '이렇게'. C# NpcLineChecks.ThisWayWordAt 과 같다."""
+    after_again = AGAIN_BEFORE_RE.search(line[:at]) is not None
+    start = max(variant, 0)
+    for k in range(len(THIS_WAY_WORDS)):
+        word = THIS_WAY_WORDS[(start + k) % len(THIS_WAY_WORDS)]
+        if word in used or (after_again and word != THIS_WAY_WORDS[0]) or re.search("(?<![가-힣])" + word, line):
+            continue
+        return word
+    return THIS_WAY_WORDS[0]
+
+
+def absence_to_this_way(line, variant=0):
     """꾸밈말 '오랜만에'를 지우지 않고 '이렇게'로 바꿔 넣는다 ("와, 오랜만에 찾아왔네." → "와, 이렇게 찾아왔네."). 뒤에 '이렇게'가 있으면 지우고,
     꾸밀 말이 없으면(쉼표·끝 앞) 지운다. 붙여 쓴 움직임말 밖의 말("오랜만에야")은 그대로 두어 출력 검사가 거른다. C# NpcLineChecks.AbsenceToThisWay 와 같다.
-    2026-11-26 PC 기기 흐름 시험: 지우기만 해서 "와, 찾아왔네."처럼 꾸밈말 자리가 빈 토막이 검사를 통과했다."""
+    2026-11-26 PC 기기 흐름 시험: 지우기만 해서 "와, 찾아왔네."처럼 꾸밈말 자리가 빈 토막이 검사를 통과했다.
+    variant 는 바꿔 넣을 말(THIS_WAY_WORDS)의 번호다 — 0 이면 '이렇게'. 고친 대사가 최근 대사와 같으면 출력 검사가 다음 번호로 다시 고친다 (2026-12-09, pick_no_record_variant).
+    그 말이 이미 대사에 있으면 다음 말, '또·다시' 바로 뒤에는 '이렇게'만, 한 대사의 '오랜만에' 둘에는 서로 다른 말을 넣는다."""
     if not line:
         return line
     line = ABSENCE_BEFORE_THIS_WAY_RE.sub("", line)
-    line = ABSENCE_ADVERB_RE.sub("이렇게 ", line)
+    original = line
+    used = []
+
+    def replace(match):
+        word = this_way_word_at(original, match.start(), variant, used)
+        used.append(word)
+        return word + " "
+
+    line = ABSENCE_ADVERB_RE.sub(replace, line)
     return ABSENCE_ADVERB_ALONE_RE.sub("", line)
 
 
@@ -2035,7 +2070,7 @@ FIRST_VISIT_AGAIN_RE = re.compile("(?<![가-힣])(?:다시|또|자주|늘|매번
 FIRST_VISIT_TODAY_ALSO_RE = re.compile("(?<![가-힣])오늘도 " + ARRIVAL_AHEAD)
 
 
-def fix_long_absence(line, visit_days):
+def fix_long_absence(line, visit_days, variant=0):
     """최근 방문이 7일 안에 있는데 "오랜만에 와 줘서"라고 한 말을 "또 와 줘서"로 고친다 (단골에게 "오랜만"이라고 해서 거의 모든 시도가 걸렸다, 2026-11-14 시험 S13).
     방문 기록이 없거나 7일 넘게 비었으면 그대로 둔다. C# NpcLineChecks.FixLongAbsence 와 같다."""
     if not line or not visit_days:
@@ -2045,7 +2080,7 @@ def fix_long_absence(line, visit_days):
         # 처음 온 친구: "오랜만이야"는 "반가워", "오랜만에 와 줘서"는 "와 줘서" (지난 만남을 지어내지 않는다). "오랜만에 보니"는 "만나니" — 지우면 "보니"만 남는다
         line = re.sub("오(?:랜|래간)만에 ?보니", "만나니", line)
         line = fix_absence_clause(line, "반가워")
-        return absence_to_this_way(line)  # "오랜만에 와 줘서" → "이렇게 와 줘서" (2026-11-26, 예전에는 지웠다)
+        return absence_to_this_way(line, variant)  # "오랜만에 와 줘서" → "이렇게 와 줘서" (2026-11-26, 예전에는 지웠다)
     gaps = earlier_visit_gaps(visit_days)
     if not gaps or min(gaps) >= 7:
         return line
@@ -2056,7 +2091,7 @@ def fix_long_absence(line, visit_days):
     line = fix_absence_clause(line, again)
     if re.search("(?<![가-힣])또(?![가-힣])", line):
         # 이미 "또 왔네"라고 했으면 "또 왔네, 또 와서"처럼 겹치지 않게 '또'로 바꾸지 않는다 (2026-11-17 22:27 시험 S06 #1). 지우지 않고 '이렇게'로 (2026-11-26)
-        line = absence_to_this_way(line)
+        line = absence_to_this_way(line, variant)
     else:
         line = re.sub("오(?:랜|래간|랜 |래간 )만에", "또", line)
     return line.replace("또 또", "또")
@@ -2418,12 +2453,12 @@ def normalize_speech(line, label, name=None, own_things=None, nickname=None, vis
     line = fix_call_honorific(line, call_name)  # '도윤님께서'를 strip_nim 이 '도윤한테서'로 만들기 전에
     line = strip_nim(line, nickname)
     line = fix_no_record(line, no_record_variant) if no_record else line
-    line = fix_long_absence(line, visit_days)
+    line = fix_long_absence(line, visit_days, no_record_variant)
     line = strip_address(guest_to_friend(fix_body_state(fix_own_possessive(line, own_things))), name)
     # 플레이어에게 플레이어를 남 얘기하듯 말하지 않는다 (너를·도윤을 → 지움). 지운 뒤 "오랜만에 찾아줘서"가 드러나므로 기록 고침을 한 번 더 한다
     line = drop_player_reference(player_pronouns_to_name(line, call_name), call_name)
     line = fix_no_record(line, no_record_variant) if no_record else line
-    line = fix_long_absence(line, visit_days)
+    line = fix_long_absence(line, visit_days, no_record_variant)
     if not line:
         return line
     # "덕분에, 관리해 줘서 고마워."처럼 첫 낱말 뒤에 쉼표를 찍으면 어색하다 (첫 낱말을 정해 준 뒤 생겼다)
@@ -2432,7 +2467,7 @@ def normalize_speech(line, label, name=None, own_things=None, nickname=None, vis
     # 말 이음 고침(fix_line_flow)이 "또 오네"를 "또 왔네"로 바꾼 뒤에도 기록 고침을 한 번 더 한다 — 첫 방문·기록 없는 인사에 "또 왔네"가 남아
     # 기록 검사가 거르고 다시 만들었다 (CodeRabbit 리뷰). 아까도 온 손님("오늘(아까도 왔다)")의 '또'와 "또 놀러 와!"(앞날)는 예전처럼 둔다
     line = fix_no_record(line, no_record_variant) if no_record else line
-    line = fix_long_absence(line, visit_days)
+    line = fix_long_absence(line, visit_days, no_record_variant)
     # 말줄임을 합치면 '?'가 어미 바로 뒤로 온다 ("기분이 좋구나...?"→"기분이 좋구나?"). 이때 평서 어미의 '?'를 한 번 더 고친다 (CodeRabbit 리뷰)
     # 말끝의 "…, 도윤이!"는 부르는 말 "도윤아!"로 고친 뒤에 본다 ("반갑다, 도윤이?" → "반갑다, 도윤아.")
     return fix_statement_question(fix_name_vocative(collapse_punctuation(line), call_name))
@@ -2500,6 +2535,37 @@ def keep_one_sentence(line, ask=False):
     return sentences[0] + " " + chosen if pick > 0 else chosen + " " + sentences[1]
 
 
+KEEP_ALONE_MIN_CORE = 5  # 혼자 남길 수 있는 문장의 글자 수 (부호·띄어쓰기를 뺀 것). keep_one_sentence 가 이보다 짧은 문장은 이웃 문장과 함께 남긴다
+
+
+def keep_thanks_sentences(line, max_chars, finish=None, usable=None, address=None):
+    """관리 감사(thank_calm·thank_joyful) 대사를 줄인다. 두 문장까지 쓰는 행동인데 예전에는 keep_one_sentence 가 고마움 문장만 남겨, 모델이 쓴 둘째 문장을 버리고 대사끼리 같아졌다
+    (2026-12-08 Kanana 시험 S08 "몸이 너무 가뿐해! 관리해 줘서 고마워, 진짜!" → "관리해 줘서 고마워, 진짜!").
+    차례: ① 이웃한 두 문장(둘째가 끝 부호로 끝난 것)의 다듬은 글(finish)이 max_chars 안이면 둘 다 — 고마움이 든 짝 먼저 ② keep_one_sentence 가 고르는 것
+    ③ 혼자 설 수 있는 다른 문장(글자 5 이상, 끝 부호, 다듬은 글이 max_chars 안). 다듬은 글이 usable(출력 검사의 나머지를 통과)인 첫 것을 고르고, 없으면 ② 그대로 —
+    예전과 같은 대사라 다시 만드는 횟수가 늘지 않는다. usable 이 None 이면 차례의 첫 것.
+    ①의 두 문장 가운데 하나라도 끝맺지 못했으면(incomplete_ending — "몸이 가벼워져서.") 짝으로 두지 않는다 — 출력 검사는 마지막 문장만 보아 앞 문장의 토막이 남았다
+    (CodeRabbit 리뷰). address 는 지금 상대를 부르는 말. C# NpcLineChecks.KeepThanksSentences 와 같다."""
+    single = keep_one_sentence(line, False)
+    sentences = sentences_of(line)
+    if len(sentences) <= 1:
+        return single
+    finished = lambda text: (finish(text) or text) if finish else text
+    ends_with_mark = lambda text: bool(text.rstrip()) and text.rstrip()[-1] in ".!?…~"
+    has_thanks = lambda text: "고마" in text or "감사" in text
+    pairs = [sentences[i] + " " + sentences[i + 1] for i in range(len(sentences) - 1)
+             if ends_with_mark(sentences[i + 1]) and incomplete_ending(sentences[i], address) is None and incomplete_ending(sentences[i + 1], address) is None
+             and len(finished(sentences[i] + " " + sentences[i + 1])) <= max_chars]
+    choices = [p for p in pairs if has_thanks(p)] + [p for p in pairs if not has_thanks(p)] + [single]
+    for sentence in sentences:
+        if (len(PUNCT_RE.sub("", sentence)) >= KEEP_ALONE_MIN_CORE and ends_with_mark(sentence) and len(finished(sentence)) <= max_chars
+                and sentence not in choices):
+            choices.append(sentence)
+    if usable is None:
+        return choices[0]
+    return next((choice for choice in choices if usable(finished(choice))), single)
+
+
 def reversed_call(line, call_name):
     """플레이어를 목적어로 '부르는' 말 ("발굴자를 불러서 반가워", "도윤을 부르니") — 주인이 도깨비를 부른 상황에서 도깨비가 플레이어를 부른 것처럼 뒤바뀐 말. 없으면 None.
     C# NpcLineChecks.ReversedCall 과 같다."""
@@ -2510,6 +2576,7 @@ def reversed_call(line, call_name):
 
 
 SELF_TALK_ACTIONS = ("thank_calm", "thank_joyful", "answer_status", "recall_talk")
+THANKS_ACTIONS = ("thank_calm", "thank_joyful")  # 두 문장까지 쓰는 관리 감사 (keep_thanks_sentences). C# NpcOutputValidator.IsThanks 와 같다
 DISCOVERY_ENDING_RE = re.compile("(?:는구나|로구나|구나|군)(?:[.!?…~]|$)")
 
 
@@ -3614,14 +3681,21 @@ def ask_fallback_candidates(scene, variation, prefix, recent, max_len=None):
     return out
 
 
-def speech_fixed(said, action, scene, persona, no_record_variant=0):
-    """말투 다듬기 → 한 문장 줄이기 → 인사 끝·'오늘도'·자기 솜씨 고치기. C# NpcOutputValidator.SpeechFixed 와 같다."""
+def speech_fixed(said, action, scene, persona, no_record_variant=0, fit_limit=None, thanks_usable=None):
+    """말투 다듬기 → 한 문장 줄이기 → 인사 끝·'오늘도'·자기 솜씨 고치기. C# NpcOutputValidator.SpeechFixed 와 같다.
+    fit_limit·thanks_usable: 관리 감사의 남길 문장 고르기(keep_thanks_sentences)에 준다 — 띄울 길이 제한, 고른 문장이 출력 검사의 나머지를 통과하는지.
+    fit_limit 이 없으면(시험 도구의 일부 경로) 예전처럼 한 문장 줄이기만 한다."""
     label = (persona.get("endingHint") or {}).get("label")
     line = normalize_speech(said, label, persona["name"], persona.get("ownThings"), scene.get("nickname"), fact_of(scene, "visit_days"), address_name(scene),
                             no_record_applies(scene), no_record_variant)
     # 상황에 맞는 한 문장으로 줄인다 (지난 대화 꺼내기는 기억의 내용이 뒤 문장에 있을 수 있어 건드리지 않는다)
     if action != "recall_talk":
-        line = keep_one_sentence(line, asks_care(scene, action))
+        if action in THANKS_ACTIONS and fit_limit is not None:
+            # 관리 감사는 길이에 들면 두 문장을 남기고, 남긴 것이 최근 대사와 같으면 모델이 쓴 다른 문장으로 바꾼다 (2026-12-09). 다듬은 글은 아래의 자기 솜씨·'네 ○○' 고치기를 거친 것
+            line = keep_thanks_sentences(line, fit_limit, lambda text: fix_bare_own_thing(fix_craft_spectator(text), persona.get("ownThings")), thanks_usable,
+                                         address_name(scene))
+        else:
+            line = keep_one_sentence(line, asks_care(scene, action))
         # 인사 끝을 먼저 고친다: "오늘도 무사히 왔구나"의 '무사히'를 지워야 '오늘도'가 와 있는 일 앞에 붙어 '오늘'로 고쳐진다 (2026-12-05)
         if action in GREETING_ACTIONS:
             line = fix_greeting_tail(line)
@@ -3683,14 +3757,17 @@ def as_shown(line, action, scene, persona, max_len, forbidden_groups=None):
     return complete_plain(line, action, scene, persona, max_len, forbidden_groups) or line
 
 
-def pick_no_record_variant(said, action, scene, persona, recent, limit=None, truncated=False, forbidden_groups=None):
+def pick_no_record_variant(said, action, scene, persona, recent, limit=None, truncated=False, forbidden_groups=None, thanks_usable=None):
     """기록 없는 '오랜만'을 바꿔 넣은 말 때문에 최근 대사와 같아지면 다른 말(NO_RECORD_GREETINGS)을 고른다. 고칠 '오랜만'이 없거나 다 겹치면 0. C# NpcOutputValidator 와 같다.
     견주는 것은 길이에 맞춰 줄인 뒤의 대사(마지막 반복 검사와 같은 글)이고, 인사에 지어낸 사정이 남는 말은 건너뛴다 (CodeRabbit 리뷰)."""
-    if not recent or not no_record_applies(scene) or not LONG_ABSENCE_RE.search(said or ""):
+    # 기록 없는 장면의 인사말과 꾸밈말 '오랜만에' 자리의 말(방문 기록 장면도, 2026-12-09)을 같은 번호로 바꾼다. C# NpcOutputValidator 의 fixesAbsence 와 같다
+    if not recent or not (no_record_applies(scene) or fact_of(scene, "visit_days")) or not LONG_ABSENCE_RE.search(said or ""):
         return 0
 
+    fit_limit = limit + LENGTH_TOLERANCE if limit is not None else None
+
     def comparable(variant):
-        line = speech_fixed(said, action, scene, persona, variant)
+        line = speech_fixed(said, action, scene, persona, variant, fit_limit, thanks_usable)
         fitted = fit_sentences(line, limit + LENGTH_TOLERANCE, truncated) if limit is not None and line else None
         return fitted if fitted is not None else line
 
@@ -3698,14 +3775,35 @@ def pick_no_record_variant(said, action, scene, persona, recent, limit=None, tru
     shown_len = limit + LENGTH_TOLERANCE if limit is not None else None
     if find_similar(as_shown(comparable(0), action, scene, persona, shown_len, forbidden_groups), recent) is None:
         return 0
-    for variant in range(1, len(NO_RECORD_GREETINGS)):
-        line = speech_fixed(said, action, scene, persona, variant)
+    first_line = speech_fixed(said, action, scene, persona, 0, fit_limit, thanks_usable)
+    for variant in range(1, ABSENCE_VARIANTS):
+        line = speech_fixed(said, action, scene, persona, variant, fit_limit, thanks_usable)
+        if line == first_line:
+            continue  # 이 번호로도 같은 대사 (바꿔 넣을 '오랜만'이 그 말이 아니다)
         fitted = fit_sentences(line, limit + LENGTH_TOLERANCE, truncated) if limit is not None and line else line
         if fitted is None:
             continue  # 길이에 맞지 않는 말은 고르면 뒤에서 길이X 로 걸린다 (CodeRabbit 리뷰)
         if greeting_probe(fitted, action) is None and find_similar(as_shown(fitted, action, scene, persona, shown_len, forbidden_groups), recent) is None:
             return variant
     return 0
+
+
+def line_hits(line, said, scene, forbidden_groups, normalize=True):
+    """내보낼 대사(line)의 금칙어 + (다듬었으면) 다듬기 전 대사(said)에서만 보이는 것. C# NpcOutputValidator.ContentCheck 의 금칙어 부분과 같다.
+    evaluate 와 관리 감사의 남길 문장 고르기(thanks_usable)가 함께 쓴다 — 고르기가 마지막 검사와 다른 금칙어 판정을 하지 않게."""
+    hits = forbidden_hits(line, forbidden_groups)
+    if normalize:
+        # 말투 다듬기가 '네가'를 지우면 "네가 관리를 안 해줘서"의 탓하는 말이 문장으로 안 보인다 — 다듬기 전 대사로도 '지나친 퉁명스러움·무시' 묶음을 본다 (CodeRabbit 리뷰)
+        hits += [h for h in forbidden_hits(said, forbidden_groups) if h.startswith("지나친 퉁명스러움·무시:") and h not in hits]
+        # 설명문도 같다: "발굴자가 그림을 그리고 있다."에서 '발굴자가'를 지우면 주어가 없어 안 걸린다. 다듬기 전 대사에서 걸린 설명문이 내보낼 대사에 남아 있을 때만 거른다 (CodeRabbit 리뷰)
+        line_core = SPACE_RE.sub("", line or "")
+        hits += [h for h in forbidden_hits(said, forbidden_groups)
+                 if h.startswith(NARRATION_LABEL) and h not in hits and narration_kept(h[len(NARRATION_LABEL):], line_core)]
+        # 주인 장면에서 주인을 '손님'이라 부른 말도 다듬기 전 대사로 본다: 다듬기가 '손님'을 '친구'로 바꿔 "아침에 이렇게 반가운 친구가 있을 줄이야!"
+        # (2026-12-05 13:20 시험 S24 #1, 원본 '반가운 손님')가 띄워졌다. 손님→친구는 구경 온 친구를 부르는 손님 장면의 말이다 (12월 결과 주인 장면에 8건)
+        if scene.get("mode") == "owner":
+            hits += [h for h in forbidden_hits(said, forbidden_groups) if h.startswith(GUEST_HIT) and h not in hits]
+    return hits
 
 
 def evaluate(obj, scene, persona, limit, forbidden_groups, truncated=False, normalize=True, variation=0, recent=None):
@@ -3724,7 +3822,26 @@ def evaluate(obj, scene, persona, limit, forbidden_groups, truncated=False, norm
     said = clean_line(obj.get("line", ""))
     # 게임처럼 검사 전에 흔한 어미를 그 도깨비 말투로 고친다 (--no-normalize 면 고치지 않는다). 첫 낱말 앞에 붙은 글자도 뗀다 ("후훨씬" → "훨씬")
     started = fix_starter_prefix(said, starter_word(scene, variation)) if normalize else said
-    full_line = speech_fixed(started, action, scene, persona, pick_no_record_variant(started, action, scene, persona, recent, limit, truncated, forbidden_groups)) if normalize else said
+    fit_limit = limit + LENGTH_TOLERANCE
+
+    def thanks_usable(finished):
+        # 관리 감사의 남길 문장 후보가 마지막 검사(game_problem 의 길이·금칙어·외국어·내용·인사말뿐·첫 낱말뿐·대사 안 반복·최근 대사 반복)를 통과하는지.
+        # C# NpcOutputValidator.ThanksPasses 와 같은 차례. 후보마다 같은 앞 검사(JSON·행동·대상·빈 대사·줄바꿈)는 보지 않는다
+        fitted_text = fit_sentences(finished, fit_limit, truncated)
+        if not fitted_text or line_hits(fitted_text, said, scene, forbidden_groups) or FOREIGN_RE.search(fitted_text) is not None:
+            return False
+        if content_problem(fitted_text, action, scene, persona):
+            return False
+        if action in PLAIN_CHECKED_ACTIONS and len(PUNCT_RE.sub("", fitted_text)) < MIN_GREETING_CORE:
+            return False
+        if starter_only(fitted_text, scene, variation) or inner_repeat(fitted_text):
+            return False
+        return find_repeat(fitted_text, recent) is None
+
+    full_line = (speech_fixed(started, action, scene, persona,
+                              pick_no_record_variant(started, action, scene, persona, recent, limit, truncated, forbidden_groups, thanks_usable),
+                              fit_limit, thanks_usable)
+                 if normalize else said)
     # 모델이 안부 답하기를 골랐을 때만 앞 문장을 붙이고 부탁을 채운다 (C# NpcOutputValidator 와 같다, Copilot 리뷰)
     prefix = ask_prefix(scene, variation) if asks_care(scene, action) else None
     ask_filled = False
@@ -3742,18 +3859,7 @@ def evaluate(obj, scene, persona, limit, forbidden_groups, truncated=False, norm
     forbidden = [SPACE_RE.sub("", w) for w in scene.get("forbidden", []) + [persona["name"], name_stem(persona["name"])]]
     keywords = scene.get("mustMention")
     examples = persona.get("examples")
-    hits = forbidden_hits(line, forbidden_groups)
-    if normalize:
-        # 말투 다듬기가 '네가'를 지우면 "네가 관리를 안 해줘서"의 탓하는 말이 문장으로 안 보인다 — 다듬기 전 대사로도 '지나친 퉁명스러움·무시' 묶음을 본다 (CodeRabbit 리뷰)
-        hits += [h for h in forbidden_hits(said, forbidden_groups) if h.startswith("지나친 퉁명스러움·무시:") and h not in hits]
-        # 설명문도 같다: "발굴자가 그림을 그리고 있다."에서 '발굴자가'를 지우면 주어가 없어 안 걸린다. 다듬기 전 대사에서 걸린 설명문이 내보낼 대사에 남아 있을 때만 거른다 (CodeRabbit 리뷰)
-        line_core = SPACE_RE.sub("", line or "")
-        hits += [h for h in forbidden_hits(said, forbidden_groups)
-                 if h.startswith(NARRATION_LABEL) and h not in hits and narration_kept(h[len(NARRATION_LABEL):], line_core)]
-        # 주인 장면에서 주인을 '손님'이라 부른 말도 다듬기 전 대사로 본다: 다듬기가 '손님'을 '친구'로 바꿔 "아침에 이렇게 반가운 친구가 있을 줄이야!"
-        # (2026-12-05 13:20 시험 S24 #1, 원본 '반가운 손님')가 띄워졌다. 손님→친구는 구경 온 친구를 부르는 손님 장면의 말이다 (12월 결과 주인 장면에 8건)
-        if scene.get("mode") == "owner":
-            hits += [h for h in forbidden_hits(said, forbidden_groups) if h.startswith(GUEST_HIT) and h not in hits]
+    hits = line_hits(line, said, scene, forbidden_groups, normalize)
     copied = copied_example(line, examples) if examples and line else ""
     return {
         "json_ok": True,
@@ -3863,11 +3969,10 @@ def care_partial(result):
     return after != "" and clarity_of(after) != "선명"
 
 
-def pick_fallback(content, scene, recent):
-    """기본 대사로 대신할 때 게임이 띄울 대사 (RuleBasedReactionGenerator 를 흉내 낸다). 기본 대사 파일이 없으면 None.
-    후보 고르기(손님 방문 횟수 → preferredActions → 첫 후보)·안부 변형·최근 대사 피하기·바로 앞 대사 피하기가 같다. 고르기는 무작위다."""
+def fallback_action(content, scene):
+    """기본 대사로 대신할 때 게임이 고를 행동 (RuleBasedReactionGenerator: 손님 방문 횟수 → preferredActions → 첫 후보). 기본 대사 파일이 없으면 None."""
     data = content.get("default_lines")
-    if not data:
+    if not data or not scene.get("candidates"):
         return None
     spirit = next((s for s in data["spirits"] if s["relicId"] == scene["relicId"]), data["fallback"])
     ids = [c["action"] for c in scene["candidates"]]
@@ -3877,7 +3982,54 @@ def pick_fallback(content, scene, recent):
         # 같은 날 다시 온 손님은 날 수가 1이어도 단골 알아보기다 (returning_visitor)
         want = "wander_recall" if returning_visitor(int(visits) if visits and visits.isdigit() else None, fact_of(scene, "visit_days")) else "wander_greet"
         action = want if want in ids else None
-    action = action or next((a for a in spirit.get("preferredActions", []) if a in ids), ids[0])
+    return action or next((a for a in spirit.get("preferredActions", []) if a in ids), ids[0])
+
+
+# 그 자리 생성이 실패했을 때(검사에 걸림·모델 오류) 기본 대사 대신 띄우는 말 — 다시 만들지 않는다 (2026-12-09, --attempts 기본 1).
+# 정화 부탁 장면(흐려짐·재봉인 안부)은 부탁이 빠지지 않게 기본 대사 그대로. C# NpcRequestManager.ForgotLines·ForgetOnFailure 와 같다
+FORGOT_LINES = ("하려던 말이 있었는데 까먹어버렸어...", "하려던 말이 있었는데 까먹어버렸어ㅠ", "하려던 말이 있었는데 까먹어버렸어ㅜㅜ")
+
+
+def pick_forgot_line(content, recent):
+    """까먹은 말 하나 (띄운 차례로 돈다). C# NpcRequestManager.PickForgotLine 과 같다."""
+    turn = content.get("forgot_turn", 0)
+    content["forgot_turn"] = turn + 1
+    return forgot_line_at(turn, recent)
+
+
+def forgot_line_at(turn, recent):
+    """turn 번째(0부터) 까먹은 말: turn 번째 끝부터 돌며 최근 대사에 없는 것, 모두 있으면 turn 번째 것. C# NpcRequestManager.ForgotLineAt 과 같다."""
+    start = turn % len(FORGOT_LINES)
+    for k in range(len(FORGOT_LINES)):
+        line = FORGOT_LINES[(start + k) % len(FORGOT_LINES)]
+        if line not in (recent or []):
+            return line
+    return FORGOT_LINES[start]
+
+
+def failure_kind(content, scene):
+    """그 자리 생성이 실패했을 때 게임이 띄울 것의 종류: 정화 부탁 장면(기본 대사가 고른 행동이 부탁)이면 "기본 대사", 그 밖은 "까먹은 말".
+    기본 대사 파일이 없거나 후보가 없으면 "기본 대사". 무작위를 쓰지 않는다 (Verify 가 C# 과 견준다)."""
+    action = fallback_action(content, scene)
+    return "기본 대사" if action is None or asks_care(scene, action) else "까먹은 말"
+
+
+def failure_line(content, scene, recent):
+    """그 자리 생성이 실패했을 때 게임이 띄울 대사와 그 종류(failure_kind)."""
+    kind = failure_kind(content, scene)
+    if kind == "까먹은 말":
+        return pick_forgot_line(content, recent), kind
+    return pick_fallback(content, scene, recent), kind
+
+
+def pick_fallback(content, scene, recent):
+    """기본 대사로 대신할 때 게임이 띄울 대사 (RuleBasedReactionGenerator 를 흉내 낸다). 기본 대사 파일이 없으면 None.
+    후보 고르기(fallback_action)·안부 변형·최근 대사 피하기·바로 앞 대사 피하기가 같다. 고르기는 무작위다."""
+    data = content.get("default_lines")
+    if not data:
+        return None
+    spirit = next((s for s in data["spirits"] if s["relicId"] == scene["relicId"]), data["fallback"])
+    action = fallback_action(content, scene)
     kind = ""
     if action == "answer_status":
         clarity, days = fact_of(scene, "clarity"), fact_of(scene, "last_care_days_ago")
@@ -3937,10 +4089,13 @@ def run_enforced(args, content, model, variant, scene, persona, rep, seed, recen
         if args.retry_within and metrics and metrics.get("wall_ms", 0) > args.retry_within * 1000:
             break
     row["attempts"] = attempt
-    row["final"] = "SLM" if problem is None else "기본 대사"
     row["rejected"] = " / ".join(rejected)
-    # 기본 대사로 대신했으면 게임이 띄울 기본 대사를 고른다. 대사 칸은 마지막 시도의 모델 대사 그대로 두고, 띄운 것은 따로 적는다
-    row["fallback_line"] = (pick_fallback(content, scene, recent) or "") if problem else ""
+    # 실패했으면 게임이 띄울 대사를 고른다(까먹은 말, 정화 부탁 장면은 기본 대사). 대사 칸은 마지막 시도의 모델 대사 그대로 두고, 띄운 것은 따로 적는다
+    if problem:
+        fallback_line, row["final"] = failure_line(content, scene, recent)
+    else:
+        fallback_line, row["final"] = None, "SLM"
+    row["fallback_line"] = fallback_line or ""
     row["shown_line"] = row["fallback_line"] if problem else row.get("line", "")
     row["address_used"] = address_used(row["shown_line"], scene)
     row["address_ok"] = address_contradiction(row["shown_line"], scene) is None if row["shown_line"] else None
@@ -4065,9 +4220,9 @@ def parse_args():
     p.add_argument("--repeat", type=int, default=1, help="장면마다 반복 횟수")
     p.add_argument("--retry-within", type=float, default=0,
                    help="한 번 만드는 데 이 초보다 오래 걸렸으면 검사에 걸려도 다시 만들지 않는다 (게임의 SlmReactionGenerator.RetryOnlyWithin 은 1.5초). 0 이면 따지지 않는다")
-    p.add_argument("--attempts", type=int, default=2,
+    p.add_argument("--attempts", type=int, default=1,
                    help="출력 검사(자기 이름·어미 섞임·반복 등)에 걸리면 곁들일 거리를 바꿔 다시 만드는 횟수(처음 포함). "
-                        "게임의 SlmReactionGenerator.MaxAttempts 와 같은 기본 2. 1 이면 다시 만들지 않는다")
+                        "게임의 SlmReactionGenerator.MaxAttempts 와 같은 기본 1 — 다시 만들지 않고 까먹은 말을 띄운다 (2026-12-09, 예전 기본 2)")
     p.add_argument("--no-normalize", dest="normalize", action="store_false",
                    help="검사 전에 흔한 어미를 도깨비 말투로 고치는 단계(normalize_speech)를 끈다. 고치기 전과 비교할 때 쓴다")
     p.add_argument("--no-format", dest="format", action="store_false",

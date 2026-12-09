@@ -228,7 +228,7 @@ namespace Jamkkaebi.Npc
         public const string StoryIndex = "story_index";             // 그 실화가 stories 의 몇 번째인지 (0부터). 프롬프트에는 싣지 않고, 규칙 기반 생성기가 같은 이야기 대사를 고를 때 쓴다
         public const string SpiritName = "spirit_name";             // 이름 짓기: 적용된 이름. 대사에 넣어도 되는 이름일 때만 넣는다 (NpcNaming.Usable). 프롬프트의 사실 칸에 '받은 이름'으로 싣는다
         public const string NameChange = "name_change";             // 이름 짓기: first(처음 지어 줌) · rename(새 이름으로 바꿈) · restore(원래 이름으로 되돌림)
-        public const string NameEcho = "name_echo";                 // 이름 짓기: 닮음(echo) 거리일 때 그 이름이 닮은 도깨비의 것 ("구름 무늬"). 프롬프트에는 싣지 않는다 (상황 문장에 있다)
+        public const string NameEcho = "name_echo";                 // 이름 짓기: 닮음(echo) 거리일 때 그 이름이 닮은 도깨비의 것 ("구름 무늬"·"까만 옻칠"). 이것을 말한 대사를 먼저 쓴다 (NpcNaming.MissingThingIn). 프롬프트에는 싣지 않는다 (상황 문장에 있다)
         public const string NameHook = "name_hook";                 // 이름 짓기: 그 이름에서 기뻐할 거리 owner · echo · rhythm · short · long (없으면 넣지 않음, NpcNaming.Hook)
     }
 
@@ -437,6 +437,13 @@ namespace Jamkkaebi.Npc
         /// (NpcPrompt.Background, LlmUnityModelBackend 의 '뒤에서 만들기는 나눠 읽는다'). 게임이 보내는 요청은 false 그대로 둔다.
         /// </summary>
         public bool Background { get; set; }
+
+        /// <summary>
+        /// 이 생성에 주어진 시간. 요청 관리자가 그 자리 생성에 붙인다(SlmTimeout 에서 같은 상황을 기다린 시간을 뺀 것 — 이 시간이 지나면 생성을 취소한다).
+        /// SLM 생성기는 닮은 이름의 다시 만들기(EchoMissing)를 RetryOnlyWithin(1.5초) 대신 이 남은 시간 안에서 한다 (CodeRabbit 리뷰).
+        /// null 이면 모른다(미리 만들기·게임이 생성기를 바로 부를 때) — 예전처럼 RetryOnlyWithin 을 쓴다. 게임이 보내는 요청은 null 그대로 둔다.
+        /// </summary>
+        public TimeSpan? TimeBudget { get; set; }
 
         /// <summary>
         /// 최근 대사만 바꾼 사본 (나머지 값은 모두 그대로 — 속성을 하나씩 옮겨 적지 않고 통째로 복사해, 값이 늘어도 빠지지 않는다).

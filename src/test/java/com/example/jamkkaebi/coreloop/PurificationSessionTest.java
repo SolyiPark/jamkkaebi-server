@@ -193,7 +193,7 @@ class PurificationSessionTest extends CoreLoopApiTestSupport {
                 """)
                 .andExpect(status().isCreated());
 
-        clock.advance(java.time.Duration.ofDays(8));
+        clock.advance(java.time.Duration.ofDays(4));
         post(player, "/api/purifications", """
                 {"relicId":1,"difficulty":"EASY"}
                 """)
