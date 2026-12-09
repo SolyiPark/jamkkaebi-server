@@ -10,7 +10,7 @@ AI 반응 생성기의 클라이언트 쪽 코드다. 생성기 두 가지와 �
 - **이야기 듣기는 AI 로 만들지 않는다.** 2B 모델이 사실을 지어내거나 필요한 내용을 빼먹어서, 검수한 이야기 대사 3개(`default_lines.json` 의 `stories`)를 차례로 꺼내 쓴다.
 - **SLM 생성기:** 프롬프트 조립 → 모델 호출 → 출력 검사를 하고, 검사를 통과한 반응만 돌려준다. 모델 런타임은 `INpcModelBackend` 로 감싸 끼운다 — 폰은 `LlmUnityModelBackend`, 에디터·개발은 `LmStudioModelBackend`.
 - **LLMUnity 백엔드 (출시용):** 폰 안에서 모델을 돌리는 `INpcModelBackend`. LLMUnity(llama.cpp)로 모델을 올리고 내리며, 모든 LLMUnity 호출을 Unity 메인 스레드에서 한다. 실기기 시험 순서는 [DEVICE_TEST.md](DEVICE_TEST.md).
-- **LM Studio 백엔드 (개발용):** PC의 LM Studio 서버에 HTTP로 붙는 `INpcModelBackend`. Unity 에디터에서 진짜 모델(Gemma 4 E2B)로 흐름 전체를 돌려 볼 때 쓴다.
+- **LM Studio 백엔드 (개발용):** PC의 LM Studio 서버에 HTTP로 붙는 `INpcModelBackend`. Unity 에디터에서 진짜 모델(기본 Kanana 1.5 2.1B)로 흐름 전체를 돌려 볼 때 쓴다.
 - **출력 검사기:** 모델 출력의 JSON, 후보 포함 여부, 대사 길이, 줄바꿈, 금칙어, 자기 이름, 존댓말·반말 섞기, 최근 대사와 같은지를 확인한다. 길면 다 버리지 않고 제한 안에 드는 앞 문장만 남긴다. 관리 감사(두 문장까지 쓰는 대사)는 두 문장이 제한 안이면 둘 다 남긴다(2026-12-09, `KeepThanksSentences`). 인사말뿐인 인사("왔구나!", "어서 와.")는 버리지 않고 지금 상대를 부르는 말을 붙여 쓰고("왔구나, 하늘아!"), "어서 왔니?·왔군·왔다니" 같은 꼴은 모두 "어서 와"로 고친다(2026-11-26 기기 시험 ver8: 탭 인사 실패의 두 갈래). 기록과 어긋나는 꾸밈말 '오랜만에'는 지우지 않고 '이렇게'로 바꿔 넣는다("와, 오랜만에 찾아왔네." → "와, 이렇게 찾아왔네." — 지우기만 하면 "와, 찾아왔네."처럼 꾸밈말 자리가 빈 토막이 검사를 통과했다, `AbsenceToThisWay`). 바꿔 넣은 대사가 최근 대사와 같으면 '오늘'·'지금'으로 바꿔 다시 본다(2026-12-09). 걸리면 SLM 생성기가 곁들일 거리를 바꿔 한 번 더 만들고, 그래도 걸리면 `Failed(InvalidOutput)`.
 - **프롬프트 조립기:** 요청 한 건을 SLM에 보낼 프롬프트로 만든다. `tools/npc-prompt-test/run.py`로 시험하며 다듬은 프롬프트와 **글자 하나까지 같은** 프롬프트를 만든다. 시스템 메시지는 도깨비마다 고정이라 llama.cpp 가 다시 읽지 않는다.
 - **실화 돌리기(`StoryRotation`):** 이야기 듣기 때마다 도깨비의 실화 3개를 돌려 가며 고른다. 다 들려줄 때까지 같은 이야기를 반복하지 않는다.
@@ -713,14 +713,17 @@ llama.cpp 는 프롬프트 앞부분이 글자 하나까지 같으면 이미 읽
 
 ## 에디터에서 실제 모델로 돌리기 (LM Studio 백엔드)
 
-PC에서 LM Studio 서버를 켜 두고(Developer 탭, 포트 1234) 백엔드만 바꿔 끼우면, 에디터에서 진짜 Gemma로 대사가 나온다.
+PC에서 LM Studio 서버를 켜 두고(Developer 탭, 포트 1234) 백엔드만 바꿔 끼우면, 에디터에서 진짜 모델(기본 Kanana)로 대사가 나온다.
 
 ```csharp
 INpcModelBackend backend = new LmStudioModelBackend(new LmStudioOptions
 {
     BaseUrl = "http://127.0.0.1:1234",    // localhost 는 Windows 에서 요청마다 약 2초 늦다 (아래 표)
     Model = "kanana-1.5-2.1b-instruct-2505"   // LM Studio 모델 목록의 이름 그대로
+    // UseJsonSchema 는 기본 false — Kanana 는 JSON 스키마를 보내면 HTTP 400 이다
 });
+// 형식 제약이 없으니 프롬프트에 형식 설명을 싣는다. 빠뜨리면 SlmReactionGenerator 가 ArgumentException 으로 거절한다
+var assembler = new PromptAssembler(personas, actions, new PromptOptions { DescribeFormat = true });
 var slm = new SlmReactionGenerator(backend, assembler, validator);
 var manager = new NpcRequestManager(slm, rule) { SlmTimeout = TimeSpan.FromSeconds(30) };  // PC가 느리면 넉넉히
 await slm.LoadAsync(ct);   // 모델이 목록에 있는지 확인하고, 짧게 한 번 불러 메모리에 올린다
@@ -734,7 +737,7 @@ await slm.LoadAsync(ct);   // 모델이 목록에 있는지 확인하고, 짧게
 | `MinP` · `BackgroundMinP` | 없음 · 없음 | 정하면 그 자리 생성·미리 만들기에 `min_p` 로 보낸다. LM Studio 의 OpenAI 호환 엔드포인트가 요청의 `min_p` 를 받는지 문서로 확인하지 못해 기본으로는 보내지 않는다(모델 설정의 min_p, 기본 0.05 를 따른다) |
 | `Temperature` · `MaxTokens` | 0.7 · 40 | 프롬프트 시험(run.py)과 같다. 40토큰 = JSON 뼈대 약 5(`{"line": "`) + 대사 약 30 (2026-11-13: 64 → 40. 응답 시간은 쓰는 토큰 수에 비례한다). 넘치면 끝난 문장까지만 쓴다. 두 문장까지 쓰는 대사(관리 감사·지난 대화)는 GBNF 일 때 80 (`NpcPrompt.MaxTokens`, 2026-11-26) |
 | `DisableThinking` | true | 생각 모드 끄기(`reasoning_effort: none`). 켜면 Gemma 4가 대사를 비워 돌려준다 |
-| `UseJsonSchema` | true | `prompt.JsonSchema` 를 형식 제약으로 넘긴다. 형식 제약 없는 기기 런타임을 흉내 내려면 false |
+| `UseJsonSchema` | false | `prompt.JsonSchema` 를 형식 제약(`response_format`)으로 넘긴다. 기본 모델 Kanana 1.5 2.1B 는 켜면 LM Studio 가 HTTP 400("does not match the expected peg-native format")을 돌려줘서 기본으로 끈다(2026-12-09, 그전 true). 끄면 조립기를 `PromptOptions { DescribeFormat = true }` 로 만든다 — 형식 제약도 형식 설명도 없으면 `SlmReactionGenerator` 가 만들 때 `ArgumentException` 으로 거절한다(모든 요청이 조용히 기본 대사로 바뀌지 않게). JSON 스키마를 받는 모델(Gemma 등)이면 켜고 `DescribeFormat` 은 끈다 |
 | `SystemInUser` | false | 시스템 메시지를 사용자 메시지 앞에 붙여 한 메시지로 보낸다. LM Studio 의 채팅 틀이 시스템 메시지를 빼먹는 모델(EXAONE 4.0 1.2B)에 켠다. 프롬프트 시험(run.py)은 `--system-in-user auto` 로 입력 토큰 수를 보고 알아서 정한다 |
 | `WarmUp` | true | `LoadAsync` 에서 모델을 미리 올린다. 안 하면 첫 요청이 모델 로드 때문에 시간 초과된다 |
 | `Seed` | 없음 | 정하면 결과가 재현된다 |
@@ -780,6 +783,7 @@ slm.Unload();              // 정화 미니게임에 들어갈 때 (메모리를
 **`INpcModelBackend` 구현할 때** (다른 런타임. `LlmUnityModelBackend` · `LmStudioModelBackend` 가 참고 구현이다)
 - `CompleteAsync` 는 모델이 낸 글을 **고치지 않고** 그대로 돌려준다. 검사는 생성기가 한다.
 - 런타임이 형식 제약을 받으면 `prompt.Grammar`(GBNF) 나 `prompt.JsonSchema` 를 넘긴다. 형식 제약이 없는 런타임이면 `PromptOptions.DescribeFormat = true` 로 프롬프트에 형식 설명을 싣는다.
+- 설정에 따라 형식 제약을 넘기지 않을 수 있으면 `INpcFormatConstraint.ConstrainsFormat` 을 구현한다. `SlmReactionGenerator` 가 만들 때 이것이 false 인데 조립기에 형식 설명이 없으면(`PromptAssembler.DescribesFormat`) `ArgumentException` 으로 거절한다. 두 참고 구현은 이미 구현한다(LM Studio: `UseJsonSchema`, LLMUnity: `Grammar != None`).
 - `PrepareAsync(system)` 는 시스템 메시지를 미리 읽혀 둔다. 앞부분을 다시 쓰지 않는 런타임이면 바로 끝내도 된다.
 - 무거운 일은 백그라운드 스레드에서 하고, 취소되면 `OperationCanceledException` 을 던진다.
 

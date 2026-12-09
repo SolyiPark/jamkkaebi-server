@@ -19,7 +19,9 @@ namespace Jamkkaebi.Npc
             Temperature = 0.7;
             BackgroundTemperature = 0.9;
             MaxTokens = 40;
-            UseJsonSchema = true;
+            // 기본 모델 Kanana 1.5 2.1B 는 response_format(JSON 스키마)을 보내면 LM Studio 가 HTTP 400 을 돌려준다 — 기본으로 끈다 (2026-12-09).
+            // 끄면 프롬프트에 형식 설명을 실어야 한다(PromptOptions.DescribeFormat = true). 짝이 안 맞으면 SlmReactionGenerator 가 만들 때 거절한다
+            UseJsonSchema = false;
             DisableThinking = true;
             SystemInUser = false;
             WarmUp = true;
@@ -59,7 +61,11 @@ namespace Jamkkaebi.Npc
         /// <summary>정하면 결과가 재현된다. 비교 시험용.</summary>
         public int? Seed { get; set; }
 
-        /// <summary>prompt.JsonSchema 를 response_format 으로 넘겨 행동·대상을 후보 안으로 묶는다.</summary>
+        /// <summary>
+        /// prompt.JsonSchema 를 response_format 으로 넘겨 행동·대상을 후보 안으로 묶는다. 기본 false — 기본 모델 Kanana 는 켜면 HTTP 400 이다
+        /// ("does not match the expected peg-native format"). 끄면 PromptOptions.DescribeFormat 을 켠 조립기와 함께 써야 한다
+        /// (SlmReactionGenerator 가 짝을 검사한다). JSON 스키마를 받는 모델(Gemma 등)이면 켜고 DescribeFormat 은 끈다.
+        /// </summary>
         public bool UseJsonSchema { get; set; }
 
         /// <summary>
@@ -102,7 +108,7 @@ namespace Jamkkaebi.Npc
 
     /// <summary>
     /// <b>개발용</b> 모델 백엔드. PC 에서 돌아가는 LM Studio 서버(OpenAI 호환 API)에 HTTP 로 붙는다.
-    /// Unity 에디터에서 진짜 모델(Gemma 4 E2B)로 상호작용 흐름 전체를 돌려 볼 때 쓴다. 같은 Wi-Fi 의 폰에서 PC 의 LM Studio 를
+    /// Unity 에디터에서 진짜 모델(기본 Kanana 1.5 2.1B)로 상호작용 흐름 전체를 돌려 볼 때 쓴다. 같은 Wi-Fi 의 폰에서 PC 의 LM Studio 를
     /// 쓸 수도 있다. 출시 빌드에는 기기 안에서 도는 런타임(LiteRT-LM, LLMUnity 등)의 백엔드를 쓴다.
     ///
     /// <list type="bullet">
@@ -112,7 +118,7 @@ namespace Jamkkaebi.Npc
     /// <item>Unload: 진행 중인 요청을 취소하고 더 받지 않는다. LM Studio 의 모델은 내리지 않는다 (LM Studio 가 관리).</item>
     /// </list>
     /// </summary>
-    public sealed class LmStudioModelBackend : INpcModelBackend, IDisposable
+    public sealed class LmStudioModelBackend : INpcModelBackend, INpcFormatConstraint, IDisposable
     {
         private readonly LmStudioOptions options;
         private readonly HttpClient http;
@@ -145,6 +151,12 @@ namespace Jamkkaebi.Npc
         public bool IsLoaded
         {
             get { return loaded; }
+        }
+
+        /// <summary>JSON 스키마(response_format)를 보내는지 — LmStudioOptions.UseJsonSchema.</summary>
+        public bool ConstrainsFormat
+        {
+            get { return options.UseJsonSchema; }
         }
 
         /// <summary>마지막 생성 호출의 측정값. 아직 없으면 null.</summary>

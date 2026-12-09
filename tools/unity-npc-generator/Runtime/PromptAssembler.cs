@@ -433,6 +433,12 @@ namespace Jamkkaebi.Npc
             this.options = options;
         }
 
+        /// <summary>프롬프트에 출력 형식 설명을 싣는지 (PromptOptions.DescribeFormat). 형식 제약이 없는 백엔드와 짝을 맞추는 데 쓴다.</summary>
+        public bool DescribesFormat
+        {
+            get { return options.DescribeFormat; }
+        }
+
         /// <summary>
         /// 프롬프트를 만든다. 페르소나가 아직 없는 도깨비, 후보가 없는 요청, 정해진 대사를 쓰는 요청(이야기 듣기)이면 null —
         /// 그때는 규칙 기반 생성기로 대신한다.

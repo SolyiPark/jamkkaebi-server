@@ -39,6 +39,17 @@ public interface UserRelicRepository extends JpaRepository<UserRelic, Long> {
             """)
     List<EraCompletion> countCompletedByEra(@Param("userIds") Collection<Long> userIds);
 
+    /**
+     * 기준 시각이 마지막 정화보다 이른 완료 유물 — 흐려짐으로 복구해 기준 시각을 흐려짐 기간만큼 당겨 둔 것뿐이다
+     * (선명·최초 완료는 둘이 같다). 선명도 기간을 바꾸는 마이그레이션({@code ClarityAnchorMigration})이 읽는다.
+     */
+    @Query("""
+            SELECT ur FROM UserRelic ur
+             WHERE ur.status = com.example.jamkkaebi.relic.domain.RelicStatus.COMPLETED
+               AND ur.clarityAnchorAt < ur.lastPurifiedAt
+            """)
+    List<UserRelic> findAllWithClarityAnchorBeforeLastPurified();
+
     /** 이 사용자의 유물(도깨비·받침대 배치 포함)을 지운다. 탈퇴할 때 부른다({@code AccountDeletionService}). */
     @Modifying(flushAutomatically = true)
     @Query("DELETE FROM UserRelic ur WHERE ur.userId = :userId")

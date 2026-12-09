@@ -210,6 +210,23 @@ public class UserRelic extends BaseTimeEntity {
         this.clarityAnchorAt = clarityAnchorAt;
     }
 
+    /**
+     * 선명도 기간이 바뀌어 저장된 기준 시각을 새 기간으로 옮긴다. 데이터 마이그레이션({@code ClarityAnchorMigration})만 쓴다 —
+     * 돌봄 횟수·마지막 정화 시각은 그대로다.
+     *
+     * @throws IllegalStateException    오염 관리를 마치지 않은 유물
+     * @throws IllegalArgumentException 기준 시각이 마지막 정화보다 늦은 경우 (기준 시각은 정화한 그 순간 이후일 수 없다)
+     */
+    public void migrateClarityAnchor(LocalDateTime clarityAnchorAt) {
+        if (!isCompleted() || lastPurifiedAt == null) {
+            throw new IllegalStateException("오염 관리를 마치지 않은 유물의 선명도 기준 시각은 옮길 수 없습니다.");
+        }
+        if (clarityAnchorAt.isAfter(lastPurifiedAt)) {
+            throw new IllegalArgumentException("선명도 기준 시각은 마지막 정화보다 늦을 수 없습니다.");
+        }
+        this.clarityAnchorAt = clarityAnchorAt;
+    }
+
     public void renameSpirit(String customName) {
         this.customName = customName;
     }

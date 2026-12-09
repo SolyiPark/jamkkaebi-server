@@ -151,6 +151,7 @@ public static class Program
         Section("CheckReview1205j", () => CheckReview1205j(personas));
         Section("CheckDiversity1209", () => CheckDiversity1209(personas, forbidden));
         Section("CheckForgotKind1209", () => CheckForgotKind1209(scenes, lines, expectedPath));
+        Section("CheckFormatPairing1209", () => CheckFormatPairing1209(forbidden, personas, actions, lines));
         if (args.Length > 3 && args[3] == "--live-store")
         {
             int liveRepeat;
@@ -5553,7 +5554,8 @@ public static class Program
         string reply = "{\"action\":\"greet\",\"target\":\"player\",\"line\":\"어흠, 오셨구려.\"}";
         var server = new FakeHttp();
         server.Respond = (path, body, ct) => Task.FromResult(path == "/v1/models" ? Http(HttpStatusCode.OK, models) : Http(HttpStatusCode.OK, Chat(reply, 0)));
-        var backend = new LmStudioModelBackend(new LmStudioOptions { BaseUrl = "http://test:1234/" }, server);
+        // JSON 스키마를 넘기는 길을 보려고 켠다 (기본은 2026-12-09 부터 끔 — CheckFormatPairing1209)
+        var backend = new LmStudioModelBackend(new LmStudioOptions { BaseUrl = "http://test:1234/", UseJsonSchema = true }, server);
         var assembler = new PromptAssembler(personas, actions);
         NpcPrompt prompt = assembler.Build(Request(8, InteractionMode.Owner, NpcInputs.Tap, NpcActions.Greet));
 
@@ -11361,6 +11363,88 @@ public static class Program
         OutputCheck visitGuest = validator.Check(Out("wander_greet", "player", "어서 와, 손님이 와서 반가워!"), visit1);
         Check(visitGuest.Problem == OutputProblem.None && visitGuest.Line == "어서 와, 친구가 와서 반가워!",
                 "손님 장면의 '손님'은 예전처럼 '친구'로 ← " + visitGuest.Line + " (" + visitGuest.Problem + " " + visitGuest.Detail + ")");
+    }
+
+    // CodeRabbit 리뷰 (2026-12-09): LM Studio 기본 모델을 Kanana 로 바꾸면서 UseJsonSchema 는 true 로 남아, 게임의 프롬프트가 response_format 을 보내
+    // Kanana 가 HTTP 400 을 돌려주고 모든 요청이 기본 대사로 바뀌었다 (올리기는 스키마를 보내지 않아 성공해서 드러나지 않았다).
+    // ① 기본값을 Kanana 에 맞춘다(스키마 끔) ② 형식 제약도 형식 설명도 없는 짝은 SlmReactionGenerator 가 만들 때 거절한다 — LM Studio·LLMUnity 모두
+    private static void CheckFormatPairing1209(ForbiddenCatalog forbidden, PersonaCatalog personas, ActionCatalog actions, DefaultLineCatalog lines)
+    {
+        Console.WriteLine("=== CodeRabbit 리뷰 (LM Studio 기본값과 형식 제약·형식 설명의 짝) ===");
+        string models = "{\"data\":[{\"id\":\"kanana-1.5-2.1b-instruct-2505\"}],\"object\":\"list\"}";
+        string reply = "{\"action\":\"greet\",\"target\":\"player\",\"line\":\"어흠, 오늘도 반가워.\"}";   // 8번(마패)은 반말 — 페르소나를 넘긴 검사기가 하오체를 거른다
+        // Kanana 를 흉내 내는 가짜 서버: response_format 이 오면 HTTP 400, 아니면 답한다
+        var kanana = new FakeHttp();
+        kanana.Respond = (path, body, ct) => Task.FromResult(path == "/v1/models" ? Http(HttpStatusCode.OK, models)
+                : body.Contains("\"response_format\"") ? Http(HttpStatusCode.BadRequest, "{\"error\":\"response_format does not match the expected peg-native format\"}")
+                : Http(HttpStatusCode.OK, Chat(reply, 0)));
+        var plain = new PromptAssembler(personas, actions);
+        var describing = new PromptAssembler(personas, actions, new PromptOptions { DescribeFormat = true });
+        Func<NpcOutputValidator> validator = () => new NpcOutputValidator(new NpcLineFilter(forbidden), personas);
+        Func<SlmReactionGenerator, NpcRequestManager> managerOf = g => new NpcRequestManager(g, new RuleBasedReactionGenerator(lines, new Random(7)));
+
+        // 1) 기본값이 기본 모델과 맞는다
+        var defaults = new LmStudioOptions();
+        Check(defaults.Model == "kanana-1.5-2.1b-instruct-2505" && !defaults.UseJsonSchema, "LM Studio 기본: 모델 Kanana, JSON 스키마 끔 (Kanana 는 켜면 HTTP 400)");
+        Check(!plain.DescribesFormat && describing.DescribesFormat, "조립기가 형식 설명을 싣는지 알려 줌 (PromptOptions.DescribeFormat)");
+
+        // 2) 전제 — 고치기 전의 기본값(스키마 켬): 올리기는 되지만 생성은 400 이라 요청 관리자가 기본 대사로 바꾼다
+        using (var schemaOn = new LmStudioModelBackend(new LmStudioOptions { UseJsonSchema = true }, kanana))
+        {
+            var before = new SlmReactionGenerator(schemaOn, plain, validator());
+            before.LoadAsync(CancellationToken.None).Wait();
+            ReactionResult failed = before.GenerateAsync(Tap(8), CancellationToken.None).Result;
+            NpcResponse fallback = Ask(managerOf(before), Tap(8));
+            Check(schemaOn.IsLoaded && !failed.IsSuccess && failed.FailReason == FailReason.Error && fallback.Reaction.Source == ReactionSource.Rule,
+                    "전제: 스키마를 켜면 Kanana 는 올리기만 되고 생성은 HTTP 400 → 기본 대사 ← " + failed.FailReason + " / " + fallback.Reaction.Source);
+        }
+
+        // 3) 고친 기본값 + 형식 설명(README 의 에디터 설정 그대로): 스키마 없이 보내고 형식 설명을 실어 SLM 대사가 나온다
+        using (var backend = new LmStudioModelBackend(new LmStudioOptions(), kanana))
+        {
+            Check(!backend.ConstrainsFormat, "LM Studio 기본 백엔드는 형식 제약을 넘기지 않는다고 알림");
+            var slm = new SlmReactionGenerator(backend, describing, validator());
+            slm.LoadAsync(CancellationToken.None).Wait();
+            NpcResponse response = Ask(managerOf(slm), Tap(8));
+            var sent = (Dictionary<string, object>)Json.DeserializeObject(kanana.Bodies[kanana.Bodies.Count - 1]);
+            string user = (string)((IEnumerable)sent["messages"]).Cast<Dictionary<string, object>>().Last()["content"];
+            Check(response.ShouldShow && response.Reaction.Source == ReactionSource.Slm && response.Reaction.Line.Contains("반가워")
+                    && !sent.ContainsKey("response_format") && user.Contains(PromptAssembler.RuleJson),
+                    "기본값 + 형식 설명: response_format 없이 보내고 사용자 메시지에 형식 설명을 실어 SLM 대사가 나옴 ← "
+                    + response.Reaction.Source + " " + response.Reaction.Line);
+        }
+
+        // 4) 짝 검사: 형식 제약도 형식 설명도 없으면 만들 때 거절한다 (모델이 JSON 모양을 몰라 모든 요청이 조용히 기본 대사로 바뀌지 않게)
+        using (var lmDefault = new LmStudioModelBackend(new LmStudioOptions(), kanana))
+        using (var lmSchema = new LmStudioModelBackend(new LmStudioOptions { UseJsonSchema = true }, kanana))
+        {
+            Check(RefusesPairing(lmDefault, plain, validator()), "LM Studio 기본값(스키마 끔) + 형식 설명 없는 조립기 → ArgumentException(assembler)");
+            Check(!RefusesPairing(lmDefault, describing, validator()) && !RefusesPairing(lmSchema, plain, validator())
+                    && !RefusesPairing(lmSchema, describing, validator()),
+                    "LM Studio: 스키마를 끄고 형식 설명을 싣거나, 스키마를 켜면 받음");
+        }
+        var unityNone = new LlmUnityModelBackend(new FakeLlmRuntime("{}"), new LlmUnityOptions { Grammar = LlmUnityGrammar.None }, null);
+        var unityGbnf = new LlmUnityModelBackend(new FakeLlmRuntime("{}"), new LlmUnityOptions { Grammar = LlmUnityGrammar.Gbnf }, null);
+        var unitySchema = new LlmUnityModelBackend(new FakeLlmRuntime("{}"), new LlmUnityOptions { Grammar = LlmUnityGrammar.JsonSchema }, null);
+        Check(!unityNone.ConstrainsFormat && unityGbnf.ConstrainsFormat && unitySchema.ConstrainsFormat && new LlmUnityOptions().Grammar == LlmUnityGrammar.Gbnf,
+                "LLMUnity: Grammar None 만 형식 제약이 없다고 알림 (기본 Gbnf)");
+        Check(RefusesPairing(unityNone, plain, validator()), "LLMUnity Grammar None + 형식 설명 없는 조립기 → ArgumentException(assembler)");
+        Check(!RefusesPairing(unityNone, describing, validator()) && !RefusesPairing(unityGbnf, plain, validator()) && !RefusesPairing(unitySchema, plain, validator()),
+                "LLMUnity: None 은 형식 설명과, Gbnf·JsonSchema 는 그대로 받음");
+        Check(!RefusesPairing(new FakeBackend { Reply = reply }, plain, validator()), "형식 제약을 알리지 않는 백엔드(INpcFormatConstraint 없음)는 검사하지 않음 (예전 그대로)");
+    }
+
+    private static bool RefusesPairing(INpcModelBackend backend, PromptAssembler assembler, NpcOutputValidator validator)
+    {
+        try
+        {
+            new SlmReactionGenerator(backend, assembler, validator);
+            return false;
+        }
+        catch (ArgumentException e)
+        {
+            return e.ParamName == "assembler" && !(e is ArgumentNullException);
+        }
     }
 
     // 2026-12-09 대사 다양성 (2026-12-08 Kanana 시험 분석): ① 관리 감사의 두 문장 남기기 ② 보관함 뼈대 겹침 ④ 미리 만들기 샘플링(LM Studio 본문) ⑤ '오랜만에' 자리의 말 돌리기.

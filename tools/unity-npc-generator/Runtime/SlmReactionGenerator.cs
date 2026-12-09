@@ -45,6 +45,17 @@ namespace Jamkkaebi.Npc
         NpcModelStatus Status { get; }
     }
 
+    /// <summary>
+    /// 출력 형식을 런타임이 강제하는지(GBNF·JSON 스키마) 알려 주는 백엔드 (<see cref="LlmUnityModelBackend"/>·<see cref="LmStudioModelBackend"/>).
+    /// 강제하지 않으면 모델은 프롬프트의 형식 설명(PromptOptions.DescribeFormat)만 보고 JSON 을 쓴다 — 둘 다 없으면 JSON 이 아닌 글이 나와
+    /// 모든 요청이 기본 대사로 바뀐다. SlmReactionGenerator 가 만들 때 그 짝을 검사한다. 이 인터페이스가 없는 백엔드는 검사하지 않는다.
+    /// </summary>
+    public interface INpcFormatConstraint
+    {
+        /// <summary>생성 요청에 형식 제약(GBNF·JSON 스키마)을 넘기는지.</summary>
+        bool ConstrainsFormat { get; }
+    }
+
     /// <summary>모델 상태. 한 번 읽은 값으로 판단과 메모를 함께 정한다 (두 번 읽으면 그 사이에 바뀔 수 있다).</summary>
     public enum NpcModelStatus
     {
@@ -136,6 +147,14 @@ namespace Jamkkaebi.Npc
             if (validator == null)
             {
                 throw new ArgumentNullException("validator");
+            }
+            var format = backend as INpcFormatConstraint;
+            if (format != null && !format.ConstrainsFormat && !assembler.DescribesFormat)
+            {
+                // 형식 제약도 형식 설명도 없으면 모델이 JSON 모양을 몰라 출력 검사(NotJson)에 걸리고, 모든 요청이 기본 대사로 바뀐다 — 조용히 그러지 않게 만들 때 거절한다
+                throw new ArgumentException("백엔드가 형식 제약(GBNF·JSON 스키마)을 넘기지 않는데 프롬프트에 형식 설명이 없다. "
+                        + "PromptAssembler 를 PromptOptions { DescribeFormat = true } 로 만들거나, 형식 제약을 켠다 "
+                        + "(LmStudioOptions.UseJsonSchema · LlmUnityOptions.Grammar)", "assembler");
             }
             this.backend = backend;
             this.assembler = assembler;

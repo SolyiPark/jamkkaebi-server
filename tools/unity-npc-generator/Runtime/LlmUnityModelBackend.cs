@@ -244,7 +244,7 @@ namespace Jamkkaebi.Npc
     /// 시스템 메시지가 같으면(같은 도깨비와 이어 말함) 아무것도 하지 않는다.</item>
     /// </list>
     /// </summary>
-    public sealed class LlmUnityModelBackend : INpcModelBackend, INpcModelHealth
+    public sealed class LlmUnityModelBackend : INpcModelBackend, INpcModelHealth, INpcFormatConstraint
     {
         private readonly ILlmUnityRuntime runtime;
         private readonly LlmUnityOptions options;
@@ -311,6 +311,12 @@ namespace Jamkkaebi.Npc
                     return session != null && stalled != session;
                 }
             }
+        }
+
+        /// <summary>형식 제약(GBNF·JSON 스키마)을 넘기는지 — LlmUnityOptions.Grammar 가 None 이 아니면.</summary>
+        public bool ConstrainsFormat
+        {
+            get { return options.Grammar != LlmUnityGrammar.None; }
         }
 
         /// <summary>
