@@ -756,16 +756,21 @@ namespace Jamkkaebi.Npc
         /// <summary>
         /// 재봉인에서 한 칸 올라 흐려짐이 된 정령의 안부인지 (사실 칸이 흐려짐이고 마지막 관리가 3일 안). NpcContextBuilder.PartlyRestored 와 같다.
         /// 방금 관리받았으므로 "몸이 흐려졌어"(나빠졌다)·"마지막 관리가 0일 전이었어"가 아니라 아직 덜 나았다고 말한다. run.py 의 partly_restored_ask 와 같다.
+        /// 문맥 조립은 지난 시간으로 정해(23시 → 사흘 뒤 0시 1분은 날짜로 3일) 날 수 사실만으로는 모자라므로, 상황 문장에 덜 나은 흐려짐 문장
+        /// (NpcContextBuilder.PartlyRestoredSituation)이 있어도 덜 나은 흐려짐으로 본다 (CodeRabbit 리뷰).
         /// </summary>
         public static bool PartlyRestoredAsk(ReactionRequest request)
         {
-            if (!NpcLineChecks.NeedsAsk(request))
+            if (!NpcLineChecks.NeedsAsk(request) || !NpcClarity.IsFaded(request.FindFact(NpcFactKeys.Clarity)))
             {
                 return false;
             }
+            if (request.Situation != null && request.Situation.Contains(NpcContextBuilder.PartlyRestoredSituation))
+            {
+                return true;
+            }
             int days;
-            return NpcClarity.IsFaded(request.FindFact(NpcFactKeys.Clarity))
-                    && int.TryParse(request.FindFact(NpcFactKeys.LastCareDaysAgo), out days) && days >= 0 && days < NpcContextBuilder.LongGapDays;
+            return int.TryParse(request.FindFact(NpcFactKeys.LastCareDaysAgo), out days) && days >= 0 && days < NpcContextBuilder.LongGapDays;
         }
 
         /// <summary>이 요청이 쓸 수 있는 '이미 한 말'(코드가 정한 앞 문장) 전부. 최근 대사에서 앞 문장을 떼어 부탁 부분끼리 견줄 때 쓴다. 흐려진 안부가 아니면 빈 목록.</summary>

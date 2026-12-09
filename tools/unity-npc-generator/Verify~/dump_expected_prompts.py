@@ -54,6 +54,18 @@ for scene in content["scenes"]:
     persona = content["personas"][scene["relicId"]]
     expected["_askPartly"][scene["id"]] = [run.build_prompts(args, "single", partly, persona, content, v)[1] for v in (0, 1)]
 
+# 지난 시간으로 덜 나은 흐려짐(23시 → 사흘 뒤 0시 1분): 날 수 사실은 날짜로 센 3일이지만 상황 문장이 덜 나은 흐려짐이다 (CodeRabbit 리뷰).
+# 날 수로는 덜 나은 흐려짐이 아니어도 상황 문장을 보고 아직 덜 나았다고 말하고 며칠 전 변형을 쓰지 않는다 (variation 0·1)
+expected["_askPartlyLate"] = {}
+for scene in content["scenes"]:
+    if run.is_fixed(scene) or not run.needs_ask(scene) or run.fact_of(scene, "clarity") != "흐려짐":
+        continue
+    late = json.loads(json.dumps(scene))
+    late["event"] = "주인이 안부를 물었다. " + run.PARTLY_RESTORED_EVENT + " 주인에게 마저 닦아 달라고 부탁한다."
+    late["facts"] = [f for f in late["facts"] if f["key"] != "last_care_days_ago"] + [{"key": "last_care_days_ago", "value": 3}]
+    persona = content["personas"][scene["relicId"]]
+    expected["_askPartlyLate"][scene["id"]] = [run.build_prompts(args, "single", late, persona, content, v)[1] for v in (0, 1)]
+
 prompt_count = len(expected)
 
 # 그 자리 생성이 실패했을 때 띄울 것의 종류 (2026-12-09): 정화 부탁 장면은 "기본 대사", 그 밖은 "까먹은 말". C# 은 기본 대사가 고른 행동으로 NpcActions.AsksCare 를 본다

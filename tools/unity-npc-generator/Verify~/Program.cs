@@ -51,6 +51,28 @@ public static class Program
         Tuple.Create(4, "석류알", "석류"), Tuple.Create(4, "손오공", "원숭이 모습"),
         Tuple.Create(7, "리본", "리본"), Tuple.Create(7, "공주님", "아가씨 몸가짐")
     };
+    // 닮은 것의 낱말 가운데 어느 도깨비에게나 붙는 말. E 장면 판정(NamesEchoTrait)은 이 말만 말한 대사를 그 도깨비의 특징을 말한 것으로 세지 않는다 (CodeRabbit 리뷰)
+    private static readonly string[] EchoGenericParts = { "모습", "무늬", "몸가짐" };
+
+    /// <summary>
+    /// E 장면 판정: 띄운 대사가 닮은 것에서 그 도깨비만의 특징을 말했는지 — 닮은 것 전체("고양이 모습")나, 두루 쓰는 말(EchoGenericParts)이 아닌 두 글자 이상 낱말('고양이').
+    /// 생성기의 받아들이는 기준(NpcNaming.SaysEchoThing)은 '모습'만 말한 "나비, 내 모습이랑 꼭 닮았어!"도 받는다 — 그 기준은 그대로 두고 시험의 판정만 따로 본다 (CodeRabbit 리뷰).
+    /// 받은 이름 속 글자는 세지 않는다 (SaysEchoThing 과 같이 이름을 가리고 본다).
+    /// </summary>
+    private static bool NamesEchoTrait(string line, ReactionRequest request, string thing)
+    {
+        if (string.IsNullOrEmpty(line) || string.IsNullOrEmpty(thing))
+        {
+            return false;
+        }
+        string core = NpcLineFilter.Normalize(NpcNaming.Masked(line, NpcNaming.SpokenName(request), thing));
+        if (core.Contains(NpcLineFilter.Normalize(thing)))
+        {
+            return true;
+        }
+        return thing.Split(' ').Any(part => part.Length >= 2 && !EchoGenericParts.Contains(part) && core.Contains(part));
+    }
+
     private const int NoPersonaRelic = 10;   // 서버 시드 실화 나누기 검사는 이야기 돌리기 기록이 겹치지 않게 NoPersonaRelic + 1 을 쓴다
     private static int failures;
     // 2026-12-08 전의 기본 '쓴 뒤 채울 수' (탭 인사·손님 2, 나머지 1). 다시 만들기의 원리를 보는 예전 시험은 이 값으로 돈다 — 지금 기본은 상황마다 보관함 한도(Cache.MaxPerKey)
@@ -86,6 +108,14 @@ public static class Program
         if (args.Length > 3 && args[3] == "--device")
         {
             return DeviceRun.Run(args.Skip(4).ToArray(), ReadText(Path.Combine(testDataDir, "scenes.json")), personas, actions, lines, forbidden);
+        }
+        // 실제 모델 시험의 선택이 서로 어긋나면 검사를 돌리기 전에 사용법과 함께 멈춘다 (CodeRabbit 리뷰)
+        string optionError = args.Length > 3 && args[3] == "--live-name" ? LiveNameOptionError(args.Skip(4).ToList()) : null;
+        if (optionError != null)
+        {
+            Console.WriteLine(optionError);
+            Console.WriteLine("사용법: verify.exe <unity-npc-generator 폴더> <npc-prompt-test/data 폴더> <기준 프롬프트 json> --live-name [주소] [모델] [--format] [--no-prefetch] [--react-only | --echo-only]");
+            return 2;
         }
 
         // 묶음마다 Section 으로 돌린다 — 한 묶음이 예외로 멈춰도 실패로 세고 나머지 묶음의 결과를 본다
@@ -150,8 +180,9 @@ public static class Program
         Section("CheckReview1205i", () => CheckReview1205i(personas, forbidden));
         Section("CheckReview1205j", () => CheckReview1205j(personas));
         Section("CheckDiversity1209", () => CheckDiversity1209(personas, forbidden));
-        Section("CheckForgotKind1209", () => CheckForgotKind1209(scenes, lines, expectedPath));
+        Section("CheckForgotKind1209", () => CheckForgotKind1209(scenes, forbidden, personas, actions, lines, expectedPath));
         Section("CheckFormatPairing1209", () => CheckFormatPairing1209(forbidden, personas, actions, lines));
+        Section("CheckCodeRabbitMinor1209", () => CheckCodeRabbitMinor1209(forbidden, personas, actions, lines));
         if (args.Length > 3 && args[3] == "--live-store")
         {
             int liveRepeat;
@@ -161,7 +192,7 @@ public static class Program
         }
         else if (args.Length > 3 && args[3] == "--live-name")
         {
-            // 주소·모델은 '--' 로 시작하지 않는 앞의 두 값, 선택(--format·--no-prefetch·--react-only)은 자리와 상관없이 읽는다 —
+            // 주소·모델은 '--' 로 시작하지 않는 앞의 두 값, 선택(--format·--no-prefetch·--react-only·--echo-only)은 자리와 상관없이 읽는다 —
             // 예전에는 주소·모델 자리에서 읽어 "--live-name --react-only"가 '--react-only'를 주소로 읽었다 (CodeRabbit 리뷰)
             List<string> rest = args.Skip(4).ToList();
             List<string> values = rest.Where(a => !a.StartsWith("--", StringComparison.Ordinal)).ToList();
@@ -177,6 +208,19 @@ public static class Program
 
         Console.WriteLine(failures == 0 ? "모두 통과" : "실패 " + failures + "건");
         return failures == 0 ? 0 : 1;
+    }
+
+    /// <summary>
+    /// --live-name 뒤 선택이 어긋나면 그 까닭, 아니면 null. --react-only(M·C 장면만)와 --echo-only(E 장면만)는 서로 다른 장면만 골라,
+    /// 함께 주면 머리줄은 '장면 E'라 하고 실제로는 아무 장면도 돌리지 않은 채 "모두 통과"로 끝났다 (CodeRabbit 리뷰). 하나씩은 그대로 받는다.
+    /// </summary>
+    private static string LiveNameOptionError(IList<string> options)
+    {
+        if (options != null && options.Contains("--react-only") && options.Contains("--echo-only"))
+        {
+            return "--react-only 와 --echo-only 는 함께 쓸 수 없습니다 (하나만 고르세요).";
+        }
+        return null;
     }
 
     // ---------- 2026-12-01 도깨비별 첫 낱말 ----------
@@ -1334,6 +1378,22 @@ public static class Program
                 {
                     partly.Variation = v;
                     ok &= Same(id + "(덜 나은 흐려짐 " + v + ")", "사용자", wants[v], assembler.Build(partly).User);
+                }
+            }
+            // 지난 시간으로 덜 나은 흐려짐(날 수 사실은 3일, 상황 문장이 덜 나은 흐려짐)도 run.py 와 같은 프롬프트 (CodeRabbit 리뷰, dump_expected_prompts.py 와 같다)
+            if (expected.ContainsKey("_askPartlyLate") && ((Dictionary<string, object>)expected["_askPartlyLate"]).ContainsKey(id))
+            {
+                ReactionRequest late = ToRequest(scene);
+                late.Situation = "주인이 안부를 물었다. " + NpcContextBuilder.PartlyRestoredSituation + " 주인에게 마저 닦아 달라고 부탁한다.";
+                late.Facts.RemoveAll(f => f.Key == NpcFactKeys.LastCareDaysAgo);
+                late.Facts.Add(new Fact(NpcFactKeys.LastCareDaysAgo, "3"));
+                List<string> wants = ((IEnumerable)((Dictionary<string, object>)expected["_askPartlyLate"])[id]).Cast<object>().Select(o => (string)o).ToList();
+                for (int v = 0; v < 2; v++)
+                {
+                    late.Variation = v;
+                    ok &= Same(id + "(지난 시간으로 덜 나은 흐려짐 " + v + ")", "사용자", wants[v], assembler.Build(late).User);
+                    ok &= Check(PromptAssembler.PartlyRestoredAsk(late) && PromptAssembler.AskVariant(late) == "state",
+                            id + " 날 수 사실이 3일이어도 상황 문장이 덜 나은 흐려짐이면 덜 나은 흐려짐 안부 (며칠 전 변형 없음)");
                 }
             }
             // 문법도 모델이 적을 칸만 둔다: 행동·대상이 하나뿐이면 {"line"} 만, 대상만 하나뿐이면 {"action","line"}, 아니면 전부
@@ -7791,11 +7851,15 @@ public static class Program
                 ReactionRequest request = served.Item3;
                 string thing = request.FindFact(NpcFactKeys.NameEcho);
                 Check(request.FindFact(NpcFactKeys.NameHook) == NpcNaming.HookEcho && thing == e.Item3, "E" + (i + 1).ToString("00") + ": '" + e.Item2 + "'을 " + e.Item3 + "을(를) 닮은 이름으로 읽음 ← " + thing);
-                if (served.Item1 != "SLM" && served.Item1 != "미리" && served.Item1 != "기본")
+                // 띄운 것이 없으면(없음) 그 장면이 실패다 — 건너뛰면 다른 장면이 통과해 가려졌다 (CodeRabbit 리뷰)
+                if (served.Item1 == "없음")
                 {
+                    Check(false, "E" + (i + 1).ToString("00") + ": 이름 짓기에 띄운 대사가 없음");
                     continue;
                 }
-                bool said = thing != null && NpcNaming.SaysEchoThing(served.Item2, request);
+                // 판정은 생성기의 받아들이는 기준(SaysEchoThing)과 따로 본다: 닮은 것에서 '모습'·'무늬' 같은 두루 쓰는 말만 말한 대사("내 모습이랑 닮았어")는
+                // 그 도깨비의 특징("고양이 모습")을 말한 것이 아니다 (CodeRabbit 리뷰). 생성기의 기준은 그대로 둔다
+                bool said = thing != null && NpcNaming.SaysEchoThing(served.Item2, request) && NamesEchoTrait(served.Item2, request, thing);
                 Console.WriteLine("    → 닮은 것 '" + thing + "' " + (said ? "○" : "×"));
                 Check(said, "E" + (i + 1).ToString("00") + ": 띄운 대사(" + served.Item1 + ")가 닮은 것 '" + thing + "'을 말함 ← " + served.Item2);
                 if (served.Item1 == "기본")
@@ -7860,8 +7924,10 @@ public static class Program
                     reactFallback++;
                     continue;
                 }
-                if (served.Item1 != "SLM" && served.Item1 != "미리")
+                // 띄운 것이 없으면(없음) 그 장면이 실패다 — 건너뛰면 다른 장면이 통과해 가려졌다 (CodeRabbit 리뷰, E 장면과 같다)
+                if (served.Item1 == "없음")
                 {
+                    Check(false, pair.Key + ": 이름 짓기에 띄운 대사가 없음");
                     continue;
                 }
                 modelLines++;
@@ -7882,7 +7948,7 @@ public static class Program
             var careByRelic = new Dictionary<int, List<string>>();
             foreach (int relicId in reactRelics)
             {
-                NpcContextInput care = Owner(relicId, NpcInputs.Care, "FADED", 9);
+                NpcContextInput care = Owner(relicId, NpcInputs.Care, "FADED", 5);
                 care.ClarityAfterCare = "CLEAR";
                 care.Nickname = "도윤";
                 care.CareCount = 2;
@@ -9466,18 +9532,19 @@ public static class Program
         };
     }
 
-    // 실제 모델로도 돌려 볼 대표 상황 (--live)
+    // 실제 모델로도 돌려 볼 대표 상황 (--live). 선명도와 마지막 관리 날 수는 서버 기간(흐려짐 3일·재봉인 6일, Lv.3 건물이면 4일·7일) 안에서 고른다 —
+    // 흐려짐에 9·10일을 주면 서버에서는 이미 재봉인이라 깨워 달라는 상황을 닦아 달라는 상황으로 시험했다 (CodeRabbit 리뷰, scenes.json S03·S27·S37 과 같다)
     private static List<KeyValuePair<string, NpcContextInput>> ContextSamples()
     {
         return new List<KeyValuePair<string, NpcContextInput>>
         {
             new KeyValuePair<string, NpcContextInput>("말발굽 탭", Owner(8, NpcInputs.Tap, "CLEAR", 2)),
-            new KeyValuePair<string, NpcContextInput>("구름결 안부·흐려짐", Owner(5, NpcInputs.AskStatus, "FADED", 9)),
+            new KeyValuePair<string, NpcContextInput>("구름결 안부·흐려짐", Owner(5, NpcInputs.AskStatus, "FADED", 5)),
             new KeyValuePair<string, NpcContextInput>("구름결 안부·2일 전 관리", Owner(5, NpcInputs.AskStatus, "CLEAR", 2)),
-            new KeyValuePair<string, NpcContextInput>("밤바다 안부·지난 이야기", Owner(6, NpcInputs.AskStatus, "CLEAR", 5,
+            new KeyValuePair<string, NpcContextInput>("밤바다 안부·지난 이야기", Owner(6, NpcInputs.AskStatus, "CLEAR", 4,
                     new MemoryEntry(3, NpcActions.TellStory, "주인에게 옻칠 자개 이야기를 들려줬다"))),
             new KeyValuePair<string, NpcContextInput>("향산이 안부·재봉인", Owner(2, NpcInputs.AskStatus, "RESEALED", 16)),
-            new KeyValuePair<string, NpcContextInput>("묘작이 관리·오랜만", Owner(9, NpcInputs.Care, "FADED", 10)),
+            new KeyValuePair<string, NpcContextInput>("묘작이 관리·오랜만", Owner(9, NpcInputs.Care, "FADED", 5)),
             new KeyValuePair<string, NpcContextInput>("밤바다 관리", Owner(6, NpcInputs.Care, "CLEAR", 3)),
             new KeyValuePair<string, NpcContextInput>("말발굽 이야기", Owner(8, NpcInputs.ListenStory, "CLEAR", 2)),
             new KeyValuePair<string, NpcContextInput>("묘작이 끌어당기기", Owner(9, NpcInputs.Drag, "CLEAR", 1)),
@@ -11460,10 +11527,206 @@ public static class Program
         return false;
     }
 
-    // 2026-12-09 대사 다양성 (2026-12-08 Kanana 시험 분석): ① 관리 감사의 두 문장 남기기 ② 보관함 뼈대 겹침 ④ 미리 만들기 샘플링(LM Studio 본문) ⑤ '오랜만에' 자리의 말 돌리기.
-    // 검사마다 고침을 끄면(예전 동작) 실패하는 것을 먼저 확인한다(전제)
-    // 그 자리 생성이 실패했을 때 띄울 것의 종류가 run.py(failure_line)와 같은지: 정화 부탁 장면은 기본 대사, 그 밖은 까먹은 말 (2026-12-09)
-    private static void CheckForgotKind1209(List<Dictionary<string, object>> scenes, DefaultLineCatalog lines, string expectedPath)
+    // CodeRabbit 리뷰 (2026-12-09 minor): 고친 것마다 고치기 전 동작이면 걸리는 경우를 본다.
+    // ① --live-name 선택 충돌 ② 덜 나은 흐려짐을 지난 시간으로 ③ 닮은 이름의 다시 만들기를 남은 시간 안에서 ④ '연꽃이로'의 이름 가리기
+    // ⑤ 닮은 것과 이름을 잇는 말 ⑥ 감사 두 문장의 끝맺지 못한 짝 ⑦ E 장면 판정(두루 쓰는 말만 말한 대사) ⑧ RefusesPairing 이 다른 예외를 삼키지 않음
+    private static void CheckCodeRabbitMinor1209(ForbiddenCatalog forbidden, PersonaCatalog personas, ActionCatalog actions, DefaultLineCatalog lines)
+    {
+        Console.WriteLine("=== CodeRabbit 리뷰 2026-12-09 (minor: 시험 선택·지난 시간·남은 시간·이름 가리기·잇는 말·감사 짝·E 장면 판정·짝 검사 예외) ===");
+        var builder = new NpcContextBuilder(personas);
+        var validator = new NpcOutputValidator(new NpcLineFilter(forbidden), personas);
+        var assembler = new PromptAssembler(personas, actions);
+
+        // ① --react-only(M·C 장면만)와 --echo-only(E 장면만)를 함께 주면 돌릴 장면이 없다 — 검사 전에 사용법과 함께 멈춘다
+        Check(LiveNameOptionError(new List<string> { "--react-only", "--echo-only" }) != null
+                && LiveNameOptionError(new List<string> { "http://127.0.0.1:1234", "kanana", "--echo-only", "--format", "--react-only" }) != null,
+                "--react-only 와 --echo-only 를 함께 주면 (자리와 상관없이) 오류");
+        Check(LiveNameOptionError(new List<string>()) == null && LiveNameOptionError(new List<string> { "--react-only" }) == null
+                && LiveNameOptionError(new List<string> { "http://127.0.0.1:1234", "kanana", "--echo-only", "--no-prefetch" }) == null,
+                "하나만 주거나 주지 않으면 그대로 받음");
+
+        // ② 덜 나은 흐려짐(재봉인에서 한 칸 올라 흐려짐)은 마지막 정화 뒤 지난 시간으로 정한다. 23시에 한 칸 오른 정령은 사흘 뒤 0시 1분(49시간 1분 뒤)에도
+        //    서버에서 흐려짐이다 — 날짜로 세면 3일이라 "오래 관리를 받지 못해"로 잘못 적었다. 보여 주는 날 수(last_care_days_ago)는 그대로 날짜로 센다
+        Func<string, TimeSpan, NpcContextInput> fadedFor = (input, elapsed) =>
+        {
+            NpcContextInput state = Owner(6, input, "FADED", null);
+            state.Now = Today.AddMinutes(1);
+            state.LastPurifiedAt = state.Now.Value - elapsed;
+            if (input == NpcInputs.Care)
+            {
+                state.ClarityAfterCare = "CLEAR";
+            }
+            return state;
+        };
+        TimeSpan lateNight = TimeSpan.FromHours(49) + TimeSpan.FromMinutes(1);
+        TimeSpan justUnder = TimeSpan.FromHours(72) - TimeSpan.FromMinutes(1);
+        TimeSpan full = TimeSpan.FromHours(72);
+        Check(!NpcContextBuilder.PartlyRestored("FADED", 3), "전제: 날짜로 센 3일은 덜 나은 흐려짐이 아님 (예전 판정)");
+        Check(NpcContextBuilder.PartlyRestored("FADED", Today.AddMinutes(1) - lateNight, Today.AddMinutes(1), Today)
+                && NpcContextBuilder.PartlyRestored("FADED", Today.AddMinutes(1) - justUnder, Today.AddMinutes(1), Today)
+                && !NpcContextBuilder.PartlyRestored("FADED", Today.AddMinutes(1) - full, Today.AddMinutes(1), Today)
+                && !NpcContextBuilder.PartlyRestored("CLEAR", Today.AddMinutes(1) - lateNight, Today.AddMinutes(1), Today)
+                && !NpcContextBuilder.PartlyRestored("RESEALED", Today.AddMinutes(1) - lateNight, Today.AddMinutes(1), Today),
+                "지난 시간: 49시간 1분·71시간 59분은 덜 나은 흐려짐, 72시간은 아님, 흐려짐이 아니면 아님");
+        Check(NpcContextBuilder.PartlyRestored("FADED", Today.AddDays(-2).AddHours(15), null, Today)
+                && !NpcContextBuilder.PartlyRestored("FADED", Today.AddDays(-3).AddHours(15), null, Today)
+                && !NpcContextBuilder.PartlyRestored("FADED", null, Today.AddMinutes(1), Today),
+                "서버 시각이나 마지막 정화 시각을 모르면 날짜로 센 날 수로 (예전과 같음)");
+        foreach (TimeSpan elapsed in new[] { lateNight, justUnder })
+        {
+            NpcContext ask = builder.Build(fadedFor(NpcInputs.AskStatus, elapsed));
+            bool prefixes = true;
+            for (int v = 0; v < 2; v++)
+            {
+                ask.Request.Variation = v;
+                string prefix = PromptAssembler.LinePrefix(ask.Request);
+                prefixes &= prefix != null && prefix.StartsWith("아직", StringComparison.Ordinal);
+            }
+            Check(ask.Request.Situation.Contains(NpcContextBuilder.PartlyRestoredSituation) && FactsOf(ask).Contains("last_care_days_ago=3")
+                    && PromptAssembler.PartlyRestoredAsk(ask.Request) && prefixes && assembler.Build(ask.Request).User.Contains("마저 닦아"),
+                    "안부 (" + (int)elapsed.TotalHours + "시간 " + elapsed.Minutes + "분 뒤): 날 수 사실은 3일이어도 덜 나은 흐려짐 — 아직 덜 나았다고 말하고 마저 닦아 달라고 ← "
+                    + ask.Request.Situation + " / " + FactsOf(ask));
+            NpcContext care = builder.Build(fadedFor(NpcInputs.Care, elapsed));
+            Check(care.Request.Situation == "주인이 관리해 주었다. 너는 다시 맑아졌다." && care.KeyFact != "long_gap_care",
+                    "관리 (" + (int)elapsed.TotalHours + "시간 " + elapsed.Minutes + "분 뒤): '오랜만에'가 아니라 마저 맑아짐 ← " + care.Request.Situation + " / " + care.KeyFact);
+        }
+        NpcContext askFull = builder.Build(fadedFor(NpcInputs.AskStatus, full));
+        NpcContext careFull = builder.Build(fadedFor(NpcInputs.Care, full));
+        Check(askFull.Request.Situation.Contains("오래 관리를 받지 못해") && !PromptAssembler.PartlyRestoredAsk(askFull.Request)
+                && careFull.Request.Situation == "주인이 오랜만에 관리해 주었다." && careFull.KeyFact == "long_gap_care",
+                "72시간이 지난 흐려짐은 방치해서 흐려진 것 (안부·관리 모두 예전 그대로) ← " + askFull.Request.Situation + " / " + careFull.Request.Situation);
+        NpcContextInput noClock = Owner(6, NpcInputs.AskStatus, "FADED", 2);
+        NpcContextInput noClockOld = Owner(6, NpcInputs.AskStatus, "FADED", 3);
+        Check(builder.Build(noClock).Request.Situation.Contains(NpcContextBuilder.PartlyRestoredSituation)
+                && builder.Build(noClockOld).Request.Situation.Contains("오래 관리를 받지 못해"),
+                "서버 시각이 없는 안부는 날짜로 (2일 전 → 덜 나은 흐려짐, 3일 전 → 방치)");
+
+        // ③ 닮은 이름의 다시 만들기는 요청 관리자가 준 남은 시간 안에서 — 1.5초 창(RetryOnlyWithin)보다 오래 걸린 첫 대사도 시간이 남으면 한 번 더 만든다.
+        //    시험은 창을 100ms, 한 번 만드는 데 300ms 로 줄여 본다 (기기의 1.5초·2초와 같은 관계)
+        ReactionRequest night = builder.Build(Naming(6, "밤하늘", "밤바다")).Request;
+        const string plainLine = "{\"line\":\"밤하늘, 정말 예쁜 이름이야.\"}";
+        const string echoLine = "{\"line\":\"밤하늘, 내 까만 옻칠이랑 꼭 닮았어.\"}";
+        var slowBackend = new FakeBackend { Reply = plainLine };
+        slowBackend.Delayed = ct => Task.Delay(300, ct).ContinueWith(_ => slowBackend.Replies.Count > 0 ? slowBackend.Replies.Dequeue() : slowBackend.Reply);
+        var slowSlm = new SlmReactionGenerator(slowBackend, assembler, validator) { RetryOnlyWithin = TimeSpan.FromMilliseconds(100) };
+        slowSlm.LoadAsync(CancellationToken.None).Wait();
+        Func<TimeSpan?, ReactionResult> echoRun = budget =>
+        {
+            slowBackend.Calls = 0;
+            slowBackend.Replies.Clear();
+            slowBackend.Replies.Enqueue(plainLine);
+            slowBackend.Replies.Enqueue(echoLine);
+            ReactionRequest copy = builder.Build(Naming(6, "밤하늘", "밤바다")).Request;
+            copy.TimeBudget = budget;
+            return Run(slowSlm, copy);
+        };
+        ReactionResult noBudget = echoRun(null);
+        Check(!noBudget.IsSuccess && slowBackend.Calls == 1, "전제: 남은 시간을 모르면 예전처럼 1.5초 창(여기선 100ms)을 넘긴 첫 대사는 다시 만들지 않음 ← 모델 " + slowBackend.Calls + "번");
+        ReactionResult withBudget = echoRun(TimeSpan.FromSeconds(3));
+        Check(withBudget.IsSuccess && withBudget.Line == "밤하늘, 내 까만 옻칠이랑 꼭 닮았어." && slowBackend.Calls == 2,
+                "남은 시간(3초)이 방금 걸린 만큼 남으면 창을 넘겨도 한 번 더 만들어 닮은 것을 말한 대사 ← " + withBudget.Line + " / 모델 " + slowBackend.Calls + "번");
+        ReactionResult shortBudget = echoRun(TimeSpan.FromMilliseconds(500));
+        Check(!shortBudget.IsSuccess && shortBudget.FailDetail != null && slowBackend.Calls == 1,
+                "남은 시간이 모자라면(500ms 중 300ms 를 씀) 다시 만들지 않음 ← 모델 " + slowBackend.Calls + "번");
+        slowBackend.Calls = 0;
+        slowBackend.Replies.Clear();
+        slowBackend.Replies.Enqueue("{\"line\":\"고마워, 정말 기뻐!\"}");   // 이름을 말하지 않음 — 닮은 것과 상관없는 실패
+        ReactionRequest notEcho = builder.Build(Naming(6, "밤하늘", "밤바다")).Request;
+        notEcho.TimeBudget = TimeSpan.FromSeconds(3);
+        Check(!Run(slowSlm, notEcho).IsSuccess && slowBackend.Calls == 1, "닮은 것과 상관없는 실패는 시간이 남아도 다시 만들지 않음 (MaxAttempts 1) ← 모델 " + slowBackend.Calls + "번");
+        //    요청 관리자는 그 자리 생성에 남은 시간을 넘기고 끝나면 지운다
+        var slowManager = new NpcRequestManager(slowSlm, new RuleBasedReactionGenerator(lines, new Random(7))) { SlmTimeout = TimeSpan.FromSeconds(3), UsePrefetched = false };
+        slowBackend.Calls = 0;
+        slowBackend.Replies.Clear();
+        slowBackend.Replies.Enqueue(plainLine);
+        slowBackend.Replies.Enqueue(echoLine);
+        NpcResponse served = Ask(slowManager, night);
+        Check(served.ShouldShow && served.Reaction.Source == ReactionSource.Slm && served.Reaction.Line == "밤하늘, 내 까만 옻칠이랑 꼭 닮았어." && slowBackend.Calls == 2
+                && night.TimeBudget == null,
+                "요청 관리자: SlmTimeout 안의 남은 시간으로 한 번 더 만들어 SLM 대사를 띄우고, 끝나면 TimeBudget 을 지움 ← " + served.Note + " / 모델 " + slowBackend.Calls + "번");
+
+        // ④ 이름이 받침 있는 것 + '이'('연꽃이'·'연꽃')일 때 '내 연꽃이' 뒤가 받침 없는 말에 붙는 조사면 이름이다 — 가리지 않으면 받은 이름이 없다(NameMissing)고 걸렀다
+        ReactionRequest lotus = builder.Build(Naming(2, "연꽃이", "향산이")).Request;
+        const string lotusLine = "내 연꽃과 닮아서 내 연꽃이로 불리고 싶어!";
+        string lotusMasked = NpcNaming.Masked(lotusLine, "연꽃이", "연꽃");
+        Check(lotusMasked == "내 연꽃과 닮아서 내 " + NpcNaming.Placeholder + "로 불리고 싶어!" && NpcNaming.MissingNameIn(lotusMasked, lotus) == null
+                && NpcNaming.SaysEchoThing(lotusLine, lotus),
+                "'내 연꽃이로'는 이름 + '로' — 가려서 받은 이름을 말한 대사로 봄 ← " + lotusMasked);
+        Check(NpcNaming.Masked("연꽃이, 내 연꽃이랑 잘 어울려!", "연꽃이", "연꽃") == NpcNaming.Placeholder + ", 내 연꽃이랑 잘 어울려!"
+                && NpcNaming.Masked("내 연꽃이로구나!", "연꽃이", "연꽃") == "내 연꽃이로구나!"
+                && NpcNaming.Masked("내 연꽃이를 닮았구나!", "연꽃이", "연꽃") == "내 " + NpcNaming.Placeholder + "를 닮았구나!",
+                "'내 연꽃이랑'·'내 연꽃이로구나'는 그 것 + 조사(가리지 않음), '내 연꽃이를'은 이름 + '를'(가림)");
+
+        // ⑤ 닮은 것을 말해도 그 이름과 잇지 않으면(같은 문장에 닮았다·어울린다·보고·생각나·마음에가 없으면) 닮은 이름에 대한 반응이 아니다
+        Check(!NpcNaming.SaysEchoThing("밤하늘, 내 옻칠이 반짝여!", night) && NpcNaming.MissingThingIn(NpcNaming.Masked("밤하늘, 내 옻칠이 반짝여!", "밤하늘", "까만 옻칠"), night).Contains("잇지 않음"),
+                "닮은 것만 말하고 이름과 잇지 않은 대사는 걸림 (까닭: 잇지 않음)");
+        Check(NpcNaming.SaysEchoThing("밤하늘, 내 옻칠이랑 꼭 닮았어!", night) && NpcNaming.SaysEchoThing("밤하늘, 내 까만 옻칠을 보고 지었구나?", night)
+                && NpcNaming.SaysEchoThing("밤하늘, 내 까만 옻칠이 생각났구나!", night),
+                "닮은 것 뒤에 닮았다·보고·생각나가 이어지면 받음");
+        Check(!NpcNaming.SaysEchoThing("밤하늘! 내 옻칠이 반짝여. 정말 닮은 이름이야!", night) && NpcNaming.MissingThingIn(NpcNaming.Masked("밤하늘, 정말 예쁜 이름이야.", "밤하늘", "까만 옻칠"), night).Contains("말하지 않음"),
+                "잇는 말이 다른 문장에 있으면 걸림, 닮은 것을 말하지 않으면 예전 까닭(말하지 않음)");
+
+        // ⑥ 관리 감사의 두 문장: 하나라도 끝맺지 못한 문장("몸이 가벼워져서.")이 든 짝은 남기지 않는다 — 출력 검사는 마지막 문장만 보아 앞 문장의 토막이 남았다
+        Check(NpcLineChecks.KeepThanksSentences("몸이 가벼워져서. 닦아 줘서 고마워!", 30, null, null) == "닦아 줘서 고마워!"
+                && NpcLineChecks.KeepThanksSentences("몸이 가벼워져서 좋아. 닦아 줘서 고마워!", 30, null, null) == "몸이 가벼워져서 좋아. 닦아 줘서 고마워!",
+                "앞 문장이 끝맺지 못한 짝은 버리고 고마움 문장만, 둘 다 끝맺으면 두 문장 ← "
+                + NpcLineChecks.KeepThanksSentences("몸이 가벼워져서. 닦아 줘서 고마워!", 30, null, null));
+        Check(NpcLineChecks.KeepThanksSentences("고마워, 다은. 몸이 가벼워졌어!", 30, null, null, "다은") == "고마워, 다은. 몸이 가벼워졌어!",
+                "부르는 말로 끝난 문장('고마워, 다은.')은 끝맺은 것으로 봄 (address)");
+
+        // ⑦ E 장면 판정: 생성기는 '모습'만 말한 대사도 받지만(SaysEchoThing — 그대로 둔다), 시험은 그 도깨비만의 특징을 말했는지 따로 본다
+        ReactionRequest cat = builder.Build(Naming(9, "나비", "묘작이")).Request;
+        ReactionRequest guard = builder.Build(Naming(8, "사또", "말발굽")).Request;
+        ReactionRequest crane = builder.Build(Naming(5, "두루미", "구름결")).Request;
+        Check(NpcNaming.EchoThingOf(cat) == "고양이 모습" && NpcNaming.SaysEchoThing("나비, 내 모습이랑 꼭 닮았어!", cat),
+                "전제: 생성기는 '모습'만 말한 대사도 받음 (예전 E 장면 판정이 통과시킨 대사)");
+        Check(!NamesEchoTrait("나비, 내 모습이랑 꼭 닮았어!", cat, "고양이 모습") && NamesEchoTrait("나비, 내 고양이 모습이랑 꼭 닮았어!", cat, "고양이 모습")
+                && NamesEchoTrait("나비, 고양이 같은 내 얼굴을 보고 지었구나?", cat, "고양이 모습"),
+                "E 장면: '모습'만은 아니고, '고양이 모습'·'고양이'는 그 도깨비의 특징");
+        Check(!NamesEchoTrait("사또, 내 모습이랑 꼭 닮았어!", guard, "순찰대장 모습") && NamesEchoTrait("사또, 내 순찰대장 모습이랑 꼭 닮았어!", guard, "순찰대장 모습")
+                && !NamesEchoTrait("두루미, 내 무늬랑 꼭 닮았어!", crane, "학 무늬") && NamesEchoTrait("두루미, 내 학 무늬랑 꼭 닮았어!", crane, "학 무늬"),
+                "E 장면: '모습'·'무늬'만은 아니고 '순찰대장 모습'·'학 무늬'는 특징 (한 글자 '학'은 전체로만)");
+        Check(!NamesEchoTrait("고양이, 정말 멋진 이름이야!", builder.Build(Naming(9, "고양이", "묘작이")).Request, "고양이 모습"),
+                "E 장면: 받은 이름 속 글자('고양이')는 특징을 말한 것으로 세지 않음");
+        int echoDefaults = 0;
+        foreach (Tuple<int, string, string> e in EchoNameScenes)
+        {
+            ReactionRequest echo = builder.Build(Naming(e.Item1, e.Item2, personas.Find(e.Item1).name)).Request;
+            foreach (string template in lines.Find(e.Item1).FindLines(NpcActions.LikeName, NpcNaming.HookEcho) ?? new List<string>())
+            {
+                string filled = NpcLineSlots.Fill(template, SlotValues.FromRequest(echo));
+                echoDefaults++;
+                Check(NamesEchoTrait(filled, echo, e.Item3), "E 장면 판정: 닮은 것을 넣은 기본 대사는 특징을 말함 ← " + filled);
+            }
+        }
+        Check(echoDefaults >= EchoNameScenes.Length * 2, "E 장면 판정: 닮음 기본 대사 " + echoDefaults + "개를 봄");
+
+        // ⑧ 짝 검사 헬퍼는 짝 거절(ArgumentException, assembler)만 true 로 — 다른 인자의 예외는 삼키지 않고 다시 던진다 (받아야 할 짝이 다른 까닭으로 만들어지지 않아도 "받음"이 되지 않게)
+        var plainBackend = new FakeBackend { Reply = "{}" };
+        Check(Throws<ArgumentNullException>(() => RefusesPairing(plainBackend, assembler, null)), "RefusesPairing: validator 가 null 이면 ArgumentNullException 을 다시 던짐");
+        Check(Throws<ArgumentNullException>(() => RefusesPairing(plainBackend, null, validator)), "RefusesPairing: assembler 가 null 이어도(ArgumentNullException) 거절로 세지 않고 다시 던짐");
+        Check(!RefusesPairing(plainBackend, assembler, validator), "RefusesPairing: 형식 제약을 알리지 않는 백엔드는 받음 (false)");
+    }
+
+    // action 이 T(또는 그 하위) 예외를 던지면 true, 던지지 않으면 false. 다른 예외는 그대로 던진다
+    private static bool Throws<T>(Action action) where T : Exception
+    {
+        try
+        {
+            action();
+        }
+        catch (T)
+        {
+            return true;
+        }
+        return false;
+    }
+
+    // 그 자리 생성이 실패했을 때 띄울 것의 종류가 run.py(failure_line)와 같은지: 정화 부탁 장면은 기본 대사, 그 밖은 까먹은 말 (2026-12-09).
+    // 요청 관리자(NpcRequestManager)에 늘 검사에 걸리는 모델을 붙여 실제로 띄운 것을 본다 — 예전에는 기본 대사 생성기와 AsksCare 로 관리자의 분기를
+    // 시험 안에서 다시 짜서 견줘, 관리자의 분기(ForgetOnFailure·닮은 이름의 기본 대사 등)가 바뀌어도 통과했다 (CodeRabbit 리뷰)
+    private static void CheckForgotKind1209(List<Dictionary<string, object>> scenes, ForbiddenCatalog forbidden, PersonaCatalog personas, ActionCatalog actions,
+            DefaultLineCatalog lines, string expectedPath)
     {
         var expected = (Dictionary<string, object>)Json.DeserializeObject(ReadText(expectedPath));
         object raw;
@@ -11473,7 +11736,11 @@ public static class Program
             return;
         }
         var wants = (Dictionary<string, object>)raw;
-        var rule = new RuleBasedReactionGenerator(lines, new Random(7));
+        var backend = new FakeBackend { Reply = "JSON 이 아닌 답" };   // 늘 검사에 걸린다 (NotJson)
+        var slm = new SlmReactionGenerator(backend, new PromptAssembler(personas, actions), new NpcOutputValidator(new NpcLineFilter(forbidden), personas));
+        slm.LoadAsync(CancellationToken.None).Wait();
+        var manager = new NpcRequestManager(slm, new RuleBasedReactionGenerator(lines, new Random(7))) { SlmTimeout = TimeSpan.FromSeconds(5), UsePrefetched = false };
+        Check(slm.IsReady && manager.ForgetOnFailure, "전제: 모델이 준비됐고 실패하면 까먹은 말을 띄우는 것이 기본");
         int same = 0;
         int careScenes = 0;
         foreach (Dictionary<string, object> scene in scenes)
@@ -11483,26 +11750,33 @@ public static class Program
             {
                 continue;
             }
-            ReactionRequest request = ToRequest(scene);
-            ReactionResult fallback = rule.Generate(request, CancellationToken.None);
-            string got = fallback.IsSuccess && NpcActions.AsksCare(request, fallback.ActionId) ? "기본 대사" : "까먹은 말";
-            if (got == "기본 대사")
+            int calls = backend.Calls;
+            NpcResponse response = Ask(manager, ToRequest(scene));
+            bool forgot = response.ShouldShow && Array.IndexOf(NpcRequestManager.ForgotLines, response.Reaction.Line) >= 0
+                    && response.Note.EndsWith(NpcRequestManager.ForgotNote);
+            // 기본 대사는 정화 부탁이 든 것이어야 한다 (S03 등 — 부탁이 빠지면 주인이 관리할 줄 모른다)
+            bool careDefault = response.ShouldShow && !forgot && response.Reaction.Source == ReactionSource.Rule && response.Reaction.AsksCare;
+            string got = forgot ? "까먹은 말" : careDefault ? "기본 대사" : "그 밖 (" + response.Note + ")";
+            if (careDefault)
             {
                 careScenes++;
             }
-            if (got == (string)wants[id])
+            if (backend.Calls > calls && response.UsedFallback && got == (string)wants[id])
             {
                 same++;
             }
             else
             {
-                Check(false, "[실패 때 띄울 것] " + id + ": C# " + got + ", run.py " + wants[id]);
+                Check(false, "[실패 때 띄울 것] " + id + ": 요청 관리자 " + got + " (모델 " + (backend.Calls - calls) + "번), run.py " + wants[id]
+                        + " ← " + (response.Reaction != null ? response.Reaction.Line : ""));
             }
         }
         Check(same == wants.Count && careScenes > 0 && careScenes < wants.Count,
-                "실패 때 띄울 것이 run.py 와 같음 (정화 부탁 장면 " + careScenes + "개는 기본 대사, 나머지는 까먹은 말): " + same + "/" + wants.Count);
+                "요청 관리자가 실패 때 띄운 것이 run.py 와 같음 (정화 부탁 장면 " + careScenes + "개는 부탁이 든 기본 대사, 나머지는 까먹은 말): " + same + "/" + wants.Count);
     }
 
+    // 2026-12-09 대사 다양성 (2026-12-08 Kanana 시험 분석): ① 관리 감사의 두 문장 남기기 ② 보관함 뼈대 겹침 ④ 미리 만들기 샘플링(LM Studio 본문) ⑤ '오랜만에' 자리의 말 돌리기.
+    // 검사마다 고침을 끄면(예전 동작) 실패하는 것을 먼저 확인한다(전제)
     private static void CheckDiversity1209(PersonaCatalog personas, ForbiddenCatalog forbidden)
     {
         Console.WriteLine("=== 2026-12-09 대사 다양성 (두 문장·보관함 뼈대·미리 만들기 샘플링·'오랜만에' 자리의 말) ===");

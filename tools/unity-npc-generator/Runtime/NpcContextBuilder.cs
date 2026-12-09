@@ -620,7 +620,7 @@ namespace Jamkkaebi.Npc
             samples.Add(new ClaritySample("FADED", today.AddDays(-(LongGapDays + 2)), "CLEAR"));
             samples.Add(new ClaritySample("RESEALED", today.AddDays(-(ResealedAfterDays + 2)), "FADED"));
             string now = Upper(state.Clarity);
-            if (now == "RESEALED" || PartlyRestored(now, DaysSince(state.LastPurifiedAt, state.Today)))
+            if (now == "RESEALED" || PartlyRestored(now, state.LastPurifiedAt, state.Now, state.Today))
             {
                 samples.Add(new ClaritySample("FADED", today, "CLEAR"));
             }
@@ -630,11 +630,34 @@ namespace Jamkkaebi.Npc
         /// <summary>
         /// 흐려짐인데 마지막 정화가 3일(LongGapDays) 안인지: 재봉인에서 보통 난이도로 한 칸 올라 흐려짐이 된 정령이다.
         /// 오래 방치한 것이 아니라 아직 덜 나은 것이다 (방치해서 흐려지려면 마지막 정화 뒤 3일이 지나야 한다).
+        /// 날짜로 센 날 수만 있을 때 쓴다 — 서버 시각을 알면 지난 시간으로 보는 아래 겹쳐 쓰기를 쓴다.
         /// </summary>
         public static bool PartlyRestored(string clarity, int? daysSinceCare)
         {
             return Upper(clarity) == "FADED" && daysSinceCare.HasValue && daysSinceCare.Value < LongGapDays;
         }
+
+        /// <summary>
+        /// 덜 나은 흐려짐인지를 마지막 정화 뒤 <b>지난 시간</b>으로 정한다 (CodeRabbit 리뷰). 서버는 선명도를 기준 시각 뒤 지난 시간(Duration)으로 정해,
+        /// 23시에 한 칸 올라 흐려짐이 된 정령은 사흘 뒤 0시 1분(49시간 1분 뒤)에도 흐려짐이다 — 날짜로 세면 3일이라 오래 방치한 것으로 잘못 봤다.
+        /// 한 칸 올라 흐려짐이 되면 재봉인까지 흐려짐 구간(6일 − 3일, Lv.3 건물이면 7일 − 4일)이 3일 남고, 방치해서 흐려지려면 마지막 정화 뒤 3일(Lv.3 은 4일)이
+        /// 지나야 하므로 "흐려짐이고 마지막 정화 뒤 72시간이 안 지났다"면 덜 나은 것이다. 보여 주는 날 수(사실 last_care_days_ago·"N일 전")는 그대로 날짜로 센다.
+        /// 서버 시각(now)이나 마지막 정화 시각을 모르면 날짜로 센 날 수로 본다 — 날짜로 2일 안이면 지난 시간도 3일이 안 되므로 덜 나은 것이 확실하다.
+        /// </summary>
+        public static bool PartlyRestored(string clarity, DateTime? lastPurifiedAt, DateTime? now, DateTime today)
+        {
+            if (!lastPurifiedAt.HasValue || !now.HasValue)
+            {
+                return PartlyRestored(clarity, DaysSince(lastPurifiedAt, today));
+            }
+            return Upper(clarity) == "FADED" && now.Value - lastPurifiedAt.Value < TimeSpan.FromDays(LongGapDays);
+        }
+
+        /// <summary>
+        /// 덜 나은 흐려짐의 안부 상황 문장 가운데 상태 부분. PromptAssembler.PartlyRestoredAsk 가 이 문장으로도 덜 나은 흐려짐을 알아본다 —
+        /// 지난 시간으로 정하면 날짜로 센 날 수(사실 칸)가 3일이어도 덜 나은 흐려짐일 수 있다 (CodeRabbit 리뷰). run.py 의 PARTLY_RESTORED_EVENT 와 같다.
+        /// </summary>
+        public const string PartlyRestoredSituation = "너는 최근에 관리를 받아 다시 깨어났지만 아직 흐리다.";
 
         // 보통 난이도로 한 판 깬 뒤의 선명도: 재봉인 → 흐려짐, 그 밖은 선명. 모르면 null(선명으로 본다)
         private static string StepUp(string clarity)
@@ -672,9 +695,9 @@ namespace Jamkkaebi.Npc
                 // 둘로 쓴다 ("~해 흐려져서, ~" 를 옮겨 "닦아 주셔서 선명해져서"처럼 '~서'가 겹쳤다)
                 // 재봉인에서 한 칸 올라 흐려짐이 된 정령(PartlyRestored)은 방금 관리받았다 — "오래 관리를 받지 못해"가 아니라 아직 덜 나은 것으로 적는다.
                 // 날짜는 적지 않는다(상황 문장은 미리 만든 대사의 열쇠라, 날짜가 들어가면 날마다 다른 열쇠가 된다. 날 수는 사실 칸에 있다)
-                if (!resealed && PartlyRestored(clarity, days))
+                if (!resealed && PartlyRestored(clarity, input.LastPurifiedAt, input.Now, input.Today))
                 {
-                    request.Situation = situation + " 너는 최근에 관리를 받아 다시 깨어났지만 아직 흐리다. 주인에게 마저 닦아 달라고 부탁한다.";
+                    request.Situation = situation + " " + PartlyRestoredSituation + " 주인에게 마저 닦아 달라고 부탁한다.";
                 }
                 else
                 {
@@ -726,9 +749,10 @@ namespace Jamkkaebi.Npc
             string before = Upper(input.Clarity);
             string after = string.IsNullOrEmpty(input.ClarityAfterCare) ? "CLEAR" : Upper(input.ClarityAfterCare);
             int? days = DaysSince(input.LastPurifiedAt, input.Today);
-            bool partly = PartlyRestored(before, days);
-            // 흐려짐·재봉인이어도 한 칸 올라 흐려짐이 된 정령(partly)은 며칠 전에 관리받았다 — "오랜만에"가 아니다
-            bool longGap = (days.HasValue && days.Value >= LongGapDays) || ((before == "FADED" || before == "RESEALED") && !partly);
+            bool partly = PartlyRestored(before, input.LastPurifiedAt, input.Now, input.Today);
+            // 흐려짐·재봉인이어도 한 칸 올라 흐려짐이 된 정령(partly)은 며칠 전에 관리받았다 — "오랜만에"가 아니다.
+            // 지난 시간으로 덜 나은 흐려짐이면 날짜로는 3일이어도(23시 → 사흘 뒤 0시 1분) "오랜만에"가 아니다 (CodeRabbit 리뷰)
+            bool longGap = !partly && ((days.HasValue && days.Value >= LongGapDays) || before == "FADED" || before == "RESEALED");
 
             // '너를'은 빼고 적는다 — 모델이 "너를 관리해 줘서"처럼 옮기면 다듬기가 지운다 (탭 상황 문장과 같은 까닭, 2026-11-27)
             string situation = longGap

@@ -695,13 +695,18 @@ def ask_prefix(scene, variation):
 
 
 LONG_GAP_DAYS = 3  # C# NpcContextBuilder.LongGapDays
+# 덜 나은 흐려짐의 안부 상황 문장 가운데 상태 부분. C# NpcContextBuilder.PartlyRestoredSituation 과 같다
+PARTLY_RESTORED_EVENT = "너는 최근에 관리를 받아 다시 깨어났지만 아직 흐리다."
 
 
 def partly_restored_ask(scene):
     """재봉인에서 한 칸 올라 흐려짐이 된 정령의 안부인지 (사실 칸이 흐려짐이고 마지막 관리가 3일 안). 방금 관리받았으므로 아직 덜 나았다고 말한다.
-    C# PromptAssembler.PartlyRestoredAsk 와 같다."""
+    문맥 조립은 지난 시간으로 정해(23시 → 사흘 뒤 0시 1분은 날짜로 3일) 날 수 사실만으로는 모자라므로, 상황 문장에 덜 나은 흐려짐 문장이 있어도
+    덜 나은 흐려짐으로 본다 (CodeRabbit 리뷰). C# PromptAssembler.PartlyRestoredAsk 와 같다."""
     if not needs_ask(scene) or clarity_of(fact_of(scene, "clarity")) != "흐려짐":
         return False
+    if PARTLY_RESTORED_EVENT in (scene.get("event") or ""):
+        return True
     days = parse_int(fact_of(scene, "last_care_days_ago"))
     return days is not None and 0 <= days < LONG_GAP_DAYS
 

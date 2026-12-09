@@ -105,8 +105,8 @@
         },
         {
           "key": "last_care_days_ago",
-          "value": 9,
-          "text": "마지막 관리는 9일 전이었다"
+          "value": 5,
+          "text": "마지막 관리는 5일 전이었다"
         }
       ],
       "memory": [],
@@ -1075,8 +1075,8 @@
         },
         {
           "key": "last_care_days_ago",
-          "value": 8,
-          "text": "마지막 관리는 8일 전이었다"
+          "value": 4,
+          "text": "마지막 관리는 4일 전이었다"
         }
       ],
       "memory": [],
@@ -1493,8 +1493,8 @@
         },
         {
           "key": "last_care_days_ago",
-          "value": 10,
-          "text": "마지막 관리는 10일 전이었다"
+          "value": 5,
+          "text": "마지막 관리는 5일 전이었다"
         }
       ],
       "memory": [],
