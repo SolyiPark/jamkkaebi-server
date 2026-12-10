@@ -89,7 +89,14 @@ namespace Jamkkaebi.Npc
             this.catalog = catalog;
             this.random = random;
             this.stories = stories;
+            MaxLineLength = NpcOutputValidator.DefaultDeliveredFor;
         }
+
+        /// <summary>
+        /// 입력마다 띄울 대사 길이 한도(여유 포함). 칸(이름·닮은 것)을 채운 대사가 이보다 길면 쓰지 않는다. 기본은 출력 검사기의 기본 한도
+        /// (NpcOutputValidator.DefaultDeliveredFor), 요청 관리자는 모델 생성기의 한도로 맞춘다.
+        /// </summary>
+        public Func<string, int> MaxLineLength { get; set; }
 
         public bool IsReady
         {
@@ -255,12 +262,15 @@ namespace Jamkkaebi.Npc
             }
             // 닮음 풀은 닮은 것 칸("내 {닮은것}{것조사:이랑} 꼭 닮은 이름이야!")으로 그 이름이 닮은 것을 말한다 (2026-12-09 세 번째) — 채울 수 없는 대사(닮은 것이 없음)는 뺀다
             SlotValues actual = SlotValues.FromRequest(request);
+            Func<string, int> limitOf = MaxLineLength;
+            int limit = limitOf != null ? limitOf(request.Input) : int.MaxValue;
             var filled = new List<string>(lines.Count);
             var named = new List<string>(lines.Count);
             foreach (string line in lines)
             {
                 string text = NpcLineSlots.Fill(line, actual);
-                if (!string.IsNullOrEmpty(text))
+                // 채운 뒤 길이를 본다 — 긴 이름(이모지 여럿 등)을 넣으면 한도를 넘었다 (Copilot 리뷰). 넘으면 이름 칸 없는 짧은 대사로 내려간다
+                if (!string.IsNullOrEmpty(text) && text.Length <= limit)
                 {
                     filled.Add(text);
                     if (NpcLineSlots.HasNameSlot(line))

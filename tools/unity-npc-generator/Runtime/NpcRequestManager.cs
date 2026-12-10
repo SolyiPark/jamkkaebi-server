@@ -257,6 +257,13 @@ namespace Jamkkaebi.Npc
             }
             this.slm = slm;
             this.rule = rule;
+            // 기본 대사도 모델 대사와 같은 길이 한도로 칸을 채운다 (Copilot 리뷰)
+            var ruleGenerator = rule as RuleBasedReactionGenerator;
+            var slmGenerator = slm as SlmReactionGenerator;
+            if (ruleGenerator != null && slmGenerator != null)
+            {
+                ruleGenerator.MaxLineLength = slmGenerator.MaxLineLength;
+            }
             SlmEnabled = slm != null;
             SlmTimeout = TimeSpan.FromSeconds(3);
             ThinkingLine = "음...";
@@ -364,7 +371,7 @@ namespace Jamkkaebi.Npc
         /// </summary>
         public int DefaultPrefetchTarget(ReactionRequest request)
         {
-            int max = Math.Max(1, Cache.MaxPerKey);
+            int max = CountCapOf(request);
             string input = request != null ? request.Input : null;
             int target = input == NpcInputs.AskStatus ? max
                     : input == NpcInputs.Tap ? TapTarget
@@ -558,7 +565,7 @@ namespace Jamkkaebi.Npc
         private int MaxLineLength(ReactionRequest request)
         {
             SlmReactionGenerator generator = slm as SlmReactionGenerator;
-            return generator != null ? generator.MaxLineLength(request.Input) : int.MaxValue;
+            return generator != null ? generator.MaxLineLength(request.Input) : NpcOutputValidator.DefaultDeliveredFor(request.Input);
         }
 
         // 바뀐 것을 뒤에서 쓴다. 이미 쓰려고 기다리는 것이 있으면 그것이 이번 변경까지 쓴다
@@ -597,6 +604,15 @@ namespace Jamkkaebi.Npc
                 RetireFirstNaming(request.RelicId);
                 return;
             }
+            if (Recalls(request))
+            {
+                // 지난 대화 꺼내기도 한 번 쓰고 끝난다 — 띄우면 그 기억은 꺼냈음이라 구성기가 다시 고르지 않는다. 그 상황의 남은 작업을 뺀다 (Copilot 리뷰: 이미 쓴 기억의
+                // 대사를 계속 채우며 느린 기기의 다음 안부 생성 시간을 먹었다). 빗나가 그 자리에서 만든 때도 줄에 남은 작업이 있을 수 있다
+                string templateKey = NpcLineCache.TemplateKeyOf(request);
+                string exactKey = NpcLineCache.KeyOf(request);
+                RetireJobs(job => job.Key == templateKey || job.Key == exactKey, null);
+                return;
+            }
             int target = RefillCountFor(request, missed);
             if (target <= 0)
             {
@@ -629,32 +645,93 @@ namespace Jamkkaebi.Npc
         // 작업을 먼저 지운다 — 그 사이 끝난 생성은 넣은 뒤 작업이 줄에 없는 것을 보고 스스로 지운다(RunPrefetchJob), 그래서 어느 차례로 겹쳐도 대사가 남지 않는다
         private void RetireFirstNaming(int relicId)
         {
-            bool stopCurrent = false;
-            bool removed;
+            // 작업과 대사를 한 잠금 안에서 지운다 — 사이에 다시 넣은 처음 이름 짓기 작업(되돌린 뒤 로딩)의 대사를 뒤늦게 지우지 않게 (RemoveFirstNamingIfRetired 와 같다)
+            RetireJobs(job => job.Template.RelicId == relicId && NpcNaming.IsFirstNaming(job.Template), () => Cache.RemoveFirstNaming(relicId) > 0);
+        }
+
+        /// <summary>
+        /// 그 도깨비의 지난 대화 꺼내기 작업 가운데 current(구성기가 지금 상태로 지은 요청들 — 꺼낼 기억은 하나)에 없는 것을 줄에서 빼고, 만드는 중이면 멈춘다
+        /// (NpcContextBuilder.PrefetchTo 가 부른다). 꺼낸 기억·더는 고르지 않는 기억의 작업이 쓸 일 없는 대사를 만들며 다음 안부의 생성을 미뤘다 (Copilot 리뷰).
+        /// 보관한 대사는 지우지 않는다 — 그 기억을 다시 고르면 쓴다.
+        /// </summary>
+        internal void KeepRecalls(int relicId, IEnumerable<ReactionRequest> current)
+        {
+            var keep = new HashSet<string>();
+            if (current != null)
+            {
+                foreach (ReactionRequest t in current)
+                {
+                    if (Recalls(t))
+                    {
+                        keep.Add(NpcLineCache.TemplateKeyOf(t));
+                        keep.Add(NpcLineCache.KeyOf(t));
+                    }
+                }
+            }
+            RetireJobs(job => job.Template.RelicId == relicId && Recalls(job.Template) && !keep.Contains(job.Key), null);
+        }
+
+        // 줄에서 stale 인 작업을 빼고, 그 가운데 하나를 지금 만드는 중이면 그 생성(그때의 prefetchCts)만 멈춘다. alsoLocked 는 같은 잠금 안에서 함께 할 일 — 대사를 지웠으면 true.
+        // 멈출 생성을 잠금 안에서 집는다 — 잠금 밖에서 '지금 도는 것'을 멈추면 그 사이 다음 작업으로 넘어간 생성을 멈췄다
+        private void RetireJobs(Predicate<PrefetchJob> stale, Func<bool> alsoLocked)
+        {
+            CancellationTokenSource stop = null;
+            bool removed = false;
             lock (gate)
             {
-                var keys = new List<string>();
+                string running = prefetchCts != null ? prefetchKey : null;
+                bool runningRetired = false;
                 prefetchJobs.RemoveAll(job =>
                 {
-                    bool retire = job.Template.RelicId == relicId && NpcNaming.IsFirstNaming(job.Template);
-                    if (retire)
+                    if (!stale(job))
                     {
-                        keys.Add(job.Key);
+                        return false;
                     }
-                    return retire;
+                    runningRetired |= running != null && job.Key == running;
+                    return true;
                 });
-                stopCurrent = prefetchCts != null && prefetchKey != null && keys.Contains(prefetchKey);
-                // 작업과 대사를 한 잠금 안에서 지운다 — 사이에 다시 넣은 처음 이름 짓기 작업(되돌린 뒤 로딩)의 대사를 뒤늦게 지우지 않게 (RemoveFirstNamingIfRetired 와 같다)
-                removed = Cache.RemoveFirstNaming(relicId) > 0;
+                if (runningRetired)
+                {
+                    stop = prefetchCts;
+                    prefetchPreempted = true; // 일을 뺀 것 — 시간 초과·검사 실패가 아니다
+                }
+                if (alsoLocked != null)
+                {
+                    removed = alsoLocked();
+                }
             }
-            if (stopCurrent)
+            if (stop != null)
             {
-                CancelCurrentPrefetch();
+                try
+                {
+                    stop.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // 이미 끝난 생성
+                }
             }
             if (removed)
             {
                 SaveSoon();
             }
+        }
+
+        /// <summary>
+        /// 지난 대화를 꺼내는 요청인지 — 구성기는 꺼낼 기억 하나만 요청의 기억(Memory)에 넣는다. 띄우면 그 기억은 꺼냈음이 되어 다시 고르지 않으니 한 번 쓰는 상황이다:
+        /// 쓴 뒤 다시 채우지 않고(RefillCountFor), 한 번 쓸 만큼(1)만 만들고(CountCapOf), 쓰면 남은 작업을 뺀다(Refill). 세 곳이 이 한 판정을 쓴다 —
+        /// 예전에는 다시 채우기만 기억을 보고, 처음 채울 수는 안부와 같이 8이라 쓰고 나서도 7개를 더 만들었다 (Copilot 리뷰).
+        /// </summary>
+        internal static bool Recalls(ReactionRequest request)
+        {
+            return request != null && request.Memory != null && request.Memory.Count > 0;
+        }
+
+        // 그 상황에 둘 대사 수의 한도 — 한 번 쓰는 지난 대화 꺼내기는 1, 그 밖은 max(1, Cache.MaxPerKey). 채울 수(DefaultPrefetchTarget)·다시 채우기(RefillCountFor)·
+        // 줄에 넣기(EnqueuePrefetch)가 모두 이것으로 자른다
+        private int CountCapOf(ReactionRequest request)
+        {
+            return Recalls(request) ? 1 : Math.Max(1, Cache.MaxPerKey);
         }
 
         // 이 요청을 쓴 뒤 다시 만들 수 (Refill). 다시 만들지 않는 요청이면 0 — 설정(RefillAfterUse·UsePrefetched·SLM)이 꺼졌거나, 다시 만들지 않는 입력(RefillInputs 밖)·
@@ -663,7 +740,7 @@ namespace Jamkkaebi.Npc
         private int RefillCountFor(ReactionRequest request, bool missed)
         {
             if (!RefillAfterUse || !UsePrefetched || !SlmEnabled || slm == null || request == null || Array.IndexOf(RefillInputs, request.Input) < 0
-                    || (request.Memory != null && request.Memory.Count > 0) || request.Candidates == null || NpcActions.SkipsModel(request.Candidates)
+                    || Recalls(request) || request.Candidates == null || NpcActions.SkipsModel(request.Candidates)
                     || NpcNaming.IsFirstNaming(request))   // 처음 이름 짓기는 한 번뿐이라 다시 채우지 않는다 (2026-12-10, Refill)
             {
                 return 0;
@@ -683,7 +760,7 @@ namespace Jamkkaebi.Npc
             }
             // 게임이 넘긴 수를 한도(max(1, MaxPerKey) — EnqueuePrefetch 가 자르는 것과 같다)로 먼저 자른 뒤 하나 더한다. 자르지 않으면 PrefetchTarget 이
             // int.MaxValue 를 줄 때(기본 RefillTarget = TargetOf) target + 1 이 넘쳐 음수가 되어, 빗나간 상황을 다시 채우지 않았다 (CodeRabbit 리뷰)
-            int max = Math.Max(1, Cache.MaxPerKey);
+            int max = CountCapOf(request);
             target = Math.Min(target, max);
             return missed ? Math.Min(target + 1, max) : target;
         }
@@ -1233,7 +1310,7 @@ namespace Jamkkaebi.Npc
             {
                 // 칸 있는 대사: 서버 값을 모르는 채로 미리 만들어 둔 것에 이 요청의 시간대·호칭·방문 횟수를 넣어 바로 완성한다
                 SlmReactionGenerator generator = slm as SlmReactionGenerator;
-                ready = Cache.TryTakeTemplate(request, request.RecentLines, generator != null ? generator.MaxLineLength(request.Input) : int.MaxValue);
+                ready = Cache.TryTakeTemplate(request, request.RecentLines, MaxLineLength(request));
             }
             if (ready == null)
             {
@@ -1970,7 +2047,7 @@ namespace Jamkkaebi.Npc
                             queued.UrgentSeq = ++urgentCounter;
                         }
                         // 합쳐도 상황마다 둘 수 있는 수(MaxPerKey)를 넘지 않는다 — 넘기면 다 찬 뒤에도 넣지 못하는 생성을 실패가 쌓일 때까지 거듭한다
-                        queued.Count = Math.Max(queued.Count, Math.Min(count, Math.Max(1, Cache.MaxPerKey)));
+                        queued.Count = Math.Max(queued.Count, Math.Min(count, CountCapOf(template)));
                         // 일꾼이 이 작업을 다 만들었다고 보고 지우려는 참일 수 있다 — 표시해 두면 지우지 않고 다시 본다 (Copilot 리뷰: 꺼내 간 만큼의 다시 만들기가 사라졌다).
                         // 실패가 쌓여 그만두려던 작업이면 새로 줄에 넣은 것처럼 실패를 다시 센다 (지워진 뒤 새로 넣었을 때와 같게)
                         queued.Refreshed = true;
@@ -1985,7 +2062,7 @@ namespace Jamkkaebi.Npc
                 prefetchJobs.Add(new PrefetchJob
                 {
                     IsTemplate = isTemplate, Template = template, Variants = new List<ReactionRequest> { template }, Key = key,
-                    Count = Math.Min(count, Math.Max(1, Cache.MaxPerKey)), NextVariation = template.Variation, UrgentSeq = urgent ? ++urgentCounter : 0
+                    Count = Math.Min(count, CountCapOf(template)), NextVariation = template.Variation, UrgentSeq = urgent ? ++urgentCounter : 0
                 });
                 if (!prefetchRunning)
                 {

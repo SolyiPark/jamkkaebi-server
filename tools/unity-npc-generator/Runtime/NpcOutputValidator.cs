@@ -200,7 +200,7 @@ namespace Jamkkaebi.Npc
             NormalizeSpeech = true;
             MaxChars = new Dictionary<string, int>
             {
-                { NpcInputs.Visit, 25 }
+                { NpcInputs.Visit, VisitMaxChars }
             };
         }
 
@@ -213,6 +213,18 @@ namespace Jamkkaebi.Npc
         /// 한 번에 10~15초가 더 들었다. 말풍선에 한두 글자 더 들어가는 것은 문제가 아니라 제한에 이만큼 여유를 둔다. run.py 의 LENGTH_TOLERANCE 와 같다.
         /// </summary>
         public const int LengthTolerance = 5;
+
+        /// <summary>손님 관람의 기본 대사 길이 제한 (MaxChars 의 기본).</summary>
+        public const int VisitMaxChars = 25;
+
+        /// <summary>
+        /// 기본 설정(MaxChars 를 바꾸지 않음)에서 그 입력의 띄울 대사 길이 한도(여유 포함). 모델 생성기가 없을 때 요청 관리자가, 규칙 기반 생성기가 칸을 채운 대사에 쓴다 —
+        /// 길이 제한이 이 검사기 안에만 있어, 칸(이름)을 채운 기본 대사와 모델 없는 관리자의 꺼내기는 제한 없이 띄웠다 (Copilot 리뷰)
+        /// </summary>
+        public static int DefaultDeliveredFor(string input)
+        {
+            return (input == NpcInputs.Visit ? VisitMaxChars : DefaultMaxChars) + LengthTolerance;
+        }
 
         public int LimitFor(string input)
         {
