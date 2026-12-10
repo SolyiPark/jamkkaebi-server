@@ -143,6 +143,7 @@ public static class Program
         Section("CheckDisplayAndMemory1210", () => CheckDisplayAndMemory1210(personas, lines));
         Section("CheckCodeRabbit1210", () => CheckCodeRabbit1210(forbidden, personas, lines));
         Section("CheckCopilot1210", () => CheckCopilot1210(forbidden, personas, actions, lines));
+        Section("CheckCodeRabbit1211", () => CheckCodeRabbit1211(forbidden, personas, actions, lines));
         Section("CheckSpeechFix", () => CheckSpeechFix(expectedPath));
         Section("CheckLmStudio", () => CheckLmStudio(forbidden, personas, actions, lines));
         Section("CheckLlmUnity", () => CheckLlmUnity(forbidden, personas, actions, lines));
@@ -518,7 +519,9 @@ public static class Program
                 "같은 상황을 뒤에서 만들던 것을 멈추지 않고 기다렸다 꺼내 씀 ← 기다림 " + stillWaiting + ", 메모 " + (waited != null ? waited.Note : "없음")
                 + ", 대사 " + (waited != null && waited.Reaction != null ? waited.Reaction.Line : "없음") + ", 취소 " + cancelled + "번");
         Check(waitThinking.Lines.Count == 1 && waitThinking.Lines[0] == "음...", "같은 상황을 기다리는 동안 '음...'을 한 번 알림 ← " + string.Join("/", waitThinking.Lines.ToArray()));
-        manager.PrefetchCompletion.Wait(5000);
+        // 아래 시험들도 같은 가짜 모델(holdNext)을 쓴다 — 이 관리자의 다시 채우기가 남아 있으면 다음 시험의 붙잡기를 그 호출이 가져가, 시험할 생성이 붙잡히지 않았다
+        manager.CancelPrefetch();
+        Check(WaitPrefetch(manager, TimeSpan.FromSeconds(5)), "전제: 같은 상황 시험의 뒤 작업이 끝남");
 
         // 2) 기다리다 SlmTimeout 이 넘으면 새로 만들지 않고 기본 대사로, 만들던 것은 멈추지 않아 끝까지 만들어 보관한다
         cancelled = 0;
@@ -535,6 +538,8 @@ public static class Program
         Check(timedOut.ShouldShow && timedOut.UsedFallback && timedOut.Note != null && timedOut.Note.StartsWith(NpcRequestManager.SameSituationTimeoutNote) && keptBuilding
                 && timing.PrefetchCompletion.Wait(5000) && timing.Cache.TemplateCount(Tap(8)) == 1,
                 "기다리다 시간이 넘으면 기본 대사로 답하고, 만들던 것은 끝까지 만들어 보관함 ← " + timedOut.Note + ", 취소 " + cancelled + "번, 보관 " + timing.Cache.TemplateCount(Tap(8)) + "개");
+        timing.CancelPrefetch();   // 다시 채우기가 남아 3) 의 붙잡기를 가져가지 않게 (위와 같다)
+        Check(WaitPrefetch(timing, TimeSpan.FromSeconds(5)), "전제: 기다림 시간 초과 시험의 뒤 작업이 끝남");
 
         // 2-1) 기다림과 그 뒤의 생성을 합쳐 SlmTimeout 을 넘지 않는다: 기다린 생성이 쓸 대사를 못 만들어 그 자리에서 만들게 되면 남은 시간만 준다
         //      (예전에는 다시 SlmTimeout 을 다 줘 기다린 만큼 더 기다렸다 — 지난 리뷰의 '기다림에 기한을 둔다'와 같은 갈래).
@@ -627,12 +632,14 @@ public static class Program
         cancelled = 0;
         started = new TaskCompletionSource<bool>();
         release = new TaskCompletionSource<bool>();
-        var other = new NpcRequestManager(slm, rule) { SlmTimeout = TimeSpan.FromSeconds(5), PrefetchTimeout = TimeSpan.FromSeconds(5), PrefetchIdleDelay = TimeSpan.Zero };
+        // 생성 시간 한도는 끈다 — 아래에서 취소를 기다리는 동안 한도가 대신 멈춰 통과하지 않게
+        var other = new NpcRequestManager(slm, rule) { SlmTimeout = TimeSpan.FromSeconds(5), PrefetchTimeout = TimeSpan.FromHours(1), PrefetchIdleDelay = TimeSpan.Zero };
         holdNext = 1;
         other.PrefetchTemplate(Care(8), 1);
         Check(started.Task.Wait(5000), "다른 상황: 뒤에서 미리 만들기가 모델을 부르기 시작함");
         NpcResponse otherLive = Ask(other, Tap(8));
-        Check(otherLive.ShouldShow && otherLive.Note != NpcRequestManager.PrefetchedNote && Volatile.Read(ref cancelled) == 1,
+        // 취소는 센 값이 오르기를 기다려 본다 — 요청이 돌아온 바로 그때 한 번 읽으면 가짜 모델이 취소를 세기 전일 수 있다
+        Check(otherLive.ShouldShow && otherLive.Note != NpcRequestManager.PrefetchedNote && SpinWait.SpinUntil(() => Volatile.Read(ref cancelled) == 1, 3000),
                 "다른 상황의 요청은 만들던 것을 멈추고 그 자리에서 만듦 ← 취소 " + cancelled + "번, 메모 " + otherLive.Note);
         release.TrySetResult(true);
         other.PrefetchCompletion.Wait(5000);
@@ -4043,20 +4050,31 @@ public static class Program
         firstTap.Situation = "처음 재기";
         string firstNote = Ask(slow, firstTap).Note;
         Check(slow.LiveTooSlow && firstNote != null && firstNote.StartsWith("SLM 시간 초과", StringComparison.Ordinal), "전제: 처음 그 자리 생성이 시간을 넘겨 느린 기기 ← " + firstNote);
+        // 뒤의 생성 하나를 잡아 두고, 두 요청 앞뒤로 그 생성의 토큰을 본다. 예전에는 뒤의 생성이 끝나기(Running 0)를 기다려 취소 수를 셌는데, 빗나간 요청이 넣은
+        // 다시 채우기가 생성을 잇달아 돌려 Running 이 0 인 틈을 6초 안에 잡지 못하면 실패했다
+        gen.HoldWhen = (r, n) => r.Background;
         slow.PrefetchTemplate(PacingAsk(8), 1);
-        Check(SpinWait.SpinUntil(() => Volatile.Read(ref gen.Running) > 0, 6000), "전제: 뒤에서 만드는 중");
-        Thread.Sleep(300); // 다시 잴 때(200ms)가 지남
-        int cancelledBefore = Volatile.Read(ref gen.BackgroundCancelled);
-        ReactionRequest busyCare = Care(8);
-        busyCare.Situation = "바쁠 때";
-        NpcResponse busy = Ask(slow, busyCare);
-        NpcResponse slowNaming = Ask(slow, builder.Build(Naming(8, "보리", "말발굽")).Request);
-        // 뒤의 생성이 끝날 때까지 본다 — 취소되면 그 생성이 Running 을 내리기 전에 BackgroundCancelled 를 올린다. 잠깐(50ms) 자고 보면 취소가 늦게 닿을 때 놓쳤다
-        Check(SpinWait.SpinUntil(() => Volatile.Read(ref gen.Running) == 0, 6000), "전제: 뒤의 생성이 끝남");
-        Check(busy.Note != null && busy.Note.StartsWith(NpcRequestManager.SlowDeviceNote, StringComparison.Ordinal) && Volatile.Read(ref gen.BackgroundCancelled) == cancelledBefore,
-                "다시 잴 때가 지나도 뒤에서 만드는 중이면 재지 않고 바로 기본 대사 — 뒤의 생성을 멈추지 않음 ← " + busy.Note + ", 취소 " + (Volatile.Read(ref gen.BackgroundCancelled) - cancelledBefore) + "번");
+        Check(gen.Held.Wait(6000), "전제: 뒤에서 만드는 중");
+        NpcResponse busy, slowNaming;
+        bool busyKept, namingKept;
+        try
+        {
+            Thread.Sleep(300); // 다시 잴 때(200ms)가 지남
+            ReactionRequest busyCare = Care(8);
+            busyCare.Situation = "바쁠 때";
+            busy = Ask(slow, busyCare);
+            busyKept = !gen.HeldToken.IsCancellationRequested;
+            slowNaming = Ask(slow, builder.Build(Naming(8, "보리", "말발굽")).Request);
+            namingKept = !gen.HeldToken.IsCancellationRequested;
+        }
+        finally
+        {
+            gen.Release.TrySetResult(true);
+        }
+        Check(busy.Note != null && busy.Note.StartsWith(NpcRequestManager.SlowDeviceNote, StringComparison.Ordinal) && busyKept,
+                "다시 잴 때가 지나도 뒤에서 만드는 중이면 재지 않고 바로 기본 대사 — 뒤의 생성을 멈추지 않음 ← " + busy.Note + ", 뒤의 생성 " + (busyKept ? "그대로" : "멈춤"));
         Check(slowNaming.ShouldShow && slowNaming.Note != null && slowNaming.Note.StartsWith(NpcRequestManager.SlowDeviceNote, StringComparison.Ordinal)
-                && slowNaming.Reaction.Line.Contains("보리") && Volatile.Read(ref gen.BackgroundCancelled) == cancelledBefore,
+                && slowNaming.Reaction.Line.Contains("보리") && namingKept,
                 "느린 기기의 처음 이름 짓기(다시 채우지 않는 상황)도 그 자리에서 만들지 않고, 받은 이름을 넣은 기본 대사 ← " + (slowNaming.Reaction != null ? slowNaming.Reaction.Line : "") + " / " + slowNaming.Note);
         slow.CancelPrefetch();
         Check(SpinWait.SpinUntil(() => Volatile.Read(ref gen.Running) == 0, 5000), "전제: 모델이 놂");
@@ -4166,14 +4184,18 @@ public static class Program
         ReactionRequest plainFirst = naming.First(t => t.FindFact(NpcFactKeys.NameHook) == null);
         ReactionRequest realFirst = builder.Build(Naming(5, "보리", "구름결")).Request;
         Check(NpcLineCache.TemplateKeyOf(realFirst) == NpcLineCache.TemplateKeyOf(plainFirst), "전제: 실제 처음 이름 '보리'는 보통 견본의 열쇠");
+        // 가짜 답은 넣은 차례대로 나간다 — 작업 하나씩 넣고 끝까지 만든 뒤 다음을 넣는다. 한꺼번에 넣으면 일꾼이 상황마다 하나씩 돌아(NextJob) 보통 견본의 두 번째 답을
+        // 다른 작업이 가져가, 지우기가 맞아도 '2개 만들어 둠' 전제가 깨졌다 (CodeRabbit 리뷰)
         backend.Replies.Enqueue(said(plainFirst, "{이름}, 정말 예쁜 이름이야."));
         backend.Replies.Enqueue(said(plainFirst, "{이름}{조사:이라는} 이름, 참 마음에 들어."));
         once.PrefetchTemplate(plainFirst, 2);
+        WaitPrefetch(once);
         NpcContextInput nightState = Owner(6, NpcInputs.Tap, "CLEAR", 2);
         nightState.PreviousSpiritName = "밤바다";
         ReactionRequest otherSpiritFirst = builder.PrefetchNamingTemplates(nightState).First(t => t.FindFact(NpcFactKeys.NameHook) == null);
         backend.Replies.Enqueue(said(otherSpiritFirst, "…{이름}, 꽤 근사한 이름이네."));
         once.PrefetchTemplate(otherSpiritFirst, 1);
+        WaitPrefetch(once);
         NpcContextInput renameState = Owner(5, NpcInputs.Tap, "CLEAR", 2);
         renameState.PreviousSpiritName = "도담이";
         ReactionRequest renameTemplate = builder.PrefetchNamingTemplates(renameState).First(t => t.FindFact(NpcFactKeys.NameChange) == NpcNaming.Rename && t.FindFact(NpcFactKeys.NameHook) == null);
@@ -4375,13 +4397,20 @@ public static class Program
         // 일꾼은 하나라 잡힌 동안 다른 생성은 시작하지 않는다 — 잡힌 생성이 order[at - 1], 놓은 뒤의 첫 생성이 order[at]
         Check(placeGen.Held.Wait(20000), "전제: 모든 상황에 1개씩 채운 뒤의 생성 하나를 잡아 둠 ← 생성 " + Volatile.Read(ref placeGen.Started) + "번");
         int at = Volatile.Read(ref placeGen.Started);
-        // 배치하는 순간 배치된 도깨비에 빈 상황(이야기를 들은 뒤의 안부 — 층 0, 안부라 차례도 앞)이 생겨도 새로 배치된 도깨비의 손님 관람이 먼저
-        ReactionRequest freshAsk = guestBuilder.PrefetchTemplates(Owner(5, NpcInputs.Tap, "CLEAR", 5, new MemoryEntry(1, NpcActions.TellStory, "주인에게 옛이야기를 들려줬다")))
-                .First(r => r.Input == NpcInputs.AskStatus);
-        place.PrefetchTemplate(freshAsk);
-        int cancelledBefore = Volatile.Read(ref placeGen.BackgroundCancelled);
-        place.SetDisplayedRelics(new[] { 5, 6 });
-        placeGen.Release.SetResult(true);
+        int cancelledBefore;
+        try
+        {
+            // 배치하는 순간 배치된 도깨비에 빈 상황(이야기를 들은 뒤의 안부 — 층 0, 안부라 차례도 앞)이 생겨도 새로 배치된 도깨비의 손님 관람이 먼저
+            ReactionRequest freshAsk = guestBuilder.PrefetchTemplates(Owner(5, NpcInputs.Tap, "CLEAR", 5, new MemoryEntry(1, NpcActions.TellStory, "주인에게 옛이야기를 들려줬다")))
+                    .First(r => r.Input == NpcInputs.AskStatus);
+            place.PrefetchTemplate(freshAsk);
+            cancelledBefore = Volatile.Read(ref placeGen.BackgroundCancelled);
+            place.SetDisplayedRelics(new[] { 5, 6 });
+        }
+        finally
+        {
+            placeGen.Release.TrySetResult(true);   // 준비가 던져도 잡힌 일꾼을 놓는다 — 놓지 않으면 일꾼이 남아 뒤의 시험을 막았다 (CodeRabbit 리뷰)
+        }
         Check(SpinWait.SpinUntil(() => Volatile.Read(ref placeGen.Started) >= at + 3, 20000), "전제: 배치 뒤에도 만듦");
         List<string> placeOrder = placeGen.OrderSnapshot();
         bool enough = placeOrder.Count >= at + 3;
@@ -4601,7 +4630,7 @@ public static class Program
         Check(huge.Cache.TemplateCount(Tap(5)) == 3, "채울 수가 int.MaxValue 여도 빗나간 상황을 한도(3)까지 다시 채움 ← " + huge.Cache.TemplateCount(Tap(5)) + "개");
         huge.CancelPrefetch();
 
-        // ⑦ 줄에서 빠진 처음 이름 짓기 작업의 대사를 지울 때, 확인과 지우기 사이에 같은 견본을 다시 넣을 수 없다 — 다시 넣기는 확인 앞(남김)이나 지운 뒤(새로 만듦)에만.
+        // ⑦ 처음 이름 짓기를 마쳐 줄에서 빠진 작업의 대사를 지울 때, 확인과 지우기 사이에 같은 견본을 다시 넣을 수 없다 — 다시 넣기는 확인 앞(남김)이나 지운 뒤(새로 만듦)에만.
         //    예전: 확인을 지난 뒤 다시 넣은 작업의 대사까지 지웠다 (CodeRabbit 리뷰).
         //    다시 넣기가 잠금에 닿은 순간 그 잠금이 쥐여 있었는지를 시험용 탐침(EnqueueGateProbeForTest)으로 받는다 — 끝나지 않은 넣기를 '기다리는 중'의 증거로 삼으면
         //    스레드가 늦게 떠도 통과했다 (CodeRabbit 리뷰). 탐침에 닿지 못하면 준비 실패로 센다
@@ -4612,7 +4641,10 @@ public static class Program
         {
             if (n == 1)
             {
-                clean.CancelPrefetch();   // 생성이 끝나는 때 줄에서 뺀다 (화면 종료) — 대사는 그대로 보관함에 들어간다
+                // 생성이 끝나는 때 처음 이름을 받는다 — 미리 만든 보통 견본으로 답하고(쓴 뒤 처리) 그 도깨비의 처음 이름 짓기를 마쳐 이 작업을 줄에서 뺀다.
+                // 이 생성의 대사는 그대로 보관함에 들어가고, 넣은 뒤 정리가 지운다. 화면 종료(CancelPrefetch)로 빼면 지우지 않는다 (CheckCodeRabbit1211 ⑦)
+                Check(clean.Cache.AddTemplate(plainFirst, nameLine(plainFirst, "{이름}{조사:이라는} 이름, 참 마음에 들어."), 100), "전제: 보통 견본의 대사를 둠");
+                Check(NpcRequestManager.IsPrefetched(Ask(clean, builder.Build(Naming(5, "보리", "구름결")).Request)), "전제: 처음 이름을 미리 만든 대사로 받음");
             }
             return firstNamed;
         };
@@ -4795,24 +4827,36 @@ public static class Program
 
         //    더는 고르지 않는 기억의 작업을 뺀다(KeepRecalls): 다른 곳에서 띄워 꺼냈음이 된 기억의 꺼내기를 만드는 중이면 그 생성을 멈추고 줄에서 뺀다.
         //    다른 관리자로 띄워, 이 관리자의 쓴 뒤 처리(Refill)가 아니라 마무리(MemoryChanged)만 작업을 빼게 한다
+        //    잡아 둔 생성의 토큰을 마무리 앞뒤로 본다 — 생성 시간 한도(PrefetchTimeout)는 끈다: 한도가 지나 취소된 것을 '멈춤'으로 보면, 작업을 줄에서 빼고 생성을 멈추지
+        //    않는 고장도 통과했다 (CodeRabbit 리뷰)
         var keepGen = new PacedGenerator { DelayMs = 300 };
         keepGen.HoldWhen = (r, n) => r.Background && NpcRequestManager.Recalls(r);
         NpcRequestManager keep = quick(keepGen);
+        keep.PrefetchTimeout = TimeSpan.FromHours(1);
         var keepBuilder = new NpcContextBuilder(personas) { IncludeNamingInPrefetch = false, IncludeGuestInPrefetch = false, PrefetchTo = keep };
         MemoryEntry keepStory = story();
         ReactionRequest keepRecall = keepBuilder.PrefetchTemplates(Owner(6, NpcInputs.Tap, "CLEAR", 5, keepStory)).First(t => NpcRequestManager.Recalls(t));
         keep.PrefetchTemplate(keepRecall);
-        Check(keepGen.Held.Wait(10000), "전제: 지난 대화 꺼내기를 만드는 중");
-        int keepCancelled = Volatile.Read(ref keepGen.BackgroundCancelled);
-        NpcContext keepAsk = keepBuilder.Build(Owner(6, NpcInputs.AskStatus, "CLEAR", 5, keepStory));
-        NpcResponse keepShown = Ask(quick(new PacedGenerator()), keepAsk.Request);
-        Check(keepAsk.KeyFact == "recall" && keepShown.ShouldShow && keepAsk.Finish(keepShown) != null && keepStory.Recalled, "전제: 그 기억을 다른 관리자로 꺼내 띄우고 마무리함");
-        keepGen.Release.SetResult(true);
-        bool keepStopped = SpinWait.SpinUntil(() => Volatile.Read(ref keepGen.BackgroundCancelled) > keepCancelled, 5000);
+        bool keepHeld = keepGen.Held.Wait(10000);
+        bool liveBefore = false, cancelledByFinish = false;
+        try
+        {
+            Check(keepHeld, "전제: 지난 대화 꺼내기를 만드는 중");
+            liveBefore = keepHeld && !keepGen.HeldToken.IsCancellationRequested;
+            NpcContext keepAsk = keepBuilder.Build(Owner(6, NpcInputs.AskStatus, "CLEAR", 5, keepStory));
+            NpcResponse keepShown = Ask(quick(new PacedGenerator()), keepAsk.Request);
+            Check(keepAsk.KeyFact == "recall" && keepShown.ShouldShow && keepAsk.Finish(keepShown) != null && keepStory.Recalled, "전제: 그 기억을 다른 관리자로 꺼내 띄우고 마무리함");
+            cancelledByFinish = keepHeld && keepGen.HeldToken.IsCancellationRequested;   // 마무리가 돌아온 때 이미 취소됨 — 한도·놓아줌이 아니라 마무리가 멈췄다
+        }
+        finally
+        {
+            keepGen.Release.TrySetResult(true);
+        }
         Volatile.Write(ref keepGen.DelayMs, 0);
-        WaitPrefetch(keep);
-        Check(keepStopped && keep.Cache.TemplateCount(keepRecall) == 0,
-                "꺼냈음이 된 기억의 꺼내기는 만들던 생성을 멈추고 줄에서 뺌 (예전: 끝까지 만들어 쓸 일 없는 대사를 보관) ← 멈춤 " + keepStopped + ", 보관 " + keep.Cache.TemplateCount(keepRecall) + "개");
+        Check(WaitPrefetch(keep, TimeSpan.FromSeconds(10)), "전제: 꺼내기를 뺀 뒤 일꾼이 끝남");
+        Check(liveBefore && cancelledByFinish && keep.Cache.TemplateCount(keepRecall) == 0,
+                "꺼냈음이 된 기억의 꺼내기는 마무리가 만들던 생성을 멈추고 줄에서 뺌 (예전: 끝까지 만들어 쓸 일 없는 대사를 보관) ← 마무리 전 살아 있음 " + liveBefore
+                + ", 마무리 뒤 취소 " + cancelledByFinish + ", 보관 " + keep.Cache.TemplateCount(keepRecall) + "개");
         Check(keepGen.RequestsSnapshot().Count(r => r.Background && NpcRequestManager.Recalls(r)) == 1, "멈춘 꺼내기를 다시 만들지 않음");
         keep.CancelPrefetch();
 
@@ -4872,12 +4916,13 @@ public static class Program
         Check(limitedFailed == 0 && limitedMax <= delivered,
                 "규칙 생성기는 칸을 채운 뒤 길이를 봄 — 넘으면 이름 칸 없는 짧은 대사로 (예전: " + unlimitedMax + "자) ← 가장 긴 " + limitedMax + "자, 실패 " + limitedFailed + "번");
 
-        //    요청 관리자는 모델 생성기의 한도를 규칙 생성기에도 맞춘다: 이름 짓기를 30자(+ 여유 5)로 줄인 검사기면, '분홍🌸×4'(38자 대사 — 기본 한도 45 안)도 이름 없는 대사로
+        //    요청 관리자의 기본 대사는 모델 생성기의 한도를 쓴다: 이름 짓기를 30자(+ 여유 5)로 줄인 검사기면, '분홍🌸×4'(38자 대사 — 기본 한도 45 안)도 이름 없는 대사로.
+        //    생성기의 설정은 바꾸지 않고 한도를 넘긴다 — 생성기를 함께 쓰는 다른 관리자의 한도가 다를 수 있다 (CheckCodeRabbit1211 ④)
         var shortValidator = new NpcOutputValidator(new NpcLineFilter(forbidden), personas);
         shortValidator.MaxChars[NpcInputs.Name] = 30;
-        var shortSlm = new SlmReactionGenerator(new FakeBackend(), new PromptAssembler(personas, actions), shortValidator);
+        var shortSlm = new SlmReactionGenerator(new FakeBackend(), new PromptAssembler(personas, actions), shortValidator);   // 올리지 않음 — 기본 대사로 답한다
         var syncedRule = new RuleBasedReactionGenerator(lines, new Random(3));
-        new NpcRequestManager(shortSlm, syncedRule);
+        var syncedManager = new NpcRequestManager(shortSlm, syncedRule) { SlmTimeout = TimeSpan.FromSeconds(5) };
         ReactionRequest midNaming = nameBuilder.Build(Naming(2, "분홍" + string.Concat(Enumerable.Repeat("\U0001F338", 4)), "꽃잎이")).Request;
         ReactionResult midDefault = new RuleBasedReactionGenerator(lines, new Random(3)).GenerateAsync(midNaming, CancellationToken.None).Result;
         Check(midDefault.IsSuccess && midDefault.Line.Length > 35 && midDefault.Line.Length <= delivered, "전제: 기본 한도면 이름을 넣은 " + (midDefault.IsSuccess ? midDefault.Line.Length : 0) + "자 대사");
@@ -4885,12 +4930,12 @@ public static class Program
         bool syncedAll = true;
         for (int i = 0; i < 10; i++)
         {
-            ReactionResult synced = syncedRule.GenerateAsync(midNaming, CancellationToken.None).Result;
-            syncedAll &= synced.IsSuccess;
-            syncedMax = Math.Max(syncedMax, synced.IsSuccess ? synced.Line.Length : 0);
+            NpcResponse synced = Ask(syncedManager, nameBuilder.Build(Naming(2, "분홍" + string.Concat(Enumerable.Repeat("\U0001F338", 4)), "꽃잎이")).Request);
+            syncedAll &= synced.ShouldShow && synced.Reaction != null;
+            syncedMax = Math.Max(syncedMax, synced.Reaction != null ? synced.Reaction.Line.Length : 0);
         }
-        Check(syncedRule.MaxLineLength != null && syncedRule.MaxLineLength(NpcInputs.Name) == shortSlm.MaxLineLength(NpcInputs.Name) && syncedAll && syncedMax <= 35,
-                "관리자가 규칙 생성기의 한도를 모델 생성기(35)에 맞춤 — 기본 대사도 35자 안 ← 가장 긴 " + syncedMax + "자");
+        Check(syncedAll && syncedMax <= 35 && syncedRule.MaxLineLength(NpcInputs.Name) == delivered,
+                "관리자의 기본 대사는 모델 생성기의 한도(35) 안, 생성기의 설정(" + delivered + ")은 그대로 ← 가장 긴 " + syncedMax + "자");
 
         //    보관한 칸 있는 대사를 꺼낼 때도 같은 한도: 모델 생성기(SlmReactionGenerator)가 아닌 생성기를 쓰는 관리자는 한도가 없어(int.MaxValue) 46자 대사를 그대로 꺼냈다
         var takeGen = new PacedGenerator { Ready = false };   // 꺼내지 못하면 모델이 준비되지 않아 기본 대사
@@ -4926,6 +4971,268 @@ public static class Program
     {
         List<string> days = made.Select(r => r.FindFact(NpcFactKeys.LastCareDaysAgo) ?? "-").Distinct().ToList();
         return days.Count == 0 ? "없음" : string.Join(",", days.ToArray());
+    }
+
+    // ---------- 2026-12-11 CodeRabbit 리뷰 반영 (PR #67 뒤) ----------
+    // 고친 까닭과 함께 본다: 관리 요청을 받을 때 관리 뒤 상태를 적음 · 로딩 스냅숏은 Input 을 보지 않음 · 지난 대화 작업은 아는 상태로 정리 · 관리자마다의 길이 한도 ·
+    // 다른 요청이 모델을 쥔 동안 다시 재지 않음 · 화면 종료가 처음 이름 짓기 대사를 지우지 않음 · 맞는 대사가 없으면 다음 이름 풀
+    private static void CheckCodeRabbit1211(ForbiddenCatalog forbidden, PersonaCatalog personas, ActionCatalog actions, DefaultLineCatalog lines)
+    {
+        Console.WriteLine("=== 2026-12-11 CodeRabbit 리뷰: 관리 확정·스냅숏 관측·지난 대화 정리·길이 한도·다시 재기·처음 이름 짓기 대사·이름 풀 ===");
+        var rule = new RuleBasedReactionGenerator(lines, new Random(7));
+        Func<PacedGenerator, NpcRequestManager> quick = g => new NpcRequestManager(g, rule)
+        {
+            SlmTimeout = TimeSpan.FromSeconds(5), PrefetchTimeout = TimeSpan.FromSeconds(5), PrefetchIdleDelay = TimeSpan.Zero, PrefetchSwitchIdleDelay = TimeSpan.Zero,
+            AdaptiveIdleDelay = false
+        };
+        // 이야기를 들려주고 마무리한 뒤 그 사이 줄에 들어간 안부 견본들 (기억이 바뀐 뒤의 MemoryChanged)
+        Func<NpcContextBuilder, NpcRequestManager, PacedGenerator, NpcContext, List<ReactionRequest>> finishStory = (b, m, g, storyContext) =>
+        {
+            int before = g.RequestsSnapshot().Count;
+            Check(storyContext.Finish(Ask(m, storyContext.Request)) != null, "전제: 들려준 이야기가 기억으로 남음");
+            Check(WaitPrefetch(m, TimeSpan.FromSeconds(10)), "전제: 이야기 뒤 안부 견본을 다 만듦");
+            return g.RequestsSnapshot().Skip(before).Where(r => r.Background && r.Input == NpcInputs.AskStatus).ToList();
+        };
+
+        // ① 관리 요청을 받으면(관리 판을 마친 뒤) 관리 뒤 상태를 바로 안다 — 관리 감사의 마무리보다 먼저 끝난 이야기도 '방금 관리받음' 안부를 줄에 넣는다.
+        //    예전: 관리 감사를 Finish 할 때 적어, 그 전에 끝난 이야기가 관리 전 흐려짐(정화 부탁) 안부를 넣었다
+        {
+            PacedGenerator g = AskLineGenerator();
+            NpcRequestManager m = quick(g);
+            var b = new NpcContextBuilder(personas) { IncludeNamingInPrefetch = false, IncludeGuestInPrefetch = false, PrefetchTo = m };
+            NpcContext storyContext = b.Build(Owner(6, NpcInputs.ListenStory, "FADED", 10));
+            NpcContextInput careInput = Owner(6, NpcInputs.Care, "FADED", 10);
+            careInput.ClarityAfterCare = "CLEAR";
+            NpcContext careContext = b.Build(careInput);
+            List<ReactionRequest> made = finishStory(b, m, g, storyContext);
+            Check(made.Count > 0 && made.All(r => !NpcLineChecks.NeedsAsk(r)) && CareDaysOf(made) == "0",
+                    "관리 감사를 마무리하기 전에 끝난 이야기도 관리 뒤(선명·오늘 관리) 안부를 줄에 넣음 ← 관리 날 수 " + CareDaysOf(made) + ", 정화 부탁 " + made.Count(NpcLineChecks.NeedsAsk) + "개");
+            careContext.Finish(null);
+            m.CancelPrefetch();
+        }
+
+        // ② 로딩 스냅숏(PrefetchRequests)은 Input 을 보지 않는다 — Input 이 관리하기여도 그 선명도·마지막 관리가 지금 값이다 (탭이어도 같다)
+        foreach (string input in new[] { NpcInputs.Care, NpcInputs.Tap })
+        {
+            PacedGenerator g = AskLineGenerator();
+            NpcRequestManager m = quick(g);
+            var b = new NpcContextBuilder(personas) { IncludeNamingInPrefetch = false, IncludeGuestInPrefetch = false, PrefetchTo = m };
+            b.PrefetchRequests(Owner(6, input, "FADED", 10));
+            List<ReactionRequest> made = finishStory(b, m, g, b.Build(Owner(6, NpcInputs.ListenStory, null, null)));
+            Check(made.Count > 0 && made.All(NpcLineChecks.NeedsAsk) && CareDaysOf(made) == "10",
+                    "로딩 스냅숏(Input " + input + ")의 흐려짐·10일 전 관리를 배움 (예전 관리하기: 배우지 않아 안부를 넣지 않음) ← 관리 날 수 " + CareDaysOf(made) + ", " + made.Count + "개");
+            m.CancelPrefetch();
+        }
+
+        // ③ 선명도·기억을 빼고 온 로딩은 줄의 지난 대화 작업을 빼지 않는다 — 아는 상태(선명·꺼내지 않은 이야기)로는 아직 그 기억을 꺼낸다. 다 갖춘 로딩이 꺼냈음을 알리면 뺀다
+        {
+            Func<MemoryEntry> story = () => new MemoryEntry(1, NpcActions.TellStory, "주인에게 옛 우물 이야기를 들려줬다");
+            var g = new PacedGenerator { Ready = false };
+            NpcRequestManager m = quick(g);
+            var b = new NpcContextBuilder(personas) { IncludeNamingInPrefetch = false, IncludeGuestInPrefetch = false, PrefetchTo = m };
+            MemoryEntry told = story();
+            List<ReactionRequest> loading = b.PrefetchTemplates(Owner(6, NpcInputs.Tap, "CLEAR", 5, told));
+            ReactionRequest recall = loading.First(NpcRequestManager.Recalls);
+            foreach (ReactionRequest t in loading)
+            {
+                m.PrefetchTemplate(t);
+            }
+            b.PrefetchTemplates(Owner(6, NpcInputs.Tap, null, null));   // 선명도·기억 없이 다시 로딩
+            g.Ready = true;
+            Check(WaitPrefetch(m, TimeSpan.FromSeconds(10)) && m.Cache.TemplateCount(recall) == 1,
+                    "선명도·기억을 뺀 로딩은 지난 대화 작업을 빼지 않음 (예전: 그 로딩의 목록에 없다고 뺌) ← 보관 " + m.Cache.TemplateCount(recall) + "개");
+            m.CancelPrefetch();
+
+            var g2 = new PacedGenerator { Ready = false };
+            NpcRequestManager m2 = quick(g2);
+            var b2 = new NpcContextBuilder(personas) { IncludeNamingInPrefetch = false, IncludeGuestInPrefetch = false, PrefetchTo = m2 };
+            MemoryEntry told2 = story();
+            ReactionRequest recall2 = b2.PrefetchTemplates(Owner(6, NpcInputs.Tap, "CLEAR", 5, told2)).First(NpcRequestManager.Recalls);
+            m2.PrefetchTemplate(recall2);
+            MemoryEntry recalled = story();
+            recalled.Recalled = true;
+            b2.PrefetchTemplates(Owner(6, NpcInputs.Tap, "CLEAR", 5, recalled));   // 다 갖춘 로딩: 그 이야기는 꺼냈음
+            g2.Ready = true;
+            Check(WaitPrefetch(m2, TimeSpan.FromSeconds(10)) && m2.Cache.TemplateCount(recall2) == 0 && g2.RequestsSnapshot().Count(NpcRequestManager.Recalls) == 0,
+                    "다 갖춘 로딩이 꺼냈음을 알리면 지난 대화 작업을 뺌 ← 보관 " + m2.Cache.TemplateCount(recall2) + "개");
+            m2.CancelPrefetch();
+
+            //    아는 기억은 그날 기준으로 센다: 어제 7일 전(꺼낼 수 있음)이던 이야기는 기억 없이 다시 로딩한 오늘 8일 전이라 더는 꺼내지 않는다 — 그 작업을 뺀다.
+            //    받은 날의 나이 그대로 보면 꺼낼 기억으로 남겨 쓸 일 없는 대사를 만들었다
+            var g3 = new PacedGenerator { Ready = false };
+            NpcRequestManager m3 = quick(g3);
+            var b3 = new NpcContextBuilder(personas) { IncludeNamingInPrefetch = false, IncludeGuestInPrefetch = false, PrefetchTo = m3 };
+            ReactionRequest recall3 = b3.PrefetchTemplates(Owner(6, NpcInputs.Tap, "CLEAR", 5,
+                    new MemoryEntry(NpcContextBuilder.RecallWindowDays, NpcActions.TellStory, "주인에게 옛 우물 이야기를 들려줬다"))).FirstOrDefault(NpcRequestManager.Recalls);
+            Check(recall3 != null, "전제: 어제는 " + NpcContextBuilder.RecallWindowDays + "일 전 이야기를 꺼냄");
+            if (recall3 != null)
+            {
+                m3.PrefetchTemplate(recall3);
+                NpcContextInput nextDay = Owner(6, NpcInputs.Tap, null, null);   // 오늘, 선명도·기억 없이 다시 로딩
+                nextDay.Today = Today.AddDays(1);
+                b3.PrefetchTemplates(nextDay);
+                g3.Ready = true;
+                Check(WaitPrefetch(m3, TimeSpan.FromSeconds(10)) && m3.Cache.TemplateCount(recall3) == 0 && g3.RequestsSnapshot().Count(NpcRequestManager.Recalls) == 0,
+                        "다음 날 기억 없이 다시 로딩하면 나이를 그날로 세어 꺼낼 수 없게 된 지난 대화 작업을 뺌 ← 보관 " + m3.Cache.TemplateCount(recall3) + "개");
+            }
+            m3.CancelPrefetch();
+        }
+
+        // ④ 관리자는 함께 쓰는 규칙 기반 생성기의 한도를 바꾸지 않는다 — 기본 대사에 제 모델의 한도를 넘긴다. 한도가 35·45 인 두 관리자가 한 생성기를 쓰면,
+        //    예전에는 나중에 만든 관리자(45)가 생성기를 덮어 먼저 만든 관리자(35)의 기본 대사가 36~45자를 띄웠다
+        {
+            var filter = new NpcLineFilter(forbidden);
+            var builder = new NpcContextBuilder(personas);
+            var shared = new RuleBasedReactionGenerator(lines, new Random(3));
+            Func<int, NpcRequestManager> withLimit = chars =>
+            {
+                var validator = new NpcOutputValidator(filter, personas);
+                validator.MaxChars[NpcInputs.Name] = chars;
+                return new NpcRequestManager(new SlmReactionGenerator(new FakeBackend(), new PromptAssembler(personas, actions), validator), shared) { SlmTimeout = TimeSpan.FromSeconds(5) };
+            };
+            // 한도 45 면 늘 36~45자(이름을 넣은 대사)를 고르는 이름 (지어 줄 수 있는 길이 안에서 찾는다) — 한도 35 면 이름 없는 짧은 대사로 내려간다
+            ReactionRequest between = null;
+            for (int length = 2; length <= NpcNaming.MaxNameChars && between == null; length++)
+            {
+                ReactionRequest r = builder.Build(Naming(5, "보" + new string('리', length - 1), "구름결")).Request;
+                if (Enumerable.Range(0, 20).All(i =>
+                {
+                    ReactionResult wide = shared.Generate(r, CancellationToken.None, 45);
+                    return wide.IsSuccess && wide.Line.Length > 35;
+                }))
+                {
+                    between = r;
+                }
+            }
+            Check(between != null, "전제: 한도 45 면 늘 35자를 넘는 이름 짓기 기본 대사를 고르는 이름이 있음");
+            Func<string, int> before = shared.MaxLineLength;
+            NpcRequestManager narrow = withLimit(30);   // 30 + 여유 5 = 35
+            withLimit(40);                              // 나중에 만든 관리자 (45)
+            if (between != null)
+            {
+                NpcResponse shown = Ask(narrow, between);
+                Check(shared.MaxLineLength == before && (shown.Reaction == null || !shown.ShouldShow || shown.Reaction.Line.Length <= 35),
+                        "관리자를 만들어도 함께 쓰는 생성기의 한도는 그대로, 기본 대사는 그 관리자의 한도(35) 안 ← " + (shown.Reaction != null ? shown.Reaction.Line.Length + "자 " + shown.Reaction.Line : shown.Note));
+            }
+        }
+
+        // ⑤ 모델 생성기가 없는 관리자가 보관함에서 꺼낼 때도 규칙 기반 생성기에 넣은 한도를 쓴다 (예전: 기본 45자로 꺼내 20자 한도보다 긴 대사를 띄움)
+        {
+            var shortRule = new RuleBasedReactionGenerator(lines, new Random(5)) { MaxLineLength = input => 20 };
+            var m = new NpcRequestManager(new PacedGenerator(), shortRule) { SlmTimeout = TimeSpan.FromSeconds(5), PrefetchIdleDelay = TimeSpan.FromHours(1) };
+            ReactionRequest tap = Tap(5);
+            string longLine = "히힛, 바람이 시원해서 기뻐. 너도 같이 쉬어 가자!";
+            ReactionResult made = ReactionResult.Success("t", tap.Candidates[0].ActionId, NpcTargets.Player, longLine, ReactionSource.Slm);
+            var wide = new NpcLineCache();   // 같은 대사를 기본 한도로는 꺼낼 수 있어야 아래 검사가 한도를 본다
+            Check(longLine.Length > 20 && wide.AddTemplate(tap, made, 100) && wide.TryTakeTemplate(Tap(5), null, NpcOutputValidator.DefaultDeliveredFor(NpcInputs.Tap)) != null
+                    && m.Cache.AddTemplate(tap, made, 100),
+                    "전제: 20자를 넘고 기본 한도로는 꺼낼 수 있는 대사를 보관함에 둠");
+            NpcResponse served = Ask(m, Tap(5));
+            Check(!NpcRequestManager.IsPrefetched(served) && (served.Reaction == null || served.Reaction.Line.Length <= 20),
+                    "모델 생성기가 없으면 꺼내기도 규칙 기반 생성기의 한도(20) ← " + (served.Reaction != null ? served.Reaction.Line : "") + " / " + served.Note);
+            m.CancelPrefetch();
+        }
+
+        // ⑥ 느린 기기에서 다시 잴 때가 지나도, 다른 요청의 그 자리 생성이 모델을 쥐고 있으면(그 요청이 시간을 넘겨 기다리기를 그만뒀어도) 다시 재지 않고 바로 기본 대사
+        {
+            var g = new PacedGenerator { DelayMs = 400 };
+            var m = new NpcRequestManager(g, rule)
+            {
+                SlmTimeout = TimeSpan.FromMilliseconds(200), PrefetchIdleDelay = TimeSpan.FromHours(1), RefillAfterUse = true, RefillTarget = r => 1,
+                SlowProbeInterval = TimeSpan.FromMilliseconds(300)
+            };
+            Check(Ask(m, Tap(6)).UsedFallback && m.LiveTooSlow, "전제: 시간 초과 한 번이면 느린 기기");
+            m.CancelPrefetch();   // 빗나간 6번을 다시 채우는 뒤의 작업을 비운다 — 모델을 쥔 것이 아래 그 자리 생성뿐이게 (뒤의 작업도 다시 재기를 막는다)
+            Check(WaitPrefetch(m, TimeSpan.FromSeconds(5)), "전제: 뒤의 작업이 없음");
+            ReactionRequest recallA = Tap(5);
+            recallA.Memory.Add(new MemoryEntry(1, NpcActions.TellStory, "주인에게 옛 우물 이야기를 들려줬다"));   // 다시 채우지 않는 요청 — 느려도 그 자리에서 만든다
+            g.HoldIgnoresCancel = true;
+            g.HoldWhen = (r, n) => !r.Background && r.RelicId == 5;
+            Task<NpcResponse> first = Task.Run(() => Ask(m, recallA));
+            try
+            {
+                Check(g.Held.Wait(5000), "전제: 5번의 그 자리 생성이 모델을 쥠");
+                Check(first.Wait(5000) && first.Result.UsedFallback, "전제: 5번 요청은 시간을 넘겨 기다리기를 그만둠 (모델은 아직 쥠)");
+                Thread.Sleep(350);   // 다시 잴 간격(300ms)이 지남
+                int liveBefore = Volatile.Read(ref g.LiveStarted);
+                NpcResponse other = Ask(m, Tap(7));
+                Check(other.Note != null && other.Note.StartsWith(NpcRequestManager.SlowDeviceNote, StringComparison.Ordinal) && Volatile.Read(ref g.LiveStarted) == liveBefore,
+                        "다른 요청이 모델을 쥔 동안에는 다시 재지 않고 바로 기본 대사 (예전: 재기로 들어가 모델을 기다림) ← " + other.Note + ", 그 자리 생성 " + (Volatile.Read(ref g.LiveStarted) - liveBefore) + "번");
+            }
+            finally
+            {
+                g.Release.TrySetResult(true);
+            }
+            m.CancelPrefetch();
+        }
+
+        // ⑦ 화면 종료(CancelPrefetch)는 처음 이름 짓기 대사를 지우지 않는다 — 이름을 아직 짓지 않았다. 만들던 생성이 줄에서 빠진 뒤 대사를 넣어도 그 대사와 그 전에 둔 대사가 남는다.
+        //    예전: 줄에 없는 것을 처음 이름 짓기를 마친 것으로 보아 그 도깨비의 처음 이름 짓기 대사를 모두 지웠다
+        {
+            var builder = new NpcContextBuilder(personas);
+            ReactionRequest first = builder.PrefetchNamingTemplates(Owner(5, NpcInputs.Tap, "CLEAR", 2)).First(t => t.FindFact(NpcFactKeys.NameHook) == null);
+            NpcRequestManager m = null;
+            var g = new PacedGenerator();
+            g.LineFor = n =>
+            {
+                if (n == 1)
+                {
+                    m.CancelPrefetch();   // 생성이 끝나는 때(생성기가 취소를 본 뒤 — 출력 검사 중) 화면 종료로 줄에서 뺀다. 이 생성의 대사는 그대로 보관함에 들어간다
+                }
+                return NpcNaming.Placeholder + ", 정말 예쁜 이름이야.";
+            };
+            m = quick(g);
+            Check(m.Cache.AddTemplate(first, ReactionResult.Success("t", first.Candidates[0].ActionId, NpcTargets.Player, NpcNaming.Placeholder + "{조사:이라는} 이름, 참 마음에 들어.", ReactionSource.Slm), 100),
+                    "전제: 처음 이름 짓기 대사 하나를 보관함에 둠");
+            m.PrefetchTemplate(first, 2);
+            Check(WaitPrefetch(m, TimeSpan.FromSeconds(10)) && m.Cache.TemplateCount(first) == 2,
+                    "화면 종료로 줄에서 빠진 처음 이름 짓기는 보관한 대사도 그 생성이 넣은 대사도 지우지 않음 ← 남은 " + m.Cache.TemplateCount(first) + "개");
+        }
+
+        //    화면 종료로 먼저 빠진 생성이 늦게 끝나는 사이 처음 이름을 지었으면, 그 생성이 넣은 대사는 지운다 — 줄에 없어도 지금 모델에 든 작업이라 마쳤다고 적는다.
+        //    예전(이 고침 앞): 줄에서 찾지 못해 마쳤다고 적지 않아, 이름을 지은 뒤에 넣은 처음 이름 짓기 대사가 남았다
+        {
+            var builder = new NpcContextBuilder(personas);
+            ReactionRequest first = builder.PrefetchNamingTemplates(Owner(5, NpcInputs.Tap, "CLEAR", 2)).First(t => t.FindFact(NpcFactKeys.NameHook) == null);
+            NpcRequestManager m = null;
+            NpcResponse named = null;
+            var g = new PacedGenerator();
+            g.LineFor = n =>
+            {
+                if (n == 1)
+                {
+                    // 생성이 끝나는 때(생성기가 취소를 본 뒤 — 출력 검사 중): 화면 종료로 줄에서 빼고, 이어서 미리 둔 대사로 처음 이름을 받는다
+                    m.CancelPrefetch();
+                    m.Cache.AddTemplate(first, ReactionResult.Success("t", first.Candidates[0].ActionId, NpcTargets.Player, NpcNaming.Placeholder + "{조사:이라는} 이름, 참 마음에 들어.", ReactionSource.Slm), 100);
+                    named = Ask(m, builder.Build(Naming(5, "보리", "구름결")).Request);
+                }
+                return NpcNaming.Placeholder + ", 정말 예쁜 이름이야.";
+            };
+            m = quick(g);
+            m.PrefetchTemplate(first, 1);
+            Check(WaitPrefetch(m, TimeSpan.FromSeconds(10)) && named != null && NpcRequestManager.IsPrefetched(named), "전제: 생성이 끝나는 사이 처음 이름을 미리 만든 대사로 받음");
+            Check(m.Cache.TemplateCount(first) == 0,
+                    "화면 종료로 먼저 빠진 생성이 이름을 지은 뒤에 넣은 처음 이름 짓기 대사는 지움 ← 남은 " + m.Cache.TemplateCount(first) + "개");
+        }
+
+        // ⑧ 이름 짓기 기본 대사: 거리 풀에 한도 안의 대사가 없으면 다음 풀(바뀐 꼴)로 — 거리 풀에 맞는 대사가 있으면 그것이 먼저
+        {
+            var builder = new NpcContextBuilder(personas);
+            NpcContextInput owned = Naming(2, "다온별", "구름결");
+            owned.Nickname = "다온";
+            ReactionRequest hooked = builder.Build(owned).Request;
+            Check(hooked.FindFact(NpcFactKeys.NameHook) == NpcNaming.HookOwner, "전제: 닉네임이 든 이름(거리 풀)");
+            SpiritLines spirit = lines.Find(2);
+            List<string> hookPool = spirit.FindLines(NpcActions.LikeName, NpcNaming.HookOwner) ?? lines.fallback.FindLines(NpcActions.LikeName, NpcNaming.HookOwner);
+            SlotValues values = SlotValues.FromRequest(hooked);
+            int shortestHook = hookPool.Select(l => NpcLineSlots.Fill(l, values)).Where(t => !string.IsNullOrEmpty(t)).Min(t => t.Length);
+            int limit = shortestHook - 1;   // 거리 풀은 하나도 맞지 않는 한도
+            ReactionResult fitted = rule.Generate(hooked, CancellationToken.None, limit);
+            Check(fitted.IsSuccess && fitted.Line.Length <= limit,
+                    "거리 풀에 맞는 대사가 없으면 다음 풀의 짧은 대사 (예전: 아무것도 띄우지 않음) ← 한도 " + limit + "자, " + (fitted.IsSuccess ? fitted.Line : fitted.FailReason.ToString()));
+            ReactionResult roomy = rule.Generate(hooked, CancellationToken.None, 100);
+            Check(roomy.IsSuccess && hookPool.Any(l => NpcLineSlots.Fill(l, values) == roomy.Line), "거리 풀에 맞는 대사가 있으면 그 풀이 먼저 ← " + roomy.Line);
+        }
     }
 
     // 기억이 바뀐 뒤 넣은 안부 견본을 실제 다음 안부가 꺼내 쓰는지 (CheckCodeRabbit1210). loading 이 있으면 구성기가 상태를 배우고(견본은 줄에 넣지 않는다),
@@ -5129,6 +5436,8 @@ public static class Program
         public Func<ReactionRequest, int, bool> HoldWhen;
         public readonly ManualResetEventSlim Held = new ManualResetEventSlim(false);
         public readonly TaskCompletionSource<bool> Release = new TaskCompletionSource<bool>();
+        public CancellationToken HeldToken;                   // 잡아 둔 호출의 토큰 (Held 앞에 적는다) — 시험이 그 생성이 언제 취소됐는지 본다
+        public bool HoldIgnoresCancel;                        // true 면 잡아 둔 호출은 취소돼도 놓아줄 때까지 모델을 쥔다 (기기의 미룬 취소 — 프롬프트를 다 읽어야 멈춘다)
         private readonly List<string> order = new List<string>();
         private readonly List<ReactionRequest> requests = new List<ReactionRequest>();
 
@@ -5171,6 +5480,16 @@ public static class Program
             return Task.FromResult(true);
         }
 
+        private ReactionResult CancelledResult(ReactionRequest request)
+        {
+            Interlocked.Increment(ref Cancelled);
+            if (request.Background)
+            {
+                Interlocked.Increment(ref BackgroundCancelled);
+            }
+            return ReactionResult.Failed(request.RequestId, FailReason.Cancelled, ReactionSource.Slm);
+        }
+
         public async Task<ReactionResult> GenerateAsync(ReactionRequest request, CancellationToken ct)
         {
             // 차례를 먼저 적고 Started 를 올린다 — Started 를 보고 OrderSnapshot 을 읽는 시험이 그 틈에 적히지 않은 차례를 보지 않게 (CodeRabbit 리뷰)
@@ -5188,8 +5507,22 @@ public static class Program
             Func<ReactionRequest, int, bool> holdWhen = HoldWhen;
             if (holdWhen != null && holdWhen(request, n) && Interlocked.CompareExchange(ref HoldWhen, null, holdWhen) == holdWhen)
             {
+                HeldToken = ct;
                 Held.Set();
-                await Release.Task;
+                // 놓아주거나 취소되면 돈다 — 시험의 준비가 던져 놓아주지 못해도 관리자의 취소(한도·멈춤)로 풀려 일꾼이 영영 남지 않는다 (CodeRabbit 리뷰)
+                if (HoldIgnoresCancel)
+                {
+                    await Release.Task;
+                }
+                else
+                {
+                    await Task.WhenAny(Release.Task, Task.Delay(Timeout.Infinite, ct));
+                }
+                if (ct.IsCancellationRequested)
+                {
+                    // 실제 모델처럼 취소된 생성은 취소로 끝난다 — 풀린 뒤 시험이 바꾼 설정(DelayMs 등)에 따라 대사를 돌려주지 않게
+                    return CancelledResult(request);
+                }
             }
             ReactionResult immediate = ResultFor != null ? ResultFor(request) : null;
             if (immediate != null)
@@ -5213,12 +5546,7 @@ public static class Program
             }
             catch (OperationCanceledException)
             {
-                Interlocked.Increment(ref Cancelled);
-                if (request.Background)
-                {
-                    Interlocked.Increment(ref BackgroundCancelled);
-                }
-                return ReactionResult.Failed(request.RequestId, FailReason.Cancelled, ReactionSource.Slm);
+                return CancelledResult(request);
             }
             finally
             {
@@ -5639,10 +5967,12 @@ public static class Program
         holdStarted = new TaskCompletionSource<bool>();
         holdRelease = new TaskCompletionSource<bool>();
         holdNext = 1;
+        keepGoing.PrefetchTimeout = TimeSpan.FromHours(1);   // 아래에서 취소를 기다리는 동안 생성 시간 한도가 대신 멈춰 통과하지 않게
         keepGoing.PrefetchTemplate(resealed16, 1);
         Check(holdStarted.Task.Wait(5000), "두 번째 미리 만들기가 모델을 부르기 시작함");
         NpcResponse liveWhileBuilding = Ask(keepGoing, tapWith("도윤"));
-        Check(liveWhileBuilding.ShouldShow && liveWhileBuilding.Note != NpcRequestManager.PrefetchedNote && slowCancelled == 1,
+        // 취소는 센 값이 오르기를 기다려 본다 — 요청이 돌아온 바로 그때 한 번 읽으면 가짜 모델이 취소를 세기 전일 수 있다
+        Check(liveWhileBuilding.ShouldShow && liveWhileBuilding.Note != NpcRequestManager.PrefetchedNote && SpinWait.SpinUntil(() => Volatile.Read(ref slowCancelled) == 1, 3000),
                 "그 자리에서 모델을 쓰는 요청은 만들던 미리 만들기를 멈춤 ← 취소 " + slowCancelled + "번");
         keepGoing.PrefetchCompletion.Wait(5000);
 
@@ -8124,7 +8454,15 @@ public static class Program
         bool probedLive = true;
         for (int i = 3; i < 10 && probe.LiveTooSlow; i++)
         {
-            WaitPrefetch(probe);   // 모델이 노는 때에 묻는다 — 잔 시간으로 짐작하지 않는다 (뒤의 생성이 남아 있으면 다시 재지 않는 것이 맞다)
+            // 모델이 노는 때에 묻는다 — 잔 시간으로 짐작하지 않는다 (뒤의 생성이 남아 있으면 다시 재지 않는 것이 맞다). 뒤의 채우기는 모델에 닿지 않고 바로 끝나므로
+            // 시험 크기의 한도로 본다 — 넘으면 준비 실패로 알리고 멈춘다 (30분 기다리지 않게, CodeRabbit 리뷰)
+            if (!WaitPrefetch(probe, TimeSpan.FromSeconds(5)))
+            {
+                Check(false, "전제: 다시 재기 전에 뒤의 채우기가 5초 안에 끝남");
+                probe.CancelPrefetch();
+                probedLive = false;
+                break;
+            }
             Thread.Sleep(350);     // 다시 잴 간격(300ms)이 지남
             NpcResponse probed = Ask(probe, tapAt(i));
             probedLive &= !probed.UsedFallback;
@@ -9440,19 +9778,26 @@ public static class Program
     // 뒤에서 하는 미리 만들기가 끝날 때까지 (최대 30분)
     private static void WaitPrefetch(NpcRequestManager manager)
     {
+        WaitPrefetch(manager, TimeSpan.FromMinutes(30));
+    }
+
+    // 뒤에서 하는 미리 만들기가 limit 안에 끝나면 true
+    private static bool WaitPrefetch(NpcRequestManager manager, TimeSpan limit)
+    {
         Stopwatch waiting = Stopwatch.StartNew();
-        while (waiting.Elapsed < TimeSpan.FromMinutes(30))
+        while (waiting.Elapsed < limit)
         {
             Task working = manager.PrefetchCompletion;
-            if (working == null || working.Wait(500))
+            if (working == null || working.Wait(TimeSpan.FromMilliseconds(Math.Min(500, Math.Max(1, (limit - waiting.Elapsed).TotalMilliseconds)))))
             {
                 Task again = manager.PrefetchCompletion;   // 기다리는 사이 새 일이 줄에 들어왔을 수 있다
                 if (again == null || again == working || again.IsCompleted)
                 {
-                    return;
+                    return true;
                 }
             }
         }
+        return false;
     }
 
     // 모델 호출 수를 센다 (실제 백엔드를 감싼다)
