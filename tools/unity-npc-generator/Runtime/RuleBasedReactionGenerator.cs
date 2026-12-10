@@ -94,7 +94,8 @@ namespace Jamkkaebi.Npc
 
         /// <summary>
         /// 입력마다 띄울 대사 길이 한도(여유 포함). 칸(이름·닮은 것)을 채운 대사가 이보다 길면 쓰지 않는다. 기본은 출력 검사기의 기본 한도
-        /// (NpcOutputValidator.DefaultDeliveredFor), 요청 관리자는 모델 생성기의 한도로 맞춘다.
+        /// (NpcOutputValidator.DefaultDeliveredFor). 요청 관리자는 이 값을 바꾸지 않고 제 한도를 Generate(request, ct, maxLineLength) 로 넘긴다 —
+        /// 생성기를 함께 쓰는 관리자마다 한도가 다를 수 있다.
         /// </summary>
         public Func<string, int> MaxLineLength { get; set; }
 
@@ -126,6 +127,19 @@ namespace Jamkkaebi.Npc
         /// <summary>GenerateAsync 와 같다. 기다릴 것이 없어서 바로 돌려준다.</summary>
         public ReactionResult Generate(ReactionRequest request, CancellationToken ct)
         {
+            return GenerateWithin(request, ct, null);
+        }
+
+        /// <summary>Generate 와 같되, 칸을 채운 대사의 길이 한도(여유 포함)를 maxLineLength 로 쓴다 (MaxLineLength 대신 — 요청 관리자가 제 한도를 넘긴다).</summary>
+        public ReactionResult Generate(ReactionRequest request, CancellationToken ct, int maxLineLength)
+        {
+            return GenerateWithin(request, ct, maxLineLength);
+        }
+
+        // maxLineLength 가 null 이면 MaxLineLength(넣어 둔 한도 함수)를 쓴다. 그 함수는 요청 확인(없음·취소·후보 없음) 뒤 예외 경계 안에서, 길이를 볼 때(이름 짓기)만 읽는다 —
+        // 함수가 던져도 실패 결과(Error)로 돌려주고, 이미 취소된 요청은 함수를 부르지 않고 Cancelled 다 (CodeRabbit 리뷰)
+        private ReactionResult GenerateWithin(ReactionRequest request, CancellationToken ct, int? maxLineLength)
+        {
             if (request == null)
             {
                 return ReactionResult.Failed(null, FailReason.Error, ReactionSource.Rule);
@@ -148,7 +162,7 @@ namespace Jamkkaebi.Npc
                         ? chosen.TargetIds[0]
                         : NpcTargets.None;
                 // 끌려갈 때처럼 대사 없는 행동은 행동만 고르고 대사는 비운다 (말풍선 없이 애니메이션만)
-                string line = NpcActions.IsSilent(chosen.ActionId) ? "" : ComposeLine(request, spirit, chosen.ActionId);
+                string line = NpcActions.IsSilent(chosen.ActionId) ? "" : ComposeLine(request, spirit, chosen.ActionId, maxLineLength);
                 if (line == null || (line.Length == 0 && !NpcActions.IsSilent(chosen.ActionId)))
                 {
                     return ReactionResult.Failed(request.RequestId, FailReason.Error, ReactionSource.Rule);
@@ -203,7 +217,7 @@ namespace Jamkkaebi.Npc
             return null;
         }
 
-        private string ComposeLine(ReactionRequest request, SpiritLines spirit, string actionId)
+        private string ComposeLine(ReactionRequest request, SpiritLines spirit, string actionId, int? maxLineLength)
         {
             if (actionId == NpcActions.TellStory)
             {
@@ -216,7 +230,7 @@ namespace Jamkkaebi.Npc
 
             if (actionId == NpcActions.LikeName)
             {
-                return NameLine(request, spirit);
+                return NameLine(request, spirit, maxLineLength);
             }
 
             string variant = actionId == NpcActions.AnswerStatus ? StatusVariant(request) : CareVariant(request, actionId);
@@ -241,8 +255,10 @@ namespace Jamkkaebi.Npc
         /// 받은 이름에 바로 반응하고("야호, 보리라니 진짜 멋지다!"), 부를 수 없는 이름이면 칸을 채우지 못해 이름 없는 대사를 쓴다.
         /// 미리 만든 대사가 없거나 모델이 실패했을 때 나가는 대사라, 이름을 받은 순간에 그 이름을 말해야 한다.
         /// </summary>
-        private string NameLine(ReactionRequest request, SpiritLines spirit)
+        private string NameLine(ReactionRequest request, SpiritLines spirit, int? maxLineLength)
         {
+            Func<string, int> limitOf = MaxLineLength;
+            int limit = maxLineLength ?? (limitOf != null ? limitOf(request.Input) : int.MaxValue);
             string change = request.FindFact(NpcFactKeys.NameChange);
             if (Array.IndexOf(NpcNaming.Changes, change) < 0)
             {
@@ -251,39 +267,54 @@ namespace Jamkkaebi.Npc
             string hook = request.FindFact(NpcFactKeys.NameHook);
             string variant = hook != null && Array.IndexOf(NpcNaming.Hooks, hook) >= 0
                     && (spirit.FindLines(NpcActions.LikeName, hook) ?? catalog.fallback.FindLines(NpcActions.LikeName, hook)) != null ? hook : change;
-            List<string> lines = spirit.FindLines(NpcActions.LikeName, variant)
-                    ?? spirit.FindLines(NpcActions.LikeName, change)
-                    ?? catalog.fallback.FindLines(NpcActions.LikeName, variant)
-                    ?? catalog.fallback.FindLines(NpcActions.LikeName, change)
-                    ?? catalog.fallback.FindLines(NpcActions.LikeName, NpcNaming.First);
-            if (lines == null)
+            // 풀을 이 차례로 본다 — 앞 풀에 한도 안에 드는 대사가 하나도 없으면 다음 풀로 (CodeRabbit 리뷰: 긴 이름이면 거리 풀의 대사가 모두 넘어, 맞는 대사가 있는
+            // 바뀐 꼴 풀을 보지 않고 아무것도 띄우지 않았다). 거리 풀에 쓸 대사가 있으면 그것이 먼저다
+            var order = new[]
             {
-                return null;
-            }
-            // 닮음 풀은 닮은 것 칸("내 {닮은것}{것조사:이랑} 꼭 닮은 이름이야!")으로 그 이름이 닮은 것을 말한다 (2026-12-09 세 번째) — 채울 수 없는 대사(닮은 것이 없음)는 뺀다
+                new KeyValuePair<string, List<string>>(variant, spirit.FindLines(NpcActions.LikeName, variant)),
+                new KeyValuePair<string, List<string>>(change, spirit.FindLines(NpcActions.LikeName, change)),
+                new KeyValuePair<string, List<string>>(variant, catalog.fallback.FindLines(NpcActions.LikeName, variant)),
+                new KeyValuePair<string, List<string>>(change, catalog.fallback.FindLines(NpcActions.LikeName, change)),
+                new KeyValuePair<string, List<string>>(NpcNaming.First, catalog.fallback.FindLines(NpcActions.LikeName, NpcNaming.First))
+            };
             SlotValues actual = SlotValues.FromRequest(request);
-            Func<string, int> limitOf = MaxLineLength;
-            int limit = limitOf != null ? limitOf(request.Input) : int.MaxValue;
+            var seen = new List<List<string>>(order.Length);
+            foreach (KeyValuePair<string, List<string>> pool in order)
+            {
+                if (pool.Value == null || seen.Contains(pool.Value))
+                {
+                    continue;
+                }
+                seen.Add(pool.Value);
+                List<string> usable = NameLinesWithin(pool.Value, actual, limit);
+                if (usable.Count > 0)
+                {
+                    return Pick(request.RelicId + ":" + NpcActions.LikeName + ":" + pool.Key, usable, request.RecentLines);
+                }
+            }
+            return null;
+        }
+
+        // 풀의 대사에 칸을 채워 한도(maxLineLength) 안에 드는 것만. 받은 이름을 넣은 대사(이름 칸)가 있으면 그것만 (2026-12-10).
+        // 닮음 풀은 닮은 것 칸("내 {닮은것}{것조사:이랑} 꼭 닮은 이름이야!")으로 그 이름이 닮은 것을 말한다 (2026-12-09 세 번째) — 채울 수 없는 대사(닮은 것이 없음)는 뺀다.
+        // 채운 뒤 길이를 본다 — 긴 이름(이모지 여럿 등)을 넣으면 한도를 넘었다 (Copilot 리뷰)
+        private static List<string> NameLinesWithin(List<string> lines, SlotValues actual, int maxLineLength)
+        {
             var filled = new List<string>(lines.Count);
             var named = new List<string>(lines.Count);
             foreach (string line in lines)
             {
                 string text = NpcLineSlots.Fill(line, actual);
-                // 채운 뒤 길이를 본다 — 긴 이름(이모지 여럿 등)을 넣으면 한도를 넘었다 (Copilot 리뷰). 넘으면 이름 칸 없는 짧은 대사로 내려간다
-                if (!string.IsNullOrEmpty(text) && text.Length <= limit)
+                if (!string.IsNullOrEmpty(text) && text.Length <= maxLineLength)
                 {
                     filled.Add(text);
                     if (NpcLineSlots.HasNameSlot(line))
                     {
-                        named.Add(text); // 받은 이름을 넣은 대사 — 있으면 이것만 (2026-12-10)
+                        named.Add(text);
                     }
                 }
             }
-            if (filled.Count == 0)
-            {
-                return null;
-            }
-            return Pick(request.RelicId + ":" + NpcActions.LikeName + ":" + variant, named.Count > 0 ? named : filled, request.RecentLines);
+            return named.Count > 0 ? named : filled;
         }
 
         private string StoryLine(ReactionRequest request, SpiritLines spirit)

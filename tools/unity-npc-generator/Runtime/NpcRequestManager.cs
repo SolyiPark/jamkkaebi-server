@@ -221,12 +221,16 @@ namespace Jamkkaebi.Npc
         private const double UnfinishedBudgetShare = 0.9;
         private const long MinAdaptiveIdleMs = 1000;
         private CancellationTokenSource prefetchCts;
+        // 모델이 아직 붙잡고 있는 그 자리 생성 수 — 요청이 시간을 넘겨 기다리기를 그만둬도 생성기가 끝날 때까지 센다 (RunSlmWithin). gate 안에서 읽고 쓴다
+        private int liveGenerating;
         private bool prefetchGenerating; // prefetchCts 의 생성이 시작 전 확인을 지나 모델에 들어갔는지. gate 안에서 읽고 쓴다
         private volatile bool lastPrepareDeferred; // 마지막 PrepareAsync 가 같은 도깨비의 뒤에서 만들기에 맡겨 미리 읽지 않았는지 (LastPrepareDeferred)
         private volatile NpcPrepareOutcome lastPrepareOutcome; // 마지막 PrepareAsync 가 어떻게 끝났는지 (LastPrepareOutcome)
         private int prefetchRelicId;     // 그 생성의 도깨비 (prefetchGenerating 일 때만 뜻이 있다). gate 안에서 읽고 쓴다
         // 모델에 들어간 미리 만들기 생성의 보관함 열쇠와, 그 생성이 끝나(보관함에 넣고) 알리는 신호. 같은 상황의 요청이 그것을 기다려 꺼내 쓴다 (SameSituationPrefetch). gate 안에서 읽고 쓴다
         private string prefetchKey;
+        // 그 생성의 작업 (prefetchKey 와 함께 적고, 넣기·넣은 뒤 정리를 마친 뒤 지운다). 줄에서 이미 빠진 작업이어도 RetireJobs 가 마쳤다고 적을 수 있게. gate 안에서 읽고 쓴다
+        private PrefetchJob prefetchJob;
         private TaskCompletionSource<bool> prefetchDone;
         private bool prefetchPreempted;   // 지금 생성(prefetchCts)을 요청·미리 읽기·CancelPrefetch 가 멈췄는지. gate 안에서 읽고 쓴다
         private Task prefetchWorker = Task.FromResult(true);
@@ -257,13 +261,6 @@ namespace Jamkkaebi.Npc
             }
             this.slm = slm;
             this.rule = rule;
-            // 기본 대사도 모델 대사와 같은 길이 한도로 칸을 채운다 (Copilot 리뷰)
-            var ruleGenerator = rule as RuleBasedReactionGenerator;
-            var slmGenerator = slm as SlmReactionGenerator;
-            if (ruleGenerator != null && slmGenerator != null)
-            {
-                ruleGenerator.MaxLineLength = slmGenerator.MaxLineLength;
-            }
             SlmEnabled = slm != null;
             SlmTimeout = TimeSpan.FromSeconds(3);
             ThinkingLine = "음...";
@@ -562,10 +559,40 @@ namespace Jamkkaebi.Npc
             }
         }
 
-        private int MaxLineLength(ReactionRequest request)
+        // 이 관리자가 띄울 대사의 길이 한도(여유 포함) — 보관함에서 꺼내기·넣기와 기본 대사(RuleGenerateAsync)가 모두 이것을 쓴다. 모델 생성기의 한도, 모델 생성기가 없으면
+        // 규칙 기반 생성기에 넣은 한도(MaxLineLength), 그것도 없으면 기본 한도. 예전에는 모델 생성기가 없으면 꺼내기가 기본 한도(45)를 써, 규칙 기반 생성기에 더 짧은 한도를
+        // 넣어도 그보다 긴 대사를 꺼내 띄웠다 (CodeRabbit 리뷰).
+        // 한도를 읽지 못하면(게임이 넣은 한도 함수가 던짐) null — 더 넓은 기본 한도로 바꾸지 않는다. 부르는 곳은 길이를 확인할 수 없는 대사를 꺼내지도·넣지도·세지도 않는다.
+        // 예외를 여기서 받는다: 부르는 곳(보관함 꺼내기·넣기·세기)마다 예외 경계가 달라, 꺼내기에서 던지면 RequestAsync 가 응답 대신 실패로 끝났다 (CodeRabbit 리뷰)
+        private int? MaxLineLength(ReactionRequest request)
         {
+            try
+            {
+                SlmReactionGenerator generator = slm as SlmReactionGenerator;
+                if (generator != null)
+                {
+                    return generator.MaxLineLength(request.Input);
+                }
+                RuleBasedReactionGenerator ruleGenerator = rule as RuleBasedReactionGenerator;
+                Func<string, int> ruleLimit = ruleGenerator != null ? ruleGenerator.MaxLineLength : null;
+                return ruleLimit != null ? ruleLimit(request.Input) : NpcOutputValidator.DefaultDeliveredFor(request.Input);
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        // 기본 대사를 만든다. 모델 생성기가 있으면 그 한도를 규칙 기반 생성기에 넘긴다 — 생성기의 설정을 바꾸지 않는다: 생성기를 함께 쓰는 다른 관리자의
+        // 한도가 다를 수 있다 (CodeRabbit 리뷰: 예전에는 만들 때 생성기의 한도를 제 모델의 한도로 덮어, 먼저 만든 관리자의 기본 대사가 제 한도보다 긴 대사를 띄웠다).
+        // 모델 생성기가 없으면 이 관리자의 한도가 곧 생성기에 넣은 한도라 생성기에 맡긴다 — 한도 함수를 생성기의 예외 경계 안에서, 쓸 때(이름 짓기)만 읽는다
+        private Task<ReactionResult> RuleGenerateAsync(ReactionRequest request, CancellationToken ct)
+        {
+            RuleBasedReactionGenerator ruleGenerator = rule as RuleBasedReactionGenerator;
             SlmReactionGenerator generator = slm as SlmReactionGenerator;
-            return generator != null ? generator.MaxLineLength(request.Input) : NpcOutputValidator.DefaultDeliveredFor(request.Input);
+            return ruleGenerator != null && generator != null
+                    ? Task.FromResult(ruleGenerator.Generate(request, ct, generator.MaxLineLength(request.Input)))
+                    : rule.GenerateAsync(request, ct);
         }
 
         // 바뀐 것을 뒤에서 쓴다. 이미 쓰려고 기다리는 것이 있으면 그것이 이번 변경까지 쓴다
@@ -688,8 +715,15 @@ namespace Jamkkaebi.Npc
                         return false;
                     }
                     runningRetired |= running != null && job.Key == running;
+                    job.Retired = true;
                     return true;
                 });
+                // 화면 종료(CancelPrefetch)로 줄에서 먼저 빠진 채 모델에 들어가 있는 생성의 작업도 마쳤다고 적는다 — 줄에서 찾지 못해 적지 않으면, 그 생성이 늦게 넣은
+                // 처음 이름 짓기 대사를 넣은 뒤 정리(RemoveFirstNamingIfRetired)가 이름을 짓기 전으로 보아 남겼다. 이미 멈춘 생성이라 다시 멈추지는 않는다
+                if (prefetchJob != null && stale(prefetchJob))
+                {
+                    prefetchJob.Retired = true;
+                }
                 if (runningRetired)
                 {
                     stop = prefetchCts;
@@ -849,6 +883,8 @@ namespace Jamkkaebi.Npc
             public long UrgentSeq;
             // 이 작업이 도는 동안 같은 상황의 미리 만들기·다시 만들기가 합쳐졌는지 (EnqueuePrefetch). 일꾼은 다 만들었다고 본 뒤에도 이것이 서 있으면 지우지 않고 다시 본다. gate 안에서 읽고 쓴다
             public bool Refreshed;
+            // 한 번 쓰는 상황을 마쳐 줄에서 뺀 작업 (RetireJobs). 화면 종료(CancelPrefetch)로 빠진 작업과 다르다 — 그 대사는 다시 쓸 수 있다. gate 안에서 읽고 쓴다
+            public bool Retired;
         }
 
         /// <summary>
@@ -942,10 +978,12 @@ namespace Jamkkaebi.Npc
             }
         }
 
-        // gate 안에서 부른다. 뒤에서 만드는 생성(prefetchCts — 걸어 둔 때부터 끝날 때까지)도 시스템 프롬프트 미리 읽기(preparing)도 없는지
+        // gate 안에서 부른다. 뒤에서 만드는 생성(prefetchCts — 걸어 둔 때부터 끝날 때까지)도 시스템 프롬프트 미리 읽기(preparing)도 다른 요청의 그 자리 생성(liveGenerating —
+        // 모델이 놓을 때까지)도 없는지. 그 자리 생성을 보지 않으면, 다른 도깨비의 그 자리 생성이 도는 동안 빗나간 요청이 다시 재기로 들어가 모델을 기다리며
+        // 생각 중 표시와 SlmTimeout 을 다 쓰고, 바로 줄 수 있던 기본 대사를 늦게 줬다 (CodeRabbit 리뷰)
         private bool ModelIdleLocked()
         {
-            return prefetchCts == null && preparing == null;
+            return prefetchCts == null && preparing == null && liveGenerating == 0;
         }
 
         // gate 안에서 부른다. 최근 생성 시간의 중앙값(짝수면 짧은 쪽 — 애매하면 그 자리에서 만들어 본다). 잰 것이 없으면 -1
@@ -1226,7 +1264,7 @@ namespace Jamkkaebi.Npc
                 ReactionResult fallback;
                 try
                 {
-                    fallback = await rule.GenerateAsync(request, session.Token).ConfigureAwait(false);
+                    fallback = await RuleGenerateAsync(request, session.Token).ConfigureAwait(false);
                 }
                 catch (Exception e)
                 {
@@ -1309,8 +1347,8 @@ namespace Jamkkaebi.Npc
             if (ready == null)
             {
                 // 칸 있는 대사: 서버 값을 모르는 채로 미리 만들어 둔 것에 이 요청의 시간대·호칭·방문 횟수를 넣어 바로 완성한다
-                SlmReactionGenerator generator = slm as SlmReactionGenerator;
-                ready = Cache.TryTakeTemplate(request, request.RecentLines, MaxLineLength(request));
+                int? maxLength = MaxLineLength(request);
+                ready = maxLength.HasValue ? Cache.TryTakeTemplate(request, request.RecentLines, maxLength.Value) : null;
             }
             if (ready == null)
             {
@@ -2279,7 +2317,7 @@ namespace Jamkkaebi.Npc
             }
         }
 
-        // 처음 이름 짓기 대사를 방금 넣은 작업이 그 사이 줄에서 빠졌고(처음 이름 짓기를 마침·CancelPrefetch) 그 도깨비의 처음 이름 짓기가 줄에 없으면,
+        // 처음 이름 짓기 대사를 방금 넣은 작업이 그 사이 처음 이름 짓기를 마쳐 줄에서 빠졌고(RetireFirstNaming — CancelPrefetch 로 빠진 것은 아니다) 그 도깨비의 처음 이름 짓기가 줄에 없으면,
         // 방금 넣은 대사도 쓸 일이 없어 지운다. 줄에 다시 들어왔으면(되돌린 뒤 로딩) 그 작업의 대사이기도 해 지우지 않는다.
         // 확인과 지우기를 한 잠금(gate) 안에서 한다 — 나눠 하면 확인을 지난 뒤 다시 넣은 작업의 대사까지 지워, 그 작업이 쓸 수 있던 대사를 다시 만들었다 (CodeRabbit 리뷰).
         // 줄에 넣기(EnqueuePrefetch)도 gate 안이라, 다시 넣기는 확인 앞(대사를 남김)이나 지운 뒤(새로 만듦)에만 온다
@@ -2288,7 +2326,8 @@ namespace Jamkkaebi.Npc
             bool removed = false;
             lock (gate)
             {
-                if (!IsQueued(job) && !FirstNamingQueued(job.Template.RelicId))
+                // 처음 이름 짓기를 마쳐 뺀 작업만 본다 — 화면 종료(CancelPrefetch)로 빠진 작업이면 이름을 아직 짓지 않았다. 그때 지우면 돌아와 쓸 대사까지 지웠다 (CodeRabbit 리뷰)
+                if (job.Retired && !FirstNamingQueued(job.Template.RelicId))
                 {
                     Action<ReactionRequest> between = BeforeFirstNamingCleanupForTest;
                     if (between != null)
@@ -2400,6 +2439,7 @@ namespace Jamkkaebi.Npc
                                 done = new TaskCompletionSource<bool>();
                                 prefetchDone = done;
                                 prefetchKey = job.Key;
+                                prefetchJob = job;
                             }
                         }
                     }
@@ -2450,7 +2490,8 @@ namespace Jamkkaebi.Npc
                             job.Failures++;
                             return PrefetchJobDone(job);
                         }
-                        if (!result.IsSuccess || !(job.IsTemplate ? Cache.AddTemplate(CacheVariants(variant, variants), result, MaxLineLength(variant)) : Cache.Add(variant, result, RecentFor(variant))))
+                        int? maxLength = job.IsTemplate ? MaxLineLength(variant) : null;
+                        if (!result.IsSuccess || !(job.IsTemplate ? maxLength.HasValue && Cache.AddTemplate(CacheVariants(variant, variants), result, maxLength.Value) : Cache.Add(variant, result, RecentFor(variant))))
                         {
                             // 검사에 걸렸거나 보관한 대사와 너무 가까움(NpcLineCache.TooClose: 90% 또는 뼈대 80%)·꽉 찬 칸에 넣을 자리 없음 → 다음 곁들일 거리·첫 낱말로 다시
                             job.Failures++;
@@ -2484,6 +2525,7 @@ namespace Jamkkaebi.Npc
                                 {
                                     prefetchDone = null;
                                     prefetchKey = null;
+                                    prefetchJob = null;
                                 }
                             }
                             // 잠금 밖에서, 기다리던 요청은 다른 스레드에서 잇게 한다 (이 일꾼이 요청의 일을 떠맡지 않게)
@@ -2662,7 +2704,8 @@ namespace Jamkkaebi.Npc
                 return Cache.Count(t, recent, limit);   // 30분짜리 보관함이라 파일에 남기지 않는다
             }
             int before = Cache.TemplateCount(t);
-            int usable = Cache.UsableTemplateCount(t, MaxLineLength(t), recent, limit);
+            int? maxLength = MaxLineLength(t);
+            int usable = maxLength.HasValue ? Cache.UsableTemplateCount(t, maxLength.Value, recent, limit) : 0;
             if (Cache.TemplateCount(t) < before)
             {
                 SaveSoon(); // 버린 대사가 파일에 남아 다음에 켤 때 다시 읽혀 칸을 차지하지 않게
@@ -3081,14 +3124,21 @@ namespace Jamkkaebi.Npc
             using (var delayCts = CancellationTokenSource.CreateLinkedTokenSource(session.Token))
             {
                 Task<ReactionResult> generating;
+                lock (gate)
+                {
+                    liveGenerating++;   // 생성기를 부르기 전에 센다 — 부르는 사이 다른 요청이 모델이 논다고 보지 않게 (ModelIdleLocked)
+                }
                 try
                 {
                     generating = slm.GenerateAsync(request, slmCts.Token);
                 }
                 catch (Exception e)
                 {
+                    ReleaseLive();
                     return ReactionResult.Failed(request.RequestId, FailReason.Error, ReactionSource.Slm, e.Message);
                 }
+                // 이 요청이 기다리기를 그만둬도(시간 초과·취소) 생성기가 끝나 모델을 놓을 때 센 것을 뺀다
+                Observe(generating.ContinueWith(t => ReleaseLive(), TaskContinuationOptions.ExecuteSynchronously));
                 Task waiting = Task.Delay(timeout, delayCts.Token);
                 Task first = await Task.WhenAny(generating, waiting).ConfigureAwait(false);
                 if (first == generating)
@@ -3110,6 +3160,14 @@ namespace Jamkkaebi.Npc
                 Observe(generating);
                 return ReactionResult.Failed(request.RequestId, FailReason.Cancelled, ReactionSource.Slm,
                         session.TimedOut ? "시간 초과" : "취소");
+            }
+        }
+
+        private void ReleaseLive()
+        {
+            lock (gate)
+            {
+                liveGenerating--;
             }
         }
 
