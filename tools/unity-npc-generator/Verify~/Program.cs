@@ -141,6 +141,7 @@ public static class Program
         Section("CheckPrefetchSpeed1210", () => CheckPrefetchSpeed1210(forbidden, personas, actions, lines));
         Section("CheckFinalRule", CheckFinalRule);
         Section("CheckDisplayAndMemory1210", () => CheckDisplayAndMemory1210(personas, lines));
+        Section("CheckCodeRabbit1210", () => CheckCodeRabbit1210(forbidden, personas, lines));
         Section("CheckSpeechFix", () => CheckSpeechFix(expectedPath));
         Section("CheckLmStudio", () => CheckLmStudio(forbidden, personas, actions, lines));
         Section("CheckLlmUnity", () => CheckLlmUnity(forbidden, personas, actions, lines));
@@ -4322,21 +4323,204 @@ public static class Program
         }
         placeGen.Ready = true;
         Check(SpinWait.SpinUntil(() => Volatile.Read(ref placeGen.Started) >= 16, 20000), "전제: 모든 상황에 1개씩 채우고 안부를 채우는 중");
+        // 만드는 생성 하나를 문(Gate)으로 잡아 두고 배치한다 — 잡지 않으면 시험이 Started 를 읽기 전에 일꾼이 급한 손님 관람과 다음 작업까지 시작해
+        // 차례가 맞아도 찾는 자리가 어긋났다 (CodeRabbit 리뷰). 일꾼은 하나라 잡힌 동안 다른 생성은 시작하지 않는다
+        var hold = new TaskCompletionSource<bool>();
+        Volatile.Write(ref placeGen.Gate, hold);
+        Check(SpinWait.SpinUntil(() => Volatile.Read(ref placeGen.Gate) == null, 20000), "전제: 만드는 생성 하나를 잡아 둠");
+        int at = Volatile.Read(ref placeGen.Started); // 잡힌 생성이 order[at - 1], 놓은 뒤의 첫 생성이 order[at]
         // 배치하는 순간 배치된 도깨비에 빈 상황(이야기를 들은 뒤의 안부 — 층 0, 안부라 차례도 앞)이 생겨도 새로 배치된 도깨비의 손님 관람이 먼저
         ReactionRequest freshAsk = guestBuilder.PrefetchTemplates(Owner(5, NpcInputs.Tap, "CLEAR", 5, new MemoryEntry(1, NpcActions.TellStory, "주인에게 옛이야기를 들려줬다")))
                 .First(r => r.Input == NpcInputs.AskStatus);
         place.PrefetchTemplate(freshAsk);
         int cancelledBefore = Volatile.Read(ref placeGen.BackgroundCancelled);
         place.SetDisplayedRelics(new[] { 5, 6 });
-        int at = Volatile.Read(ref placeGen.Started);
-        Check(SpinWait.SpinUntil(() => Volatile.Read(ref placeGen.Started) >= at + 4, 20000), "전제: 배치 뒤에도 만듦");
+        hold.SetResult(true);
+        Check(SpinWait.SpinUntil(() => Volatile.Read(ref placeGen.Started) >= at + 3, 20000), "전제: 배치 뒤에도 만듦");
         List<string> placeOrder = placeGen.OrderSnapshot();
-        int urgentVisit = placeOrder.IndexOf(hiddenVisit, at - 1);
-        Check(urgentVisit >= at - 1 && urgentVisit <= at && Volatile.Read(ref placeGen.BackgroundCancelled) == cancelledBefore,
+        bool enough = placeOrder.Count >= at + 3;
+        Check(enough && placeOrder[at] == hiddenVisit && Volatile.Read(ref placeGen.BackgroundCancelled) == cancelledBefore,
                 "새로 배치된 도깨비의 손님 관람 하나를 만들던 것 다음에 바로 (만들던 것은 멈추지 않음) ← " + string.Join(",", placeOrder.Skip(at - 1).ToArray()));
-        Check(urgentVisit >= 0 && placeOrder[urgentVisit + 1] != hiddenVisit && placeOrder[urgentVisit + 2] != hiddenVisit,
+        Check(enough && placeOrder[at + 1] != hiddenVisit && placeOrder[at + 2] != hiddenVisit,
                 "하나 만든 뒤에는 하던 차례로 (나머지 손님 견본을 잇달아 만들지 않음) ← " + string.Join(",", placeOrder.Skip(at - 1).ToArray()));
         place.CancelPrefetch();
+    }
+
+    // ---------- 2026-12-10 CodeRabbit 리뷰 반영: 처음 이름 짓기 지우기·로딩 진행률·줄에서 빠진 작업·관리 뒤 안부·전환 대기 ----------
+    private static void CheckCodeRabbit1210(ForbiddenCatalog forbidden, PersonaCatalog personas, DefaultLineCatalog lines)
+    {
+        Console.WriteLine("=== 2026-12-10 CodeRabbit 리뷰: 처음 이름 짓기 지우기·로딩 진행률·줄에서 빠진 작업·관리 뒤 안부·전환 대기 ===");
+        var rule = new RuleBasedReactionGenerator(lines, new Random(7));
+        var builder = new NpcContextBuilder(personas) { NameFilter = new NpcLineFilter(forbidden) };
+        Func<ReactionRequest, string, ReactionResult> nameLine = (t, pattern) => ReactionResult.Success("r", NpcActions.LikeName, NpcTargets.Player,
+                NpcLineSlots.Fill(pattern, new SlotValues { Address = NpcAddress.Stranger, SpiritName = t.FindFact(NpcFactKeys.SpiritName) }), ReactionSource.Slm);
+        NpcContextInput firstState = Owner(5, NpcInputs.Tap, "CLEAR", 2);
+        firstState.PreviousSpiritName = "구름결";
+        List<ReactionRequest> firstTemplates = builder.PrefetchNamingTemplates(firstState).Where(t => NpcNaming.IsFirstNaming(t)).ToList();
+        ReactionRequest plainFirst = firstTemplates.First(t => t.FindFact(NpcFactKeys.NameHook) == null);
+        ReactionRequest realFirst = builder.Build(Naming(5, "보리", "구름결")).Request;
+
+        // ① 처음 이름 짓기 대사 지우기: 서버 값까지 같은 대사(K|)도 지우고, 상황 문장에 같은 글자가 든 이름 바꾸기 대사는 남긴다
+        var cache = new NpcLineCache();
+        NpcContextInput renameState = Owner(5, NpcInputs.Tap, "CLEAR", 2);
+        renameState.PreviousSpiritName = "도담이";
+        ReactionRequest renameTemplate = builder.PrefetchNamingTemplates(renameState)
+                .First(t => t.FindFact(NpcFactKeys.NameChange) == NpcNaming.Rename && t.FindFact(NpcFactKeys.NameHook) == null);
+        renameTemplate.Situation += " 11:name_change;5:first;";   // 예전 글 찾기가 처음 이름 짓기로 읽던 글자
+        ReactionRequest renameExact = builder.Build(Naming(5, "콩이", "보리")).Request;
+        renameExact.Situation += " 11:name_change;5:first;";
+        ReactionRequest otherExact = builder.Build(Naming(6, "보리", "밤바다")).Request;
+        Check(NpcNaming.IsFirstNaming(realFirst) && NpcNaming.IsFirstNaming(otherExact) && renameExact.FindFact(NpcFactKeys.NameChange) == NpcNaming.Rename,
+                "전제: 처음 이름 짓기 둘(5번·6번)과 이름 바꾸기");
+        cache.Add(realFirst, nameLine(realFirst, "{이름}, 정말 예쁜 이름이야."));
+        cache.AddTemplate(plainFirst, nameLine(plainFirst, "{이름}{조사:이라는} 이름, 참 마음에 들어."));
+        cache.AddTemplate(renameTemplate, nameLine(renameTemplate, "{이름}{조사:이라는} 새 이름도 마음에 들어."));
+        cache.Add(renameExact, nameLine(renameExact, "{이름}, 새 이름도 좋아."));
+        cache.Add(otherExact, nameLine(otherExact, "…{이름}, 꽤 근사한 이름이네."));
+        Check(cache.Count(realFirst) == 1 && cache.TemplateCount(plainFirst) == 1 && cache.TemplateCount(renameTemplate) == 1 && cache.Count(renameExact) == 1 && cache.Count(otherExact) == 1,
+                "전제: 대사 다섯을 넣음 ← " + cache.Count(realFirst) + "/" + cache.TemplateCount(plainFirst) + "/" + cache.TemplateCount(renameTemplate) + "/" + cache.Count(renameExact) + "/" + cache.Count(otherExact));
+        int removed = cache.RemoveFirstNaming(5);
+        Check(removed == 2 && cache.Count(realFirst) == 0 && cache.TemplateCount(plainFirst) == 0,
+                "처음 이름 짓기는 칸 있는 대사와 서버 값까지 같은 대사를 함께 지움 (예전: 서버 값까지 같은 대사가 남아 다시 꺼냄) ← 지운 " + removed + "개, 남은 " + cache.Count(realFirst) + "/" + cache.TemplateCount(plainFirst));
+        Check(cache.TemplateCount(renameTemplate) == 1 && cache.Count(renameExact) == 1 && cache.Count(otherExact) == 1,
+                "상황 문장에 '11:name_change;5:first;'가 든 이름 바꾸기·다른 도깨비의 대사는 남김 (예전: 글 찾기로 이름 바꾸기까지 지움)");
+
+        // ② 로딩 진행률: 이름 짓기와 배치 안 된 도깨비의 손님 관람만 넘기면 서로를 빼지 않고 이름 짓기를 센다 (예전: 0/0 이라 바로 '다 참')
+        var progress = new NpcRequestManager(new PacedGenerator { Ready = false }, rule) { PrefetchIdleDelay = TimeSpan.Zero, AdaptiveIdleDelay = false };
+        progress.SetDisplayedRelics(new[] { 5 });
+        NpcContextInput nightState = Owner(6, NpcInputs.Tap, "CLEAR", 2);
+        nightState.PreviousSpiritName = "밤바다";
+        ReactionRequest hiddenNaming = builder.PrefetchNamingTemplates(nightState).First(t => t.FindFact(NpcFactKeys.NameHook) == null);
+        ReactionRequest hiddenVisit = builder.PrefetchTemplates(Owner(6, NpcInputs.Tap, "CLEAR", 2)).First(r => r.Input == NpcInputs.Visit);
+        NpcPrefetchProgress namingAndIdle = progress.PrefetchProgressOf(new[] { hiddenNaming, hiddenVisit });
+        Check(namingAndIdle.Total == 1 && namingAndIdle.Ready == 0 && !namingAndIdle.AllReady,
+                "이름 짓기 + 배치 안 된 손님 관람: 이름 짓기를 셈 ← " + namingAndIdle);
+        Check(progress.PrefetchProgressOf(new[] { hiddenNaming }).Total == 1 && progress.PrefetchProgressOf(new[] { hiddenVisit }).Total == 1,
+                "하나만 넘기면 그것을 셈 (이름 짓기 화면·손님 관람만)");
+        Check(progress.PrefetchProgressOf(new[] { hiddenNaming, hiddenVisit, Tap(5) }).Total == 1,
+                "다른 상황(배치된 도깨비의 탭 인사)이 있으면 이름 짓기·배치 안 된 손님 관람은 그대로 세지 않음");
+
+        // ③ 확인(IsQueued)을 지난 뒤 줄에서 빠진 작업(처음 이름 짓기를 마침)은 모델에 넣지 않는다 — 빼는 쪽은 아직 적지 않은 열쇠를 몰라 멈추지 못했다
+        var retireGen = new PacedGenerator();
+        var retire = new NpcRequestManager(retireGen, rule)
+        {
+            SlmTimeout = TimeSpan.FromSeconds(5), PrefetchTimeout = TimeSpan.FromSeconds(5),
+            PrefetchIdleDelay = TimeSpan.FromMilliseconds(300), PrefetchSwitchIdleDelay = TimeSpan.Zero, AdaptiveIdleDelay = false
+        };
+        // 모델을 쓰지 않는 요청(이야기) 하나로 쉬는 시간을 걸어, 미리 만들기가 기다렸다가 스레드 풀에서 이어지게 한다 (끼움 지점에서 다른 스레드의 요청을 기다린다)
+        Check(Ask(retire, Request(5, InteractionMode.Owner, NpcInputs.ListenStory, NpcActions.TellStory)).ShouldShow && Volatile.Read(ref retireGen.Started) == 0,
+                "전제: 이야기는 모델을 쓰지 않음");
+        ReactionRequest pendingFirst = firstTemplates.First(t => NpcLineCache.TemplateKeyOf(t) != NpcLineCache.TemplateKeyOf(plainFirst));
+        Check(retire.Cache.AddTemplate(plainFirst, nameLine(plainFirst, "{이름}, 정말 예쁜 이름이야.")), "전제: 처음 이름 짓기 대사 하나를 보관함에 둠");
+        int retireHooked = 0;
+        NpcResponse retiredBy = null;
+        var retirePublished = new ManualResetEventSlim(false);
+        retire.BeforePrefetchMarkForTest = () =>
+        {
+            if (Interlocked.Exchange(ref retireHooked, 1) == 1)
+            {
+                return;
+            }
+            try
+            {
+                Task<NpcResponse> serving = Task.Run(() => Ask(retire, realFirst));   // 처음 이름을 미리 만든 대사로 씀 → 그 도깨비의 처음 이름 짓기 작업을 줄에서 뺌
+                if (serving.Wait(5000))
+                {
+                    retiredBy = serving.Result;
+                }
+            }
+            finally
+            {
+                retirePublished.Set();
+            }
+        };
+        retire.PrefetchTemplate(pendingFirst, 1);
+        bool retireReported = retirePublished.Wait(8000);
+        Task retireWork = retire.PrefetchCompletion;
+        bool retireFinished = retireWork == null || retireWork.Wait(5000);
+        Check(retireReported && retiredBy != null && NpcRequestManager.IsPrefetched(retiredBy) && retiredBy.Reaction.Line.Contains("보리"),
+                "전제: 미리 만들기가 확인을 지난 뒤 처음 이름을 미리 만든 대사로 씀 ← " + (retiredBy != null ? retiredBy.Note : "없음/시간 초과"));
+        Check(retireFinished && Volatile.Read(ref retireGen.Started) == 0 && retire.Cache.TemplateCount(pendingFirst) == 0 && retire.Cache.TemplateCount(plainFirst) == 0,
+                "줄에서 빠진 처음 이름 짓기는 모델에 넣지 않고 끝냄 (예전: 쓸 일 없는 생성을 한 번 더 — 폰은 수십 초) ← 생성 " + Volatile.Read(ref retireGen.Started) + "번");
+        retire.CancelPrefetch();
+
+        // ④ 관리 감사를 마친 뒤의 안부 견본은 관리 뒤 상태로 · 선명도만 넘긴 입력이 아는 마지막 관리를 지우지 않음 · 페이즈가 남은 중간 판은 날짜를 그대로
+        NpcContextInput careInput = Owner(6, NpcInputs.Care, "FADED", 10);
+        careInput.ClarityAfterCare = "CLEAR";
+        NpcContext afterCare;
+        NpcResponse caredAsk = AskAfterStory(personas, rule, Owner(6, NpcInputs.Tap, "FADED", 10), careInput, Owner(6, NpcInputs.ListenStory, null, null),
+                m => Owner(6, NpcInputs.AskStatus, "CLEAR", 0, m), out afterCare);
+        Check(afterCare.KeyFact == "recent_care" && NpcRequestManager.IsPrefetched(caredAsk),
+                "관리 감사를 마친 뒤 이야기를 들려주면 다음 안부를 관리 뒤 상태(선명·오늘 관리)로 미리 만듦 (예전: 관리 전 흐려짐으로 만들어 쓰지 못함) ← "
+                + afterCare.KeyFact + " / " + caredAsk.Note);
+        NpcContextInput midInput = Owner(6, NpcInputs.Care, "FADED", 10);
+        midInput.ClarityAfterCare = "FADED";
+        NpcContext afterMid;
+        NpcResponse midAsk = AskAfterStory(personas, rule, Owner(6, NpcInputs.Tap, "FADED", 10), midInput, Owner(6, NpcInputs.ListenStory, null, null),
+                m => Owner(6, NpcInputs.AskStatus, "FADED", 10, m), out afterMid);
+        Check(afterMid.KeyFact == "faded" && NpcRequestManager.IsPrefetched(midAsk),
+                "페이즈가 남은 중간 판(흐려짐 그대로)은 마지막 관리를 바꾸지 않음 — 다음 안부도 오래 흐려진 상태로 ← " + afterMid.KeyFact + " / " + midAsk.Note);
+        NpcContext afterClarityOnly;
+        NpcResponse clarityOnlyAsk = AskAfterStory(personas, rule, Owner(6, NpcInputs.Tap, "CLEAR", 1), null, Owner(6, NpcInputs.ListenStory, "CLEAR", null),
+                m => Owner(6, NpcInputs.AskStatus, "CLEAR", 1, m), out afterClarityOnly);
+        Check(afterClarityOnly.KeyFact == "recent_care" && NpcRequestManager.IsPrefetched(clarityOnlyAsk),
+                "선명도만 넘긴 이야기 요청은 아는 마지막 관리를 지우지 않음 — 다음 안부가 '어제 관리'로 미리 만든 대사 (예전: 날짜를 잃어 지난 대화 꺼내기로 만듦) ← "
+                + afterClarityOnly.KeyFact + " / " + clarityOnlyAsk.Note);
+
+        // ⑤ 전환 대기(PrefetchSwitchIdleDelay) 중에도 지금 도깨비의 '놀 때만' 작업(배치 안 된 도깨비의 손님 관람)이 다른 도깨비의 작업을 앞지르지 않는다
+        var holdGen = new PacedGenerator();
+        var holding = new NpcRequestManager(holdGen, rule)
+        {
+            SlmTimeout = TimeSpan.FromSeconds(5), PrefetchIdleDelay = TimeSpan.Zero, PrefetchSwitchIdleDelay = TimeSpan.FromSeconds(30), AdaptiveIdleDelay = false
+        };
+        holding.SetDisplayedRelics(new[] { 5 });
+        Check(Ask(holding, Tap(6)).ShouldShow && holding.ModelRelicForTest == 6, "전제: 배치 안 된 6번을 그 자리에서 만들어 모델이 6번을 읽어 둠");
+        int liveStarted = Volatile.Read(ref holdGen.Started);
+        holding.PrefetchTemplate(Tap(5), 1);
+        holding.PrefetchTemplate(hiddenVisit, 1);
+        Thread.Sleep(700);
+        List<string> held = holdGen.OrderSnapshot().Skip(liveStarted).ToList();
+        Check(held.Count == 0, "전환 대기 중에는 6번의 손님 관람(놀 때만)도 만들지 않음 (예전: 5번 탭 인사를 앞질러 만듦) ← " + string.Join(",", held.ToArray()));
+        holding.PrefetchSwitchIdleDelay = TimeSpan.Zero;
+        WaitPrefetch(holding);
+        List<string> released = holdGen.OrderSnapshot().Skip(liveStarted).ToList();
+        int placedTapAt = released.IndexOf("5:" + NpcInputs.Tap);
+        Check(placedTapAt >= 0 && released.IndexOf("6:" + NpcInputs.Visit) > placedTapAt,
+                "전환 대기가 끝나면 배치된 5번의 탭 인사 → 배치 안 된 6번의 손님 관람 ← " + string.Join(",", released.ToArray()));
+        holding.CancelPrefetch();
+    }
+
+    // 기억이 바뀐 뒤 넣은 안부 견본을 실제 다음 안부가 꺼내 쓰는지 (CheckCodeRabbit1210). loading 으로 구성기가 상태를 배우고(견본은 줄에 넣지 않는다),
+    // care 가 있으면 관리 감사를 마무리한 뒤 story 를 들려주고(Finish → 다음 안부를 줄에 넣음) 다 만들면 nextAsk(들려준 이야기의 기억)로 안부를 묻는다
+    private static NpcResponse AskAfterStory(PersonaCatalog personas, RuleBasedReactionGenerator rule, NpcContextInput loading, NpcContextInput care, NpcContextInput story,
+            Func<MemoryEntry, NpcContextInput> nextAsk, out NpcContext asked)
+    {
+        // 흐려진 안부는 정화 부탁이 든 대사만 쓴다 — 게임에서는 출력 검사가 부탁을 채우지만 이 생성기는 검사를 거치지 않아, 부탁을 붙인 서로 다른 대사를 낸다
+        int askLines = 0;
+        var generator = new PacedGenerator();
+        generator.ResultFor = r => NpcLineChecks.NeedsAsk(r)
+                ? ReactionResult.Success(r.RequestId, r.Candidates[0].ActionId, NpcTargets.Player,
+                        new string((char)(0xAC00 + (Interlocked.Increment(ref askLines) % 19) * 588), 6) + "! 몸 좀 살살 닦아 줘.", ReactionSource.Slm)
+                : null;
+        var manager = new NpcRequestManager(generator, rule)
+        {
+            SlmTimeout = TimeSpan.FromSeconds(5), PrefetchIdleDelay = TimeSpan.Zero, PrefetchSwitchIdleDelay = TimeSpan.Zero, AdaptiveIdleDelay = false
+        };
+        var builder = new NpcContextBuilder(personas) { IncludeNamingInPrefetch = false, IncludeGuestInPrefetch = false, PrefetchTo = manager };
+        builder.PrefetchTemplates(loading);
+        if (care != null)
+        {
+            NpcContext cared = builder.Build(care);
+            cared.Finish(Ask(manager, cared.Request));
+        }
+        NpcContext storyContext = builder.Build(story);
+        MemoryEntry told = storyContext.Finish(Ask(manager, storyContext.Request));
+        Check(told != null, "전제: 들려준 이야기가 기억으로 남음");
+        WaitPrefetch(manager);
+        asked = builder.Build(nextAsk(told));
+        NpcResponse response = Ask(manager, asked.Request);
+        manager.CancelPrefetch();
+        return response;
     }
 
     // ---------- 2026-12-10 낱말 끝 받침 규칙 하나 (CodeRabbit 리뷰: 할 일의 조사와 이름 칸의 조사가 '날개1'에서 어긋남) ----------
@@ -5648,8 +5832,11 @@ public static class Program
         }
         Check(NpcLineCache.TemplateKeyOf(templates[0]) == NpcLineCache.TemplateKeyOf(builder.Build(realState).Request), "서버 값이 온 뒤 빌더가 만든 요청은 견본과 같은 열쇠");
         Check(builder.PrefetchTemplates(Owner(8, NpcInputs.Tap, null, null)).Count(r => r.Input != NpcInputs.Name && r.Input != NpcInputs.Visit) == 1, "선명도를 모르면 탭 인사만 (이름 짓기·손님 견본 빼고)");
-        var noNamingBuilder = new NpcContextBuilder(personas) { IncludeNamingInPrefetch = false, IncludeGuestInPrefetch = false };
-        Check(noNamingBuilder.PrefetchTemplates(ownerState).Count == 5, "IncludeNamingInPrefetch 를 끄면 예전처럼 이름 짓기 견본 없이");
+        // IncludeNamingInPrefetch 만 끈다 — 손님 견본까지 끄면 이름 짓기 견본이 정말 빠졌는지(손님 견본은 그대로인지)를 따로 보지 못한다 (CodeRabbit 리뷰)
+        var noNamingBuilder = new NpcContextBuilder(personas) { IncludeNamingInPrefetch = false };
+        List<ReactionRequest> noNaming = noNamingBuilder.PrefetchTemplates(ownerState);
+        Check(noNaming.Count(r => r.Input == NpcInputs.Name) == 0 && noNaming.Count(r => r.Input == NpcInputs.Visit) == 3 && noNaming.Count == 5 + 3,
+                "IncludeNamingInPrefetch 를 끄면 예전처럼 이름 짓기 견본 없이 (손님 견본 셋은 그대로) ← " + noNaming.Count);
         List<ReactionRequest> guestTemplates = builder.PrefetchTemplates(Guest(8, NpcInputs.Visit, null));
         Check(guestTemplates.Count == 3 && guestTemplates[0].Candidates[0].ActionId == NpcActions.WanderGreet && guestTemplates[1].Candidates[0].ActionId == NpcActions.WanderRecall
                 && guestTemplates[2].Candidates[0].ActionId == NpcActions.WanderRecall && guestTemplates[2].Situation == NpcLineChecks.SameDayRevisitSituation,

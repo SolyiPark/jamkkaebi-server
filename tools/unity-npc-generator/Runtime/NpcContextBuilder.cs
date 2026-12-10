@@ -154,6 +154,11 @@ namespace Jamkkaebi.Npc
             {
                 return null;
             }
+            if (Builder != null && Source != null && Source.Input == NpcInputs.Care)
+            {
+                // 관리 감사는 관리 판을 마친 뒤에 만든다 — 띄웠는지와 상관없이 서버의 선명도·마지막 정화는 바뀌었다. 구성기가 아는 상태를 관리 뒤 값으로 (CodeRabbit 리뷰)
+                Builder.CareFinished(Source);
+            }
             if (response == null || !response.ShouldShow)
             {
                 if (story != null)
@@ -514,7 +519,8 @@ namespace Jamkkaebi.Npc
         /// <para>왜: 안부는 기억에 따라 상황(열쇠)이 바뀌는데 견본은 로딩 때의 기억으로만 만들었다 — 이야기를 들은 뒤의 안부(지난 대화 꺼내기)는 아무도 줄에 넣지 않아
         /// 모델이 놀고 있어도 만들지 않았고, 다시 채우지 않는 요청이라 느린 기기에서도 그 자리에서 만들다 늘 시간을 넘겼다(2026-12-10 기기 로그 1226초).</para>
         /// <para>다음 안부는 Finish 한 요청의 입력에 바뀐 기억을 더해 만든다. 그 입력에 선명도·마지막 관리·기억이 비었으면(이야기 요청에 넘기지 않은 게임) 이 도깨비의
-        /// 가장 최근 주인 장면 입력(Build·PrefetchTemplates)의 값을 쓴다. 관리 요청의 선명도는 관리 전 값이라 쓰지 않는다.</para>
+        /// 가장 최근 주인 장면 입력(Build·PrefetchTemplates)의 값을 쓴다 — 선명도와 마지막 관리는 따로 채운다. 관리 요청의 선명도는 관리 전 값이라 쓰지 않고,
+        /// 관리 감사를 Finish 하면 관리 뒤 값(ClarityAfterCare · 그때 관리함)을 쓴다 (CodeRabbit 리뷰).</para>
         /// </summary>
         public NpcRequestManager PrefetchTo { get; set; }
 
@@ -522,23 +528,26 @@ namespace Jamkkaebi.Npc
         private readonly Dictionary<int, NpcContextInput> known = new Dictionary<int, NpcContextInput>();
         private readonly object knownGate = new object();
 
-        // 주인 장면 입력의 값을 기억한다. 비어 있는 값은 덮지 않는다. 관리 요청의 선명도·마지막 관리는 관리 전 값이라 기억하지 않는다
+        // 주인 장면 입력의 값을 기억한다. 비어 있는 값은 덮지 않는다. 관리 요청의 선명도·마지막 관리는 관리 전 값이라 기억하지 않는다(관리 감사를 Finish 하면 CareFinished 가 관리 뒤 값을 적는다).
+        // 선명도와 마지막 관리는 따로 본다 — 선명도만 넘긴 입력(이야기 요청 등)이 아는 마지막 관리를 지우면, 기억이 바뀐 뒤의 안부 견본이 '3일 안 관리' 대신
+        // 지난 대화 꺼내기로 만들어져 다음 안부와 열쇠가 달랐다 (CodeRabbit 리뷰)
         private void Learn(NpcContextInput input)
         {
             lock (knownGate)
             {
-                NpcContextInput k;
-                if (!known.TryGetValue(input.RelicId, out k))
-                {
-                    k = new NpcContextInput { RelicId = input.RelicId, Mode = InteractionMode.Owner };
-                    known[input.RelicId] = k;
-                }
+                NpcContextInput k = KnownLocked(input.RelicId);
                 k.Today = input.Today;
                 k.Now = input.Now;
-                if (!string.IsNullOrEmpty(input.Clarity) && input.Input != NpcInputs.Care)
+                if (input.Input != NpcInputs.Care)
                 {
-                    k.Clarity = input.Clarity;
-                    k.LastPurifiedAt = input.LastPurifiedAt;
+                    if (!string.IsNullOrEmpty(input.Clarity))
+                    {
+                        k.Clarity = input.Clarity;
+                    }
+                    if (input.LastPurifiedAt.HasValue)
+                    {
+                        k.LastPurifiedAt = input.LastPurifiedAt;
+                    }
                 }
                 if (!string.IsNullOrEmpty(input.AwakeningStage))
                 {
@@ -563,6 +572,50 @@ namespace Jamkkaebi.Npc
             }
         }
 
+        // knownGate 안에서 부른다. 그 도깨비의 아는 값 (없으면 만든다)
+        private NpcContextInput KnownLocked(int relicId)
+        {
+            NpcContextInput k;
+            if (!known.TryGetValue(relicId, out k))
+            {
+                k = new NpcContextInput { RelicId = relicId, Mode = InteractionMode.Owner };
+                known[relicId] = k;
+            }
+            return k;
+        }
+
+        // NpcContext.Finish 가 관리 감사를 마무리할 때 부른다: 아는 선명도·마지막 관리를 관리 뒤 값으로 바꾼다 (CodeRabbit 리뷰).
+        // 관리 요청의 선명도는 관리 전 값이라 Learn 이 적지 않는다 — 바꾸지 않으면 그 뒤 선명도를 넘기지 않은 이야기 요청의 다음 안부 견본(MemoryChanged)을
+        // 관리 전 상태(흐려짐 — 관리를 부탁하는 안부)로 만들어, 실제 다음 안부(선명 — 방금 관리받음)가 쓰지 못했다.
+        // 관리 뒤 선명도는 Care 와 같이 ClarityAfterCare(비면 선명). 페이즈가 남은 중간 판(흐려짐·재봉인 그대로)은 서버가 마지막 정화를 그대로 둬 날짜를 바꾸지 않는다.
+        // 미리 만드는 관리 견본(PrefetchTemplates)은 Finish 하지 않아 여기 오지 않는다. 예외를 던지지 않는다 (Finish 는 게임의 마무리라 실패하면 안 된다)
+        internal void CareFinished(NpcContextInput source)
+        {
+            if (source == null || source.Mode != InteractionMode.Owner || source.Input != NpcInputs.Care)
+            {
+                return;
+            }
+            try
+            {
+                string before = Upper(source.Clarity);
+                string after = string.IsNullOrEmpty(source.ClarityAfterCare) ? "CLEAR" : Upper(source.ClarityAfterCare);
+                bool unchanged = after == before && (after == "FADED" || after == "RESEALED");
+                lock (knownGate)
+                {
+                    NpcContextInput k = KnownLocked(source.RelicId);
+                    k.Clarity = after;
+                    if (!unchanged)
+                    {
+                        k.LastPurifiedAt = source.Now ?? source.Today;
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                // 바꾸지 못해도 마무리는 끝난다 — 다음 장면 입력(Build·PrefetchTemplates)의 값을 그대로 배운다
+            }
+        }
+
         // NpcContext.Finish 가 기억을 바꾼 뒤 부른다: 그 도깨비의 다음 안부 견본을 PrefetchTo 의 줄에 넣는다. 예외를 던지지 않는다 (Finish 는 게임의 마무리라 실패하면 안 된다)
         internal void MemoryChanged(NpcContext context)
         {
@@ -580,9 +633,14 @@ namespace Jamkkaebi.Npc
                     NpcContextInput k;
                     if (known.TryGetValue(source.RelicId, out k))
                     {
-                        if (string.IsNullOrEmpty(next.Clarity) || next.Input == NpcInputs.Care)
+                        // 선명도와 마지막 관리는 따로 채운다 — 선명도만 넘긴 입력이 아는 마지막 관리를 잃지 않게 (CodeRabbit 리뷰). 관리 요청의 값은 관리 전 값이라 쓰지 않는다
+                        bool care = next.Input == NpcInputs.Care;
+                        if (string.IsNullOrEmpty(next.Clarity) || care)
                         {
                             next.Clarity = k.Clarity;
+                        }
+                        if (!next.LastPurifiedAt.HasValue || care)
+                        {
                             next.LastPurifiedAt = k.LastPurifiedAt;
                         }
                         next.AwakeningStage = next.AwakeningStage ?? k.AwakeningStage;

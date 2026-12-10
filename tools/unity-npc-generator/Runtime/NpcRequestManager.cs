@@ -1374,7 +1374,10 @@ namespace Jamkkaebi.Npc
                     bestSame = job;
                 }
             }
-            if (bestSame != null && best != bestSame && SwitchesSpirit(best) && SwitchHoldLocked())
+            // 지금 도깨비의 작업이 모델이 놀 때만 만드는 것(배치 안 된 도깨비의 손님 관람)이면, 고른 것도 그런 작업일 때만 먼저 만든다 —
+            // 놀 때만 만드는 작업이 다른 상황(쓸 대사가 없는 탭 인사 등)을 앞지르지 않게 (CodeRabbit 리뷰)
+            if (bestSame != null && best != bestSame && SwitchesSpirit(best) && SwitchHoldLocked()
+                    && (!IdleOnlyLocked(bestSame.Template) || IdleOnlyLocked(best.Template)))
             {
                 return bestSame;
             }
@@ -1713,7 +1716,6 @@ namespace Jamkkaebi.Npc
             // 이름 짓기 견본(2026-12-10 부터 로딩의 PrefetchTemplates 에 든다)은 다른 상황과 함께 넘어오면 세지 않는다 — 로딩 화면이 끝난 바로 뒤에 쓰는 상황이 아니고
             // 차례도 안부 묻기 뒤라(FillTier) 기다리면 로딩만 늘 끝까지(PrefetchWaitLimit) 간다. 이름 짓기 견본만 넘기면(이름 짓기 화면·시험) 그것을 센다
             // '다른 상황'은 세는 상황(모델로 만드는 것)만 본다 — 이야기 요청 하나와 함께 넘긴 이름 짓기를 빼면 셀 것이 없어 바로 '다 참'이 된다
-            bool skipNaming = list.Exists(t => counted(t) && !NpcNaming.IsNaming(t)) && list.Exists(t => counted(t) && NpcNaming.IsNaming(t));
             // 배치 안 된 도깨비의 손님 관람(모델이 놀 때만 만든다, SetDisplayedRelics)도 다른 상황과 함께 넘어오면 세지 않는다 — 로딩 화면은 그것을 기다리지 않는다
             Predicate<ReactionRequest> idleOnly;
             lock (gate)
@@ -1722,6 +1724,10 @@ namespace Jamkkaebi.Npc
                 idleOnly = t => t.Input == NpcInputs.Visit && shown != null && !shown.Contains(t.RelicId);
             }
             bool skipIdle = list.Exists(t => counted(t) && !idleOnly(t)) && list.Exists(t => counted(t) && idleOnly(t));
+            // 이름 짓기를 뺄지는 손님 관람을 뺀 뒤 남는 상황으로 본다 — 이름 짓기와 배치 안 된 손님 관람만 넘기면 서로를 빼 셀 것이 없어(0/0)
+            // 로딩이 바로 '다 참'이 됐다 (CodeRabbit 리뷰). 그때는 이름 짓기를 센다(놀 때만 만드는 손님 관람보다 먼저 만든다)
+            bool skipNaming = list.Exists(t => counted(t) && !NpcNaming.IsNaming(t) && !(skipIdle && idleOnly(t)))
+                    && list.Exists(t => counted(t) && NpcNaming.IsNaming(t));
             foreach (ReactionRequest t in list)
             {
                 if (!counted(t))
@@ -2234,6 +2240,14 @@ namespace Jamkkaebi.Npc
                         }
                         lock (gate)
                         {
+                            // 위의 확인(IsQueued)을 지난 뒤 이 작업이 줄에서 빠졌으면(처음 이름 짓기를 마침·CancelPrefetch) 모델에 넣지 않고 끝낸다 — 빼는 쪽은 아직 적지 않은
+                            // 열쇠(prefetchKey)를 몰라 이 생성을 멈추지 못한다. 쓸 일 없는 생성이 뒤의 작업을 한 번(폰은 수십 초) 미뤘다 (CodeRabbit 리뷰)
+                            if (!IsQueued(job))
+                            {
+                                prefetchCts = null;
+                                prefetchPreempted = false;
+                                return true;
+                            }
                             // 위의 확인을 지나 정말 모델에 들어가는 생성만 같은 도깨비의 미리 읽기가 맡길 수 있다 (PrepareAsync).
                             // 확인 전에 세우면, 미리 읽기가 맡긴 뒤에 이 생성이 위의 확인에서 스스로 멈춰 둘 다 하지 않게 된다
                             prefetchRelicId = job.Template.RelicId;
