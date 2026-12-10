@@ -5076,6 +5076,30 @@ public static class Program
                         "다음 날 기억 없이 다시 로딩하면 나이를 그날로 세어 꺼낼 수 없게 된 지난 대화 작업을 뺌 ← 보관 " + m3.Cache.TemplateCount(recall3) + "개");
             }
             m3.CancelPrefetch();
+
+            //    기억을 본 적이 있는지는 따로 적는다: 기억 목록을 넘기지 않은(null) 첫 로딩은 지난 대화 작업을 빼지 않고, 빈 목록(기억이 없는 도깨비)을 넘긴 첫 로딩은 뺀다.
+            //    예전: 아는 기억이 처음부터 빈 목록이라 '본 적 없음' 확인이 늘 지나, 기억을 모르는 채 작업을 뺐다
+            foreach (bool emptyList in new[] { false, true })
+            {
+                var g4 = new PacedGenerator { Ready = false };
+                NpcRequestManager m4 = quick(g4);
+                ReactionRequest recall4 = new NpcContextBuilder(personas) { IncludeNamingInPrefetch = false, IncludeGuestInPrefetch = false }
+                        .PrefetchTemplates(Owner(6, NpcInputs.Tap, "CLEAR", 5, story())).First(NpcRequestManager.Recalls);   // 다른 구성기가 지어 넣은 작업
+                m4.PrefetchTemplate(recall4);
+                var b4 = new NpcContextBuilder(personas) { IncludeNamingInPrefetch = false, IncludeGuestInPrefetch = false, PrefetchTo = m4 };
+                NpcContextInput first4 = Owner(6, NpcInputs.Tap, "CLEAR", 5);
+                if (!emptyList)
+                {
+                    first4.Memory = null;
+                }
+                b4.PrefetchTemplates(first4);
+                g4.Ready = true;
+                int kept = WaitPrefetch(m4, TimeSpan.FromSeconds(10)) ? m4.Cache.TemplateCount(recall4) : -1;
+                Check(kept == (emptyList ? 0 : 1), emptyList
+                        ? "기억이 없다고 알린(빈 목록) 첫 로딩은 지난 대화 작업을 뺌 ← 보관 " + kept + "개"
+                        : "기억을 넘기지 않은 첫 로딩은 지난 대화 작업을 빼지 않음 (예전: 빈 기억으로 보아 뺌) ← 보관 " + kept + "개");
+                m4.CancelPrefetch();
+            }
         }
 
         // ④ 관리자는 함께 쓰는 규칙 기반 생성기의 한도를 바꾸지 않는다 — 기본 대사에 제 모델의 한도를 넘긴다. 한도가 35·45 인 두 관리자가 한 생성기를 쓰면,
@@ -5111,12 +5135,13 @@ public static class Program
             if (between != null)
             {
                 NpcResponse shown = Ask(narrow, between);
-                Check(shared.MaxLineLength == before && (shown.Reaction == null || !shown.ShouldShow || shown.Reaction.Line.Length <= 35),
+                Check(shared.MaxLineLength == before && shown.ShouldShow && shown.Reaction != null && shown.Reaction.Line.Length <= 35,
                         "관리자를 만들어도 함께 쓰는 생성기의 한도는 그대로, 기본 대사는 그 관리자의 한도(35) 안 ← " + (shown.Reaction != null ? shown.Reaction.Line.Length + "자 " + shown.Reaction.Line : shown.Note));
             }
         }
 
-        // ⑤ 모델 생성기가 없는 관리자가 보관함에서 꺼낼 때도 규칙 기반 생성기에 넣은 한도를 쓴다 (예전: 기본 45자로 꺼내 20자 한도보다 긴 대사를 띄움)
+        // ⑤ 모델 생성기가 SlmReactionGenerator 가 아닌 관리자(여기서는 PacedGenerator)가 보관함에서 꺼낼 때도 규칙 기반 생성기에 넣은 한도를 쓴다
+        //    (예전: 기본 45자로 꺼내 20자 한도보다 긴 대사를 띄움). 꺼내지 않은 요청도 대사를 띄운다
         {
             var shortRule = new RuleBasedReactionGenerator(lines, new Random(5)) { MaxLineLength = input => 20 };
             var m = new NpcRequestManager(new PacedGenerator(), shortRule) { SlmTimeout = TimeSpan.FromSeconds(5), PrefetchIdleDelay = TimeSpan.FromHours(1) };
@@ -5128,8 +5153,8 @@ public static class Program
                     && m.Cache.AddTemplate(tap, made, 100),
                     "전제: 20자를 넘고 기본 한도로는 꺼낼 수 있는 대사를 보관함에 둠");
             NpcResponse served = Ask(m, Tap(5));
-            Check(!NpcRequestManager.IsPrefetched(served) && (served.Reaction == null || served.Reaction.Line.Length <= 20),
-                    "모델 생성기가 없으면 꺼내기도 규칙 기반 생성기의 한도(20) ← " + (served.Reaction != null ? served.Reaction.Line : "") + " / " + served.Note);
+            Check(served.ShouldShow && served.Reaction != null && !NpcRequestManager.IsPrefetched(served) && served.Reaction.Line.Length <= 20,
+                    "모델 생성기가 SlmReactionGenerator 가 아니면 꺼내기도 규칙 기반 생성기의 한도(20) ← " + (served.Reaction != null ? served.Reaction.Line : "") + " / " + served.Note);
             m.CancelPrefetch();
         }
 
@@ -5228,10 +5253,72 @@ public static class Program
             int shortestHook = hookPool.Select(l => NpcLineSlots.Fill(l, values)).Where(t => !string.IsNullOrEmpty(t)).Min(t => t.Length);
             int limit = shortestHook - 1;   // 거리 풀은 하나도 맞지 않는 한도
             ReactionResult fitted = rule.Generate(hooked, CancellationToken.None, limit);
-            Check(fitted.IsSuccess && fitted.Line.Length <= limit,
+            // 다음 풀들(바뀐 꼴 → 기본 거리 → 기본 바뀐 꼴 → 기본 처음)의 채운 대사 — 거리 풀과 같은 목록은 뺀다 (NameLine 이 같은 목록을 다시 보지 않는다)
+            string change = hooked.FindFact(NpcFactKeys.NameChange) ?? NpcNaming.First;
+            var laterPools = new[]
+            {
+                spirit.FindLines(NpcActions.LikeName, change), lines.fallback.FindLines(NpcActions.LikeName, NpcNaming.HookOwner),
+                lines.fallback.FindLines(NpcActions.LikeName, change), lines.fallback.FindLines(NpcActions.LikeName, NpcNaming.First)
+            };
+            var laterLines = new HashSet<string>(laterPools.Where(pool => pool != null && pool != hookPool).SelectMany(pool => pool).Select(l => NpcLineSlots.Fill(l, values)).Where(t => !string.IsNullOrEmpty(t)));
+            var hookLines = new HashSet<string>(hookPool.Select(l => NpcLineSlots.Fill(l, values)).Where(t => !string.IsNullOrEmpty(t)));
+            Check(fitted.IsSuccess && !string.IsNullOrEmpty(fitted.Line) && fitted.Line.Length <= limit && laterLines.Contains(fitted.Line) && !hookLines.Contains(fitted.Line),
                     "거리 풀에 맞는 대사가 없으면 다음 풀의 짧은 대사 (예전: 아무것도 띄우지 않음) ← 한도 " + limit + "자, " + (fitted.IsSuccess ? fitted.Line : fitted.FailReason.ToString()));
             ReactionResult roomy = rule.Generate(hooked, CancellationToken.None, 100);
             Check(roomy.IsSuccess && hookPool.Any(l => NpcLineSlots.Fill(l, values) == roomy.Line), "거리 풀에 맞는 대사가 있으면 그 풀이 먼저 ← " + roomy.Line);
+        }
+
+        // ⑨ 규칙 기반 생성기의 한도 함수가 던져도 요청은 응답으로 끝난다 — 보관함 꺼내기는 길이를 확인할 수 없는 견본을 꺼내지 않고(더 넓은 기본 한도로 바꾸지 않는다),
+        //    기본 대사는 생성기가 맡는다. 예전: 꺼내기에서 던져 RequestAsync 가 응답 대신 실패로 끝났다
+        {
+            var throwing = new RuleBasedReactionGenerator(lines, new Random(5)) { MaxLineLength = input => { throw new InvalidOperationException("한도를 읽지 못함"); } };
+            var m = new NpcRequestManager(new PacedGenerator { Ready = false }, throwing) { SlmTimeout = TimeSpan.FromSeconds(5), PrefetchIdleDelay = TimeSpan.FromHours(1) };
+            ReactionRequest tap = Tap(5);
+            Check(m.Cache.AddTemplate(tap, ReactionResult.Success("t", tap.Candidates[0].ActionId, NpcTargets.Player, "히힛, 바람이 시원해서 기뻐.", ReactionSource.Slm), 100),
+                    "전제: 보관함에 견본 하나");
+            NpcResponse answered = null;
+            string error = null;
+            try
+            {
+                answered = Ask(m, Tap(5));
+            }
+            catch (Exception e)
+            {
+                error = e.GetBaseException().Message;
+            }
+            Check(answered != null && answered.ShouldShow && answered.Reaction != null && !NpcRequestManager.IsPrefetched(answered) && m.Cache.TemplateCount(tap) == 1,
+                    "한도 함수가 던져도 요청은 기본 대사로 답하고 길이를 모르는 견본은 꺼내지 않음 ← " + (error ?? answered.Note + " / 보관 " + m.Cache.TemplateCount(tap) + "개"));
+            m.CancelPrefetch();
+        }
+
+        // ⑩ 규칙 기반 생성기는 한도 함수를 요청 확인 뒤 예외 경계 안에서, 길이를 볼 때(이름 짓기)만 읽는다 — 던지면 Failed(Error), 이미 취소된 요청은 부르지 않고 Cancelled.
+        //    예전: 확인 앞에서 읽어 Generate 가 예외를 던졌고, 취소된 요청·탭 인사도 함수를 불렀다
+        {
+            int calls = 0;
+            var throwing = new RuleBasedReactionGenerator(lines, new Random(5)) { MaxLineLength = input => { calls++; throw new InvalidOperationException("한도를 읽지 못함"); } };
+            ReactionRequest naming = new NpcContextBuilder(personas).Build(Naming(5, "보리", "구름결")).Request;
+            Func<CancellationToken, ReactionRequest, string> outcome = (token, request) =>
+            {
+                try
+                {
+                    return throwing.Generate(request, token).FailReason.ToString();
+                }
+                catch (Exception e)
+                {
+                    return "예외 " + e.GetType().Name;
+                }
+            };
+            string failed = outcome(CancellationToken.None, naming);
+            Check(failed == FailReason.Error.ToString(), "한도 함수가 던지면 이름 짓기 기본 대사는 Failed(Error) ← " + failed);
+            int callsBefore = calls;
+            using (var cancelled = new CancellationTokenSource())
+            {
+                cancelled.Cancel();
+                string stopped = outcome(cancelled.Token, naming);
+                Check(stopped == FailReason.Cancelled.ToString() && calls == callsBefore, "이미 취소된 요청은 한도 함수를 부르지 않고 Cancelled ← " + stopped + ", 부름 " + (calls - callsBefore) + "번");
+            }
+            ReactionResult tapLine = throwing.Generate(Tap(5), CancellationToken.None);
+            Check(tapLine.IsSuccess && calls == callsBefore, "길이를 보지 않는 대사(탭 인사)는 한도 함수를 부르지 않음 ← " + tapLine.FailReason + ", 부름 " + (calls - callsBefore) + "번");
         }
     }
 

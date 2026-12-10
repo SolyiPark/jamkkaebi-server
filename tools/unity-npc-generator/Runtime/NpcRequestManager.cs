@@ -561,25 +561,38 @@ namespace Jamkkaebi.Npc
 
         // 이 관리자가 띄울 대사의 길이 한도(여유 포함) — 보관함에서 꺼내기·넣기와 기본 대사(RuleGenerateAsync)가 모두 이것을 쓴다. 모델 생성기의 한도, 모델 생성기가 없으면
         // 규칙 기반 생성기에 넣은 한도(MaxLineLength), 그것도 없으면 기본 한도. 예전에는 모델 생성기가 없으면 꺼내기가 기본 한도(45)를 써, 규칙 기반 생성기에 더 짧은 한도를
-        // 넣어도 그보다 긴 대사를 꺼내 띄웠다 (CodeRabbit 리뷰)
-        private int MaxLineLength(ReactionRequest request)
+        // 넣어도 그보다 긴 대사를 꺼내 띄웠다 (CodeRabbit 리뷰).
+        // 한도를 읽지 못하면(게임이 넣은 한도 함수가 던짐) null — 더 넓은 기본 한도로 바꾸지 않는다. 부르는 곳은 길이를 확인할 수 없는 대사를 꺼내지도·넣지도·세지도 않는다.
+        // 예외를 여기서 받는다: 부르는 곳(보관함 꺼내기·넣기·세기)마다 예외 경계가 달라, 꺼내기에서 던지면 RequestAsync 가 응답 대신 실패로 끝났다 (CodeRabbit 리뷰)
+        private int? MaxLineLength(ReactionRequest request)
         {
-            SlmReactionGenerator generator = slm as SlmReactionGenerator;
-            if (generator != null)
+            try
             {
-                return generator.MaxLineLength(request.Input);
+                SlmReactionGenerator generator = slm as SlmReactionGenerator;
+                if (generator != null)
+                {
+                    return generator.MaxLineLength(request.Input);
+                }
+                RuleBasedReactionGenerator ruleGenerator = rule as RuleBasedReactionGenerator;
+                Func<string, int> ruleLimit = ruleGenerator != null ? ruleGenerator.MaxLineLength : null;
+                return ruleLimit != null ? ruleLimit(request.Input) : NpcOutputValidator.DefaultDeliveredFor(request.Input);
             }
-            RuleBasedReactionGenerator ruleGenerator = rule as RuleBasedReactionGenerator;
-            Func<string, int> ruleLimit = ruleGenerator != null ? ruleGenerator.MaxLineLength : null;
-            return ruleLimit != null ? ruleLimit(request.Input) : NpcOutputValidator.DefaultDeliveredFor(request.Input);
+            catch (Exception)
+            {
+                return null;
+            }
         }
 
-        // 기본 대사를 만든다. 규칙 기반 생성기면 이 관리자의 한도(MaxLineLength)를 넘긴다 — 생성기의 설정을 바꾸지 않는다: 생성기를 함께 쓰는 다른 관리자의
-        // 한도가 다를 수 있다 (CodeRabbit 리뷰: 예전에는 만들 때 생성기의 한도를 제 모델의 한도로 덮어, 먼저 만든 관리자의 기본 대사가 제 한도보다 긴 대사를 띄웠다)
+        // 기본 대사를 만든다. 모델 생성기가 있으면 그 한도를 규칙 기반 생성기에 넘긴다 — 생성기의 설정을 바꾸지 않는다: 생성기를 함께 쓰는 다른 관리자의
+        // 한도가 다를 수 있다 (CodeRabbit 리뷰: 예전에는 만들 때 생성기의 한도를 제 모델의 한도로 덮어, 먼저 만든 관리자의 기본 대사가 제 한도보다 긴 대사를 띄웠다).
+        // 모델 생성기가 없으면 이 관리자의 한도가 곧 생성기에 넣은 한도라 생성기에 맡긴다 — 한도 함수를 생성기의 예외 경계 안에서, 쓸 때(이름 짓기)만 읽는다
         private Task<ReactionResult> RuleGenerateAsync(ReactionRequest request, CancellationToken ct)
         {
             RuleBasedReactionGenerator ruleGenerator = rule as RuleBasedReactionGenerator;
-            return ruleGenerator != null ? Task.FromResult(ruleGenerator.Generate(request, ct, MaxLineLength(request))) : rule.GenerateAsync(request, ct);
+            SlmReactionGenerator generator = slm as SlmReactionGenerator;
+            return ruleGenerator != null && generator != null
+                    ? Task.FromResult(ruleGenerator.Generate(request, ct, generator.MaxLineLength(request.Input)))
+                    : rule.GenerateAsync(request, ct);
         }
 
         // 바뀐 것을 뒤에서 쓴다. 이미 쓰려고 기다리는 것이 있으면 그것이 이번 변경까지 쓴다
@@ -1334,7 +1347,8 @@ namespace Jamkkaebi.Npc
             if (ready == null)
             {
                 // 칸 있는 대사: 서버 값을 모르는 채로 미리 만들어 둔 것에 이 요청의 시간대·호칭·방문 횟수를 넣어 바로 완성한다
-                ready = Cache.TryTakeTemplate(request, request.RecentLines, MaxLineLength(request));
+                int? maxLength = MaxLineLength(request);
+                ready = maxLength.HasValue ? Cache.TryTakeTemplate(request, request.RecentLines, maxLength.Value) : null;
             }
             if (ready == null)
             {
@@ -2476,7 +2490,8 @@ namespace Jamkkaebi.Npc
                             job.Failures++;
                             return PrefetchJobDone(job);
                         }
-                        if (!result.IsSuccess || !(job.IsTemplate ? Cache.AddTemplate(CacheVariants(variant, variants), result, MaxLineLength(variant)) : Cache.Add(variant, result, RecentFor(variant))))
+                        int? maxLength = job.IsTemplate ? MaxLineLength(variant) : null;
+                        if (!result.IsSuccess || !(job.IsTemplate ? maxLength.HasValue && Cache.AddTemplate(CacheVariants(variant, variants), result, maxLength.Value) : Cache.Add(variant, result, RecentFor(variant))))
                         {
                             // 검사에 걸렸거나 보관한 대사와 너무 가까움(NpcLineCache.TooClose: 90% 또는 뼈대 80%)·꽉 찬 칸에 넣을 자리 없음 → 다음 곁들일 거리·첫 낱말로 다시
                             job.Failures++;
@@ -2689,7 +2704,8 @@ namespace Jamkkaebi.Npc
                 return Cache.Count(t, recent, limit);   // 30분짜리 보관함이라 파일에 남기지 않는다
             }
             int before = Cache.TemplateCount(t);
-            int usable = Cache.UsableTemplateCount(t, MaxLineLength(t), recent, limit);
+            int? maxLength = MaxLineLength(t);
+            int usable = maxLength.HasValue ? Cache.UsableTemplateCount(t, maxLength.Value, recent, limit) : 0;
             if (Cache.TemplateCount(t) < before)
             {
                 SaveSoon(); // 버린 대사가 파일에 남아 다음에 켤 때 다시 읽혀 칸을 차지하지 않게

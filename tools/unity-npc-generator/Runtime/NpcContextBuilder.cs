@@ -558,6 +558,9 @@ namespace Jamkkaebi.Npc
             public readonly NpcContextInput Values;
             public long TodayAt, ClarityAt, PurifiedAt, AwakeningAt, CareCountAt, NicknameAt, RealStoryAt, MemoryAt;
             public DateTime MemoryDay; // 기억(Values.Memory)을 받은 날 — 기억의 DaysAgo 는 그날 기준이다
+            // 기억을 본 적이 있는지 — 기억 목록을 넘긴 입력(비어 있어도 — 기억이 없는 도깨비다)이나 마무리가 더한 기억. Values.Memory 는 처음부터 빈 목록이라
+            // 비었는지로는 '아직 모름'과 '기억 없음'을 가를 수 없다 (CodeRabbit 리뷰)
+            public bool MemoryObserved;
 
             public KnownState(int relicId)
             {
@@ -644,10 +647,15 @@ namespace Jamkkaebi.Npc
                 {
                     k.Values.RealStory = input.RealStory;
                 }
-                if (input.Memory != null && input.Memory.Count > 0 && Fresh(ref k.MemoryAt, at))
+                if (input.Memory != null)
                 {
-                    k.Values.Memory = new List<MemoryEntry>(input.Memory);
-                    k.MemoryDay = input.Today.Date;
+                    // 빈 목록도 본 것이다(기억이 없는 도깨비). 다만 아는 기억을 지우지는 않는다 — 비어 있지 않을 때만 바꾼다
+                    k.MemoryObserved = true;
+                    if (input.Memory.Count > 0 && Fresh(ref k.MemoryAt, at))
+                    {
+                        k.Values.Memory = new List<MemoryEntry>(input.Memory);
+                        k.MemoryDay = input.Today.Date;
+                    }
                 }
             }
         }
@@ -745,7 +753,7 @@ namespace Jamkkaebi.Npc
             lock (knownGate)
             {
                 KnownState k;
-                if (!known.TryGetValue(relicId, out k) || string.IsNullOrEmpty(k.Values.Clarity) || k.Values.Memory == null)
+                if (!known.TryGetValue(relicId, out k) || string.IsNullOrEmpty(k.Values.Clarity) || !k.MemoryObserved)
                 {
                     return null;
                 }
@@ -796,6 +804,7 @@ namespace Jamkkaebi.Npc
         // knownGate 안에서 부른다. 새로 남긴 기억(DaysAgo 는 day 기준)을 아는 기억에 더한다. 아는 기억의 날이 더 이르면 그 날로 옮긴 뒤 더한다
         private static void AddMemoryLocked(KnownState k, MemoryEntry entry, DateTime day)
         {
+            k.MemoryObserved = true;
             if (k.Values.Memory == null || k.Values.Memory.Count == 0)
             {
                 k.Values.Memory = new List<MemoryEntry> { entry };

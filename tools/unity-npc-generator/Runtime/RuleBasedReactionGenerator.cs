@@ -127,12 +127,18 @@ namespace Jamkkaebi.Npc
         /// <summary>GenerateAsync 와 같다. 기다릴 것이 없어서 바로 돌려준다.</summary>
         public ReactionResult Generate(ReactionRequest request, CancellationToken ct)
         {
-            Func<string, int> limitOf = MaxLineLength;
-            return Generate(request, ct, limitOf != null && request != null ? limitOf(request.Input) : int.MaxValue);
+            return GenerateWithin(request, ct, null);
         }
 
         /// <summary>Generate 와 같되, 칸을 채운 대사의 길이 한도(여유 포함)를 maxLineLength 로 쓴다 (MaxLineLength 대신 — 요청 관리자가 제 한도를 넘긴다).</summary>
         public ReactionResult Generate(ReactionRequest request, CancellationToken ct, int maxLineLength)
+        {
+            return GenerateWithin(request, ct, maxLineLength);
+        }
+
+        // maxLineLength 가 null 이면 MaxLineLength(넣어 둔 한도 함수)를 쓴다. 그 함수는 요청 확인(없음·취소·후보 없음) 뒤 예외 경계 안에서, 길이를 볼 때(이름 짓기)만 읽는다 —
+        // 함수가 던져도 실패 결과(Error)로 돌려주고, 이미 취소된 요청은 함수를 부르지 않고 Cancelled 다 (CodeRabbit 리뷰)
+        private ReactionResult GenerateWithin(ReactionRequest request, CancellationToken ct, int? maxLineLength)
         {
             if (request == null)
             {
@@ -211,7 +217,7 @@ namespace Jamkkaebi.Npc
             return null;
         }
 
-        private string ComposeLine(ReactionRequest request, SpiritLines spirit, string actionId, int maxLineLength)
+        private string ComposeLine(ReactionRequest request, SpiritLines spirit, string actionId, int? maxLineLength)
         {
             if (actionId == NpcActions.TellStory)
             {
@@ -249,8 +255,10 @@ namespace Jamkkaebi.Npc
         /// 받은 이름에 바로 반응하고("야호, 보리라니 진짜 멋지다!"), 부를 수 없는 이름이면 칸을 채우지 못해 이름 없는 대사를 쓴다.
         /// 미리 만든 대사가 없거나 모델이 실패했을 때 나가는 대사라, 이름을 받은 순간에 그 이름을 말해야 한다.
         /// </summary>
-        private string NameLine(ReactionRequest request, SpiritLines spirit, int maxLineLength)
+        private string NameLine(ReactionRequest request, SpiritLines spirit, int? maxLineLength)
         {
+            Func<string, int> limitOf = MaxLineLength;
+            int limit = maxLineLength ?? (limitOf != null ? limitOf(request.Input) : int.MaxValue);
             string change = request.FindFact(NpcFactKeys.NameChange);
             if (Array.IndexOf(NpcNaming.Changes, change) < 0)
             {
@@ -278,7 +286,7 @@ namespace Jamkkaebi.Npc
                     continue;
                 }
                 seen.Add(pool.Value);
-                List<string> usable = NameLinesWithin(pool.Value, actual, maxLineLength);
+                List<string> usable = NameLinesWithin(pool.Value, actual, limit);
                 if (usable.Count > 0)
                 {
                     return Pick(request.RelicId + ":" + NpcActions.LikeName + ":" + pool.Key, usable, request.RecentLines);
