@@ -11948,6 +11948,76 @@ public static class Program
             string task = NpcNaming.Task(renamed);
             Check(task.Contains("밤하늘") && task.Contains("까만 옻칠") && !task.Contains("그 이름"), "바꿈·닮음 할 일에 받은 이름과 닮은 것: " + task);
         }
+        renamed.Variation = 0;
+
+        // ---- 2차 리뷰 (CodeRabbit): 한 문장의 두 규칙 — 끝 부호 앞 글자 SentenceMaxChars 이하, 세는 글자 OneSentenceMinCore 이상 — 을 경계 양쪽에서 ----
+        string body30 = "밤하늘이라니, 내 까만 옻칠이랑 정말 너무나 꼭 닮았어";
+        string body31 = body30.Replace("닮았어", "닮았어요");
+        Check(body30.Length == PromptAssembler.SentenceMaxChars && body31.Length == PromptAssembler.SentenceMaxChars + 1, "견본: 끝 부호 앞 30자·31자");
+        string coreFour = "밤하늘 좋!";
+        string coreFive = "밤하늘, 좋아!";
+        Check(NpcLineChecks.Core(coreFour).Length == PromptAssembler.OneSentenceMinCore - 1 && NpcLineChecks.Core(coreFive).Length == PromptAssembler.OneSentenceMinCore,
+                "견본: 세는 글자 4개·5개");
+        foreach (ReactionRequest echo in new[] { night, renamed })
+        {
+            var grammar = new MiniGbnf(assembler.Build(echo).Grammar);
+            Func<string, bool> fits = line => grammar.Matches("line", "\"" + line + "\"");
+            string kind = echo.FindFact(NpcFactKeys.NameChange);
+            Check(fits(body30 + "!") && fits(body30 + "!!!") && fits("…" + body30 + "?") && !fits(body31 + "!"),
+                    kind + ": 끝 부호 앞 30자는 받고(끝 부호 1~3개는 따로) 31자는 받지 않음");
+            Check(!fits("밤하늘!") && !fits("밤하늘~") && !fits(coreFour) && fits(coreFive) && fits("좋아, 밤하늘!") && fits("어머, 밤하늘!"),
+                    kind + ": 받은 이름만으로 끝내지 못함 — 이름까지 세어 " + PromptAssembler.OneSentenceMinCore + "글자부터 받음");
+        }
+        // 다른 한 문장 문법과 같은 하한: 닮지 않은 이름 문법도 세는 글자 4개는 받지 않는다 (두 문법이 어긋나지 않게)
+        Check(!plainGrammar.Matches("line", "\"" + coreFour + "\"") && plainGrammar.Matches("line", "\"" + coreFive + "\""),
+                "닮지 않은 이름 문법과 하한이 같음");
+
+        // ---- 2차 리뷰: 조사는 이름 칸을 채울 때와 같은 규칙 (숫자는 읽는 소리) — 할 일과 보관한 대사가 같은 이름에 다른 조사를 쓰지 않게 ----
+        string[][] pairs = { new[] { "이", "가" }, new[] { "이라는", "라는" }, new[] { "과", "와" }, new[] { "을", "를" }, new[] { "으로", "로" } };
+        foreach (string word in new[] { "날개1", "별3", "꽃7", "날개", "하늘", "달", "밤하늘", "Sky", "구름2" })
+        {
+            foreach (string[] pair in pairs)
+            {
+                string slotted = NpcLineSlots.Fill("{이름}{조사:" + pair[0] + "}", new SlotValues { SpiritName = word });
+                Check(slotted == word + NpcLineSlots.Particle(word, pair[0], pair[1]),
+                        "조사 규칙이 하나: '" + word + "' + " + pair[0] + "/" + pair[1] + " — 이름 칸 " + slotted + ", 할 일 " + word + NpcLineSlots.Particle(word, pair[0], pair[1]));
+            }
+        }
+        Check(NpcLineSlots.Particle("날개1", "이", "가") == "이" && NpcLineSlots.Particle("날개", "이", "가") == "가" && NpcLineSlots.Particle("달", "으로", "로") == "로"
+                && NpcLineSlots.Particle("날개1", "으로", "로") == "로" && NpcLineSlots.Particle("별3", "이라는", "라는") == "이라는",
+                "숫자는 읽는 소리(1 일·3 삼), ㄹ 뒤 '로'");
+        // 할 일(NpcNaming.Task)이 실제로 그 규칙을 쓰는지 — 숫자로 끝나는 닮은 이름으로
+        ReactionRequest digit = builder.Build(Naming(6, "밤하늘1", "밤바다")).Request;
+        if (Check(NpcNaming.EchoThingOf(digit) != null, "견본: '밤하늘1'도 닮은 이름"))
+        {
+            for (int v = 0; v < 10; v++)
+            {
+                digit.Variation = v;
+                string task = NpcNaming.Task(digit);
+                Check(!task.Contains("밤하늘1가") && !task.Contains("밤하늘1라는") && (task.Contains("밤하늘1이") || !task.Contains("밤하늘1")),
+                        "숫자로 끝나는 이름의 할 일 조사가 이름 칸과 같음 (밤하늘1이·밤하늘1이라는): " + task);
+            }
+        }
+
+        // ---- 2차 리뷰: 검사용 판정기가 읽지 못하는 문법이면 멈추지 않고 실패한다 ----
+        Func<string, string> parseError = text =>
+        {
+            try
+            {
+                new MiniGbnf(text);
+                return null;
+            }
+            catch (FormatException e)
+            {
+                return e.Message;
+            }
+        };
+        string repeat = parseError("line ::= b{1,2}\nb ::= [a]\n");
+        string missing = parseError("line ::= b c\nb ::= [a]\n");
+        string unclosed = parseError("line ::= (b\nb ::= [a]\n");
+        Check(repeat != null && repeat.Contains("line") && missing != null && missing.Contains("c") && unclosed != null,
+                "읽지 못하는 꼴({m,n})·없는 규칙·닫히지 않은 괄호는 규칙 이름과 함께 실패: " + repeat + " / " + missing + " / " + unclosed);
+        Check(parseError("line ::= \"\\\"\" b+ (c | b)? \"\\\"\"\nb ::= [^\"]\nc ::= [.]\n") == null, "읽을 수 있는 꼴은 그대로 읽음");
     }
 
     // 검사용 작은 GBNF 판정기: 문자열 리터럴·글자 묶음([..], [^..])·규칙 이름·괄호·| ·? * + 만 읽는다 (PromptAssembler.Grammar 가 쓰는 만큼).
@@ -11966,6 +12036,7 @@ public static class Program
         private readonly Dictionary<string, HashSet<int>> memo = new Dictionary<string, HashSet<int>>();
         private string text;
         private string src;
+        private string rule;
         private int at;
 
         public MiniGbnf(string grammar)
@@ -11977,9 +12048,56 @@ public static class Program
                     continue;
                 }
                 int sep = raw.IndexOf("::=", StringComparison.Ordinal);
+                if (sep < 0)
+                {
+                    throw new FormatException("GBNF 규칙이 아님: " + raw);
+                }
+                rule = raw.Substring(0, sep).Trim();
                 src = raw.Substring(sep + 3);
                 at = 0;
-                rules[raw.Substring(0, sep).Trim()] = ParseAlt();
+                Node body = ParseAlt();
+                Skip();
+                if (at < src.Length)
+                {
+                    throw Unsupported("남은 글");   // 닫히지 않은 ')' 등 — 읽다 만 채로 두지 않는다
+                }
+                rules[rule] = body;
+            }
+            // 없는 규칙을 가리키면 판정할 때가 아니라 읽을 때 알린다
+            foreach (KeyValuePair<string, Node> pair in rules)
+            {
+                CheckRefs(pair.Key, pair.Value);
+            }
+        }
+
+        // 이 판정기가 읽지 못하는 꼴({m,n} 반복 등)이면 멈추거나 빈 규칙을 만들지 않고 규칙 이름·자리와 함께 실패한다 (CodeRabbit 리뷰: 빈 이름을 끝없이 더해 Verify 가 멈췄다)
+        private FormatException Unsupported(string what)
+        {
+            return new FormatException("검사용 GBNF 판정기가 읽지 못함 (" + what + "): 규칙 " + rule + ", " + at + "번째 글자 '"
+                    + (at < src.Length ? src.Substring(at, Math.Min(10, src.Length - at)) : "") + "'");
+        }
+
+        private void CheckRefs(string owner, Node node)
+        {
+            var reference = node as Ref;
+            if (reference != null && !rules.ContainsKey(reference.Name))
+            {
+                throw new FormatException("검사용 GBNF 판정기: 규칙 " + owner + " 이 없는 규칙 " + reference.Name + " 을 가리킴");
+            }
+            var seq = node as Seq;
+            if (seq != null)
+            {
+                seq.Items.ForEach(item => CheckRefs(owner, item));
+            }
+            var alt = node as Alt;
+            if (alt != null)
+            {
+                alt.Options.ForEach(option => CheckRefs(owner, option));
+            }
+            var rep = node as Rep;
+            if (rep != null)
+            {
+                CheckRefs(owner, rep.Inner);
             }
         }
 
@@ -12066,7 +12184,11 @@ public static class Program
                     at++;
                     atom = ParseAlt();
                     Skip();
-                    at++; // ')'
+                    if (at >= src.Length || src[at] != ')')
+                    {
+                        throw Unsupported("닫는 괄호 없음");
+                    }
+                    at++;
                 }
                 else
                 {
@@ -12074,6 +12196,10 @@ public static class Program
                     while (at < src.Length && (char.IsLetterOrDigit(src[at]) || src[at] == '-' || src[at] == '_'))
                     {
                         at++;
+                    }
+                    if (at == start)
+                    {
+                        throw Unsupported("모르는 글자");
                     }
                     atom = new Ref { Name = src.Substring(start, at - start) };
                 }

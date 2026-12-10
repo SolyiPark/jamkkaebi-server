@@ -43,8 +43,13 @@ namespace Jamkkaebi.Npc
         public string Grammar { get; set; }
 
         /// <summary>
-        /// 이 프롬프트의 출력 토큰 한도. 0 이면 백엔드의 기본값(MaxTokens 40)을 쓴다. 문장 문법(GBNF)으로 두 문장까지 쓰는 대사(관리 감사·지난 대화)와
-        /// 이름 짓기 반응만 올린다(PromptAssembler.TwoSentenceMaxTokens · NamingMaxTokens) — LLMUnity 백엔드는 GBNF 를 쓸 때만 따르고(2026-11-26), LM Studio 백엔드는 늘 따른다(2026-12-10).
+        /// 이 프롬프트가 바라는 출력 토큰 한도. 0 이면 바라는 것이 없다. 실제로 보내는 한도는 백엔드가 아래 식으로 정한다 — 토큰 한도의 식은 여기 하나에 적는다.
+        /// <list type="bullet">
+        /// <item>이 값: 이름 짓기 반응은 늘 PromptAssembler.NamingMaxTokens(80). 두 문장 대사(관리 감사·지난 대화)는 PromptOptions.SentenceGrammar 를 켰을 때만
+        /// TwoSentenceMaxTokens(80) — 두 문장 문법이 문장 끝에서 생성을 끝내야 올릴 까닭이 있다. 그 밖은 0.</item>
+        /// <item>LM Studio: max(LmStudioOptions.MaxTokens, 이 값) — 늘 따른다(2026-12-10). 설정값이 더 크면(예: 120) 이름 짓기도 120 이다.</item>
+        /// <item>LLMUnity: GBNF 면 max(LlmUnityOptions.MaxTokens, 이 값), JSON 스키마·제약 없음이면 LlmUnityOptions.MaxTokens (길이를 막지 못한다, 2026-11-26).</item>
+        /// </list>
         /// </summary>
         public int MaxTokens { get; set; }
 
@@ -86,7 +91,7 @@ namespace Jamkkaebi.Npc
         public bool DescribeFormat { get; set; }
 
         /// <summary>
-        /// GBNF 의 대사 규칙을 "문장 단위"로 둘지 (기본 true). 문장마다 30자 안에 끝나는 부호(. ! ? ~ …)가 반드시 오고, 지난 대화 꺼내기·관리 감사는 문장이 둘까지,
+        /// GBNF 의 대사 규칙을 "문장 단위"로 둘지 (기본 true). 문장마다 끝 부호 앞 30자(SentenceMaxChars) 안에 끝나는 부호(. ! ? ~ …)가 반드시 오고, 지난 대화 꺼내기·관리 감사는 문장이 둘까지,
         /// 그 밖의 대사는 한 문장(끝 부호 전에 부호·띄어쓰기를 뺀 글자 OneSentenceMinCore 개 이상)이다 — 대사가 문장 중간에서 끊기지 않고(토큰 한도로 자르는 대신
         /// 문법이 끝맺게 한다), 출력 검사가 버릴 둘째 문장을 만들지 않아 쓰는 토큰도 준다 (2026-11-25). false 면 예전처럼 따옴표 안을 길이 제한 없이 쓴다
         /// (llama.cpp 가 이 문법을 못 읽는 기기에서 되돌리는 용도). LM Studio(PC 시험)는 JSON 스키마를 써서 이 문법이 닿지 않는다.
@@ -1305,7 +1310,12 @@ namespace Jamkkaebi.Npc
         /// <summary>
         /// 행동마다 그 행동의 대상만 허용하는 GBNF. 대사(line)는 따옴표·역슬래시·줄바꿈을 빼고 받는다.
         /// </summary>
-        /// <summary>문장 하나의 최대 글자 수 (끝 부호 앞). 이를 넘기 전에 문법이 끝 부호를 내게 한다. 프롬프트의 "20자 이내"보다 넉넉하다.</summary>
+        /// <summary>
+        /// 문장 하나에서 <b>끝 부호 앞</b> 글자 수의 기준 (띄어쓰기·쉼표 포함). 끝 부호(. ! ? ~ … 。) 1~3개는 이 수에 넣지 않는다 — "밤하늘이라니, 내 까만 옻칠이랑 꼭 닮았어"(30자)
+        /// 뒤의 "!"는 따로다. 이를 넘기 전에 문법이 끝 부호를 내게 한다. 프롬프트의 "20자 이내"보다 넉넉하다.
+        /// <para>생성 길이를 줄이는 기준이지 띄울 길이의 상한은 아니다 — 띄울 길이는 출력 검사가 지킨다(NpcOutputValidator 의 길이 제한). 받은 이름을 반드시 쓰는 문법(MustSayRules)은
+        /// 끝 부호 앞 글자를 정확히 이 수까지 받는다. 첫 낱말·글자 수 하한을 펼치는 다른 한 문장 문법은 그 사이의 쉼표·띄어쓰기(s)를 이 수 밖에서 몇 글자 더 받는다.</para>
+        /// </summary>
         public const int SentenceMaxChars = 30;
 
         /// <summary>
@@ -1347,6 +1357,92 @@ namespace Jamkkaebi.Npc
         {
             return candidates != null && candidates.Any(c => c != null
                     && (c.ActionId == NpcActions.RecallTalk || c.ActionId == NpcActions.ThankCalm || c.ActionId == NpcActions.ThankJoyful));
+        }
+
+        // 받은 이름을 반드시 쓰는 한 문장 (MustSayName)의 규칙. 한 문장의 두 규칙을 다른 한 문장 문법과 똑같이 지킨다 (2026-12-10 CodeRabbit 리뷰 — 처음 짠 것은
+        // 이름만 강제하고 글자 수 하한을 빠뜨려 "밤하늘!"로 끝낼 수 있었다):
+        //   ① 끝 부호 앞의 글자(띄어쓰기·쉼표 포함, 끝 부호는 빼고)가 SentenceMaxChars 이하 — 다른 한 문장 문법의 SentenceChain 과 같은 셈이다
+        //   ② 출력 검사가 세는 글자(NpcLineChecks.Core — 부호·띄어쓰기를 뺀 것)가 OneSentenceMinCore 이상. 이름의 글자도 센다
+        // 상태 (k = 이름 말고 더 쓸 수 있는 글자, m = 더 채워야 하는 세는 글자):
+        //   np{k}m{m} (이름 전) ::= 이름 (이름 뒤 상태 k, m - 이름의 세는 글자) | k np{k-1}m{m-1} | sp np{k-1}m{m}
+        //   na{k}m{m} (이름 뒤, m > 0) ::= k na{k-1}m{m-1} | sp na{k-1}m{m}  ·  m = 0 이면 nc{k}? (아무 글자 0~k 개)
+        // 채울 수 없는 상태(남은 글자 < 채울 글자)는 만들지 않는다. 이름을 쓰기 전에는 끝 부호가 오지 못한다
+        private static void MustSayRules(StringBuilder grammar, string sayLiteral, string mustSay)
+        {
+            int room = Math.Max(0, SentenceMaxChars - mustSay.Length);
+            int nameCore = NpcLineChecks.Core(mustSay).Length;
+            var rules = new StringBuilder();
+            var made = new HashSet<string>();
+            Func<int, int, string> after = null;
+            Func<int, int, string> before = null;
+            after = (k, m) =>
+            {
+                if (m <= 0)
+                {
+                    return k > 0 ? "nc" + k + "?" : "";
+                }
+                if (k < m)
+                {
+                    return null;
+                }
+                string name = "na" + k + "m" + m;
+                if (made.Add(name))
+                {
+                    var options = new List<string> { "k " + after(k - 1, m - 1) };
+                    string sep = after(k - 1, m);
+                    if (sep != null)
+                    {
+                        options.Add("sp " + sep);
+                    }
+                    rules.Append(name).Append(" ::= ").Append(string.Join(" | ", options.Select(o => o.Trim()).ToArray())).Append("\n");
+                }
+                return name;
+            };
+            var known = new Dictionary<string, string>();   // 이름 전 상태마다 규칙 이름 (채울 수 없으면 null) — 같은 상태를 다시 풀지 않는다
+            before = (k, m) =>
+            {
+                string name = "np" + k + "m" + m;
+                string cached;
+                if (known.TryGetValue(name, out cached))
+                {
+                    return cached;
+                }
+                var options = new List<string>();
+                string tail = after(k, Math.Max(0, m - nameCore));
+                if (tail != null)
+                {
+                    options.Add((sayLiteral + " " + tail).Trim());
+                }
+                if (k > 0)
+                {
+                    string core = before(k - 1, Math.Max(0, m - 1));
+                    if (core != null)
+                    {
+                        options.Add("k " + core);
+                    }
+                    string sep = before(k - 1, m);
+                    if (sep != null)
+                    {
+                        options.Add("sp " + sep);
+                    }
+                }
+                if (options.Count == 0)
+                {
+                    known[name] = null;
+                    return null;
+                }
+                known[name] = name;
+                rules.Append(name).Append(" ::= ").Append(string.Join(" | ", options.ToArray())).Append("\n");
+                return name;
+            };
+            string start = before(room, OneSentenceMinCore);
+            grammar.Append("one ::= \"…\"? ").Append(start ?? sayLiteral).Append(" term term? term?\n");
+            grammar.Append(rules);
+            for (int k = 1; k <= room; k++)
+            {
+                grammar.Append("nc").Append(k).Append(" ::= b").Append(k > 1 ? " nc" + (k - 1) + "?" : "").Append("\n");
+            }
+            grammar.Append("sp ::= [ \\t,·'‘’“”]\n");   // 세지 않는 글자 (b 가운데 k 가 아닌 것 — NpcLineChecks.Core 가 빼는 띄어쓰기·쉼표·따옴표)
         }
 
         // 문장 규칙: 글자(끝 부호 아닌 것)를 1~length 개 쓴다. GBNF 의 반복 범위({m,n})를 못 읽는 런타임에서도 돌게
@@ -1447,16 +1543,7 @@ namespace Jamkkaebi.Npc
                 grammar.Append("line ::= \"\\\"\" one \"\\\"\"\n");
                 if (sayLiteral != null)
                 {
-                    // 받은 이름을 반드시 쓰는 한 문장 (MustSayName): 이름 앞 글자 i 개 + 이름 + 이름 뒤 글자 (room - i) 개까지 — 문장 길이는 SentenceMaxChars 안이고 이름은 어디에나 온다.
-                    // np{k} ::= 이름 nc{k}? | b np{k-1} (이름 뒤에 쓸 수 있는 글자가 k 개 남음), nc{k} ::= b nc{k-1}? (글자 1~k 개). 이름을 쓰기 전에는 끝 부호가 오지 못한다
-                    int room = Math.Max(1, SentenceMaxChars - mustSay.Length);
-                    grammar.Append("one ::= \"…\"? np").Append(room).Append(" term term? term?\n");
-                    grammar.Append("np0 ::= ").Append(sayLiteral).Append("\n");
-                    for (int k = 1; k <= room; k++)
-                    {
-                        grammar.Append("np").Append(k).Append(" ::= ").Append(sayLiteral).Append(" nc").Append(k).Append("? | b np").Append(k - 1).Append("\n");
-                        grammar.Append("nc").Append(k).Append(" ::= b").Append(k > 1 ? " nc" + (k - 1) + "?" : "").Append("\n");
-                    }
+                    MustSayRules(grammar, sayLiteral, mustSay);
                 }
                 else if (leadLiteral != null)
                 {

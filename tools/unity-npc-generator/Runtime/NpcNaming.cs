@@ -763,7 +763,7 @@ namespace Jamkkaebi.Npc
             {
                 // '주인의 이름'으로 적으면 프롬프트가 호칭으로 바꿔 "발굴자의 이름이 담겨 있다"가 된다 — 친밀하지 않은 상대는 '발굴자'로 부르지만 그것이 그 사람의 이름은 아니다
                 case HookOwner: return "그 이름에는 지어 준 사람의 이름이 담겨 있다.";
-                case HookEcho: return thing == null ? null : "그 이름은 너의 " + thing + (HasBatchim(thing) ? "과" : "와") + " 닮았다.";
+                case HookEcho: return thing == null ? null : "그 이름은 너의 " + thing + Josa(thing, "과", "와") + " 닮았다.";
                 default: return null;   // 짧음·긺·되풀이는 상황 문장에 싣지 않는다 (Situation)
             }
         }
@@ -785,9 +785,10 @@ namespace Jamkkaebi.Npc
             return thing == null || (!string.IsNullOrEmpty(line) && MissingThingIn(Masked(line, SpokenName(request), thing), request) == null);
         }
 
+        // 조사는 이름 칸을 채울 때와 같은 규칙으로 고른다 (NpcLineSlots.Particle — 숫자는 읽는 소리, ㄹ 뒤 '로'). 따로 두면 할 일과 보관한 대사의 조사가 어긋났다
         private static string Josa(string word, string withFinal, string withoutFinal)
         {
-            return HasBatchim(word) ? withFinal : withoutFinal;
+            return NpcLineSlots.Particle(word, withFinal, withoutFinal);
         }
 
         /// <summary>

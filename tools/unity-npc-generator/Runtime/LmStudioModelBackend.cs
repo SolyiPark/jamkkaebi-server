@@ -57,7 +57,7 @@ namespace Jamkkaebi.Npc
 
         /// <summary>
         /// 한 번에 생성할 최대 토큰의 기본값. 넘치면 대사 중간에서 끊기고, 출력 검사기가 끝난 문장까지만 쓴다.
-        /// 프롬프트가 더 큰 한도(NpcPrompt.MaxTokens — 두 문장 대사·이름 짓기 반응 80)를 주면 그것을 쓴다 (MaxTokensFor, 2026-12-10).
+        /// 실제로 보내는 한도는 max(이 값, NpcPrompt.MaxTokens) — 식과 프롬프트 한도가 정해지는 조건은 NpcPrompt.MaxTokens 에 적었다 (MaxTokensFor, 2026-12-10).
         /// </summary>
         public int MaxTokens { get; set; }
 
