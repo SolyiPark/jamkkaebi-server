@@ -664,7 +664,7 @@ namespace Jamkkaebi.Npc
         /// </list>
         /// 그래서 감정 움직씨를 적지 않고 '… 마음을 한 문장으로 말한다'로 쓴다 (2026-11-30 Kanana 시험 둘째·셋째 판).
         /// <para>할 일은 요청 번호(Variation)와 도깨비로 돌린다 — 하나만 두자 22건 중 13건이 그 문장을 옮긴 "… 마음에 들어(서 기뻐)"였다 (넷째 판).
-        /// 꼴마다 옮겨도 말이 되게 쓴다: "그 이름을 받아 설레는 마음" → "그 이름을 받아 설레", "그 이름으로 불리고 싶은 마음" → "그 이름으로 불리고 싶어".
+        /// 꼴마다 옮겨도 말이 되게 쓴다: "그 이름을 받아 설레는 마음" → "그 이름을 받아 설레", "그 이름을 자랑하고 싶은 마음" → "그 이름을 자랑하고 싶어".
         /// 곁들일 거리·첫 낱말을 돌리는 것과 같은 까닭이다(PromptAssembler.Starter). 미리 만든 대사의 열쇠에는 할 일이 없어, 한 열쇠에 여러 꼴의 대사가 모인다.</para>
         /// </summary>
         public static string Task(ReactionRequest request)
@@ -679,8 +679,11 @@ namespace Jamkkaebi.Npc
             {
                 // 닮은 이름 (2026-12-09 세 번째): 보통 할 일("그 이름으로 불리고 싶은 마음")을 주면 상황 문장의 닮은 것을 두고 "사또라 불리고 싶어"처럼
                 // 이름에만 반응했다 (E 장면 17건 중 15건). 닮은 것과 이름을 잇는 할 일을 준다 — "내 분홍빛 몸을 보니 복숭아가 생각났어?"
+                // 2026-12-10: 할 일에 받은 이름도 닮은 것처럼 실제 글자로 넣는다 (EchoTasks 의 {4}~{6})
                 int at = ((request.Variation + request.RelicId) % EchoTasks.Length + EchoTasks.Length) % EchoTasks.Length;
-                return string.Format(EchoTasks[at], thing, Josa(thing, "을", "를"), Josa(thing, "이", "가"), Josa(thing, "과", "와"));
+                string name = SpokenName(request);
+                return string.Format(EchoTasks[at], thing, Josa(thing, "을", "를"), Josa(thing, "이", "가"), Josa(thing, "과", "와"),
+                        name, Josa(name, "이", "가"), Josa(name, "이라는", "라는"));
             }
             string[] tasks = change == Restore ? RestoreTasks
                     : SpokenName(request) == null ? UnnamedTasks
@@ -696,14 +699,15 @@ namespace Jamkkaebi.Npc
         //    (출력 검사가 받은 이름이 없는 대사를 거른다 — MissingNameIn)
         // ③ 처음 지어 줌과 바꿈을 가른다 — "처음으로 내 이름이 생겨"는 바꿈에 맞지 않는다
         // 옮겨 써도 말이 되게 쓴다: "이제 그 이름이 내 이름이 되어 뿌듯한 마음" → "이제 몽실이가 내 이름이 되어 뿌듯해", "그 이름의 소리가 좋아 즐거운 마음" → "몽실이, 소리가 좋아 즐거워".
-        // '불리고 싶은'은 앞으로 그 이름으로 불러 달라는 말로 이어진다 — 다시 찾아와 부를 거리가 된다 ('불러 줘서'처럼 이미 부른 일이 아니다)
+        // '그 이름으로 불리고 싶은 마음'은 뺐다 (2026-12-10) — 모델이 "누리봄이라고 불러줘서 고마워"처럼 이미 부른 일로 이어 써서 금칙어((이)라고 불러줘서)·
+        // CalledBefore 에 걸렸다(PC 시험 처음·보통 이름 1/8). '부르다' 갈래 낱말(불리·불러·부르)은 할 일에 쓰지 않고, 이름을 자랑하고 싶은 마음으로 바꿨다
         private static readonly string[] FirstTasks =
         {
             "이제 그 이름이 내 이름이 되어 뿌듯한 마음을 한 문장으로 말한다",
             "처음으로 내 이름이 생겨 설레는 마음을 한 문장으로 말한다",
             "그 이름이 나와 잘 어울려 신나는 마음을 한 문장으로 말한다",
             "그 이름의 소리가 좋아 즐거운 마음을 한 문장으로 말한다",
-            "그 이름으로 불리고 싶은 마음을 한 문장으로 말한다",
+            "그 이름을 자랑하고 싶은 마음을 한 문장으로 말한다",
             "그 이름을 오래 아끼고 싶은 마음을 한 문장으로 말한다"
         };
 
@@ -713,7 +717,7 @@ namespace Jamkkaebi.Npc
             "새로 받은 그 이름이 나와 잘 어울려 신나는 마음을 한 문장으로 말한다",
             "그 이름의 소리가 좋아 즐거운 마음을 한 문장으로 말한다",
             "새 이름이 그 이름이라 뿌듯한 마음을 한 문장으로 말한다",
-            "그 이름으로 불리고 싶은 마음을 한 문장으로 말한다",
+            "그 이름을 자랑하고 싶은 마음을 한 문장으로 말한다",
             "그 이름을 오래 아끼고 싶은 마음을 한 문장으로 말한다"
         };
 
@@ -721,13 +725,16 @@ namespace Jamkkaebi.Npc
         // 다른 할 일처럼 '…마음을 한 문장으로 말한다' 꼴이다 — 옮겨 써도 말이 된다 ("내 분홍빛 몸을 보고 복숭아를 떠올렸어?")
         // {1}·{2}·{3} 은 닮은 것 뒤의 을/를·이/가·과/와. 미리 만든 대사는 닮은 것 칸으로 보관하므로 '보고·보니·떠올·생각·마음에·닮·어울' 가까이로 잇는 말만 준다
         // (NpcLineSlots.ThingResembles — "내 쿠키가 맛있었구나"는 다른 것을 닮은 이름에 채우면 어긋난다)
+        // {4} 는 받은 이름, {5}·{6} 은 그 뒤의 이/가·(이)라는 (2026-12-10). 예전에는 닮은 것만 실제 글자로 넣고 이름은 '그 이름'으로 가리켜, 할 일을 옮긴 대사가
+        // "그 이름이 내 구름 무늬랑 꼭 닮아 뿌듯해"처럼 닮은 것만 말하고 받은 이름을 빼 MissingNameIn 에 걸렸다(PC 시험 바꿈·닮음 0/8). 둘 다 실제 글자로 넣어 옮기기만 해도 둘 다 들어간다.
+        // 미리 만든 견본은 견본 이름으로 만들고 이름 칸으로 보관한다 — 할 일은 열쇠에 없다
         private static readonly string[] EchoTasks =
         {
-            "내 {0}{1} 보고 그 이름을 떠올렸는지 궁금한 마음을 한 문장으로 말한다",
-            "그 이름이 내 {0}{3} 꼭 닮아 뿌듯한 마음을 한 문장으로 말한다",
-            "그 이름을 들으니 내 {0}{2} 생각나 기쁜 마음을 한 문장으로 말한다",
-            "내 {0}{2} 마음에 들어 그 이름을 지어 준 것 같아 뿌듯한 마음을 한 문장으로 말한다",   // '반가운'은 인사로 이어진다 (GreetingIn)
-            "그 이름이 내 {0}{3} 잘 어울려 신나는 마음을 한 문장으로 말한다"
+            "내 {0}{1} 보고 {4}{6} 이름을 떠올렸는지 궁금한 마음을 한 문장으로 말한다",
+            "{4}{5} 내 {0}{3} 꼭 닮아 뿌듯한 마음을 한 문장으로 말한다",
+            "{4}{6} 이름을 들으니 내 {0}{2} 생각나 기쁜 마음을 한 문장으로 말한다",
+            "내 {0}{2} 마음에 들어 {4}{6} 이름을 지어 준 것 같아 뿌듯한 마음을 한 문장으로 말한다",   // '반가운'은 인사로 이어진다 (GreetingIn)
+            "{4}{5} 내 {0}{3} 잘 어울려 신나는 마음을 한 문장으로 말한다"
         };
 
         // 원래 이름으로 되돌림: 반가운 인사가 아니라 원래 이름도 좋다는 마음 ('다시'는 다시 만난 인사로 이어져 쓰지 않는다).
@@ -756,7 +763,7 @@ namespace Jamkkaebi.Npc
             {
                 // '주인의 이름'으로 적으면 프롬프트가 호칭으로 바꿔 "발굴자의 이름이 담겨 있다"가 된다 — 친밀하지 않은 상대는 '발굴자'로 부르지만 그것이 그 사람의 이름은 아니다
                 case HookOwner: return "그 이름에는 지어 준 사람의 이름이 담겨 있다.";
-                case HookEcho: return thing == null ? null : "그 이름은 너의 " + thing + (HasBatchim(thing) ? "과" : "와") + " 닮았다.";
+                case HookEcho: return thing == null ? null : "그 이름은 너의 " + thing + Josa(thing, "과", "와") + " 닮았다.";
                 default: return null;   // 짧음·긺·되풀이는 상황 문장에 싣지 않는다 (Situation)
             }
         }
@@ -778,9 +785,10 @@ namespace Jamkkaebi.Npc
             return thing == null || (!string.IsNullOrEmpty(line) && MissingThingIn(Masked(line, SpokenName(request), thing), request) == null);
         }
 
+        // 조사는 이름 칸을 채울 때와 같은 규칙으로 고른다 (NpcLineSlots.Particle — 숫자는 읽는 소리, ㄹ 뒤 '로'). 따로 두면 할 일과 보관한 대사의 조사가 어긋났다
         private static string Josa(string word, string withFinal, string withoutFinal)
         {
-            return HasBatchim(word) ? withFinal : withoutFinal;
+            return NpcLineSlots.Particle(word, withFinal, withoutFinal);
         }
 
         /// <summary>

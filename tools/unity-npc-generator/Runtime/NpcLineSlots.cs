@@ -563,6 +563,21 @@ namespace Jamkkaebi.Npc
             }
         }
 
+        /// <summary>
+        /// 낱말 뒤 조사의 꼴: 받침이 있으면 withFinal, 없으면 withoutFinal ('으로'는 받침 ㄹ 뒤에서 '로'). 받침은 이름 칸을 채울 때와 같은 규칙(FinalKind)으로 읽는다 —
+        /// 숫자는 읽는 소리로('날개1' → 일 → "날개1이"), 영문 등은 받침 없음. 패키지 안에서 조사를 붙이는 곳(할 일·상황 문장, NpcNaming)은 모두 이것을 쓴다 —
+        /// 예전에 NpcNaming 이 한글 받침만 보는 규칙을 따로 두어, 같은 이름에 프롬프트의 할 일은 "날개1가"·이름 칸은 "날개1이"로 어긋났다 (CodeRabbit 리뷰, 2026-12-10).
+        /// </summary>
+        internal static string Particle(string word, string withFinal, string withoutFinal)
+        {
+            string trimmed = word == null ? "" : word.Trim();
+            if (trimmed.Length == 0)
+            {
+                return withoutFinal;
+            }
+            return ParticleFor(new[] { withFinal, withoutFinal }, FinalKind(trimmed));
+        }
+
         private static string ParticleFor(string[] pair, int kind)
         {
             if (kind == 0)
