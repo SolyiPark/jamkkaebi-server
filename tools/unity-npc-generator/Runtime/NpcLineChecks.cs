@@ -386,11 +386,6 @@ namespace Jamkkaebi.Npc
             return c >= '가' && c <= '힣' && (c - 0xAC00) % 28 != 0;
         }
 
-        private static bool RieulBatchim(char c)
-        {
-            return c >= '가' && c <= '힣' && (c - 0xAC00) % 28 == 8;
-        }
-
         /// <summary>
         /// noun 바로 뒤에 붙은 말(tail: 띄어쓰기 없이 이어진 한글 — 조사·서술격 조사)을 noun 의 받침에 맞게 고친다. run.py 의 refit_particle 과 같다.
         /// 받침 있는 말('손님'·'~님')을 받침 없는 말('친구'·'발굴자')로 바꿔 넣으면서 붙어 있던 조사를 그대로 두어 "친구이라니"·"발굴자이라서"가 됐다 (2026-12-05).
@@ -403,8 +398,8 @@ namespace Jamkkaebi.Npc
             {
                 return tail;
             }
-            char last = noun[noun.Length - 1];
-            bool batchim = HasBatchim(last);
+            // 받침은 낱말 단위 공용 규칙으로 (NpcLineSlots.HasFinal — 숫자는 읽는 소리: '도윤7' 은 '칠'이라 받침 ㄹ)
+            bool batchim = NpcLineSlots.HasFinal(noun);
             if (tail.StartsWith("께서", StringComparison.Ordinal))
             {
                 return (batchim ? "이" : "가") + tail.Substring(2);
@@ -440,7 +435,7 @@ namespace Jamkkaebi.Npc
                 }
                 return tail;
             }
-            if (RieulBatchim(last) && tail.StartsWith("으로", StringComparison.Ordinal))
+            if (NpcLineSlots.HasRieulFinal(noun) && tail.StartsWith("으로", StringComparison.Ordinal))
             {
                 return "로" + tail.Substring(2);
             }
@@ -2216,9 +2211,7 @@ namespace Jamkkaebi.Npc
                 {
                     return callName;
                 }
-                char last = callName[callName.Length - 1];
-                bool batchim = last >= '가' && last <= '힣' && (last - 0xAC00) % 28 != 0;
-                return callName + (batchim ? "아" : "야");
+                return NpcLineSlots.Vocative(callName);
             });
         }
 
@@ -2275,8 +2268,7 @@ namespace Jamkkaebi.Npc
             {
                 return text;
             }
-            char last = callName[callName.Length - 1];
-            bool batchim = last >= '가' && last <= '힣' && (last - 0xAC00) % 28 != 0;
+            bool batchim = NpcLineSlots.HasFinal(callName); // 낱말 단위 공용 받침 규칙 (숫자는 읽는 소리)
             return OwnerWord.Replace(text, m =>
             {
                 string particle = m.Groups[1].Value;
@@ -2327,8 +2319,7 @@ namespace Jamkkaebi.Npc
             {
                 return line;
             }
-            char last = callName[callName.Length - 1];
-            bool batchim = last >= '가' && last <= '힣' && (last - 0xAC00) % 28 != 0;
+            bool batchim = NpcLineSlots.HasFinal(callName); // 낱말 단위 공용 받침 규칙 (숫자는 읽는 소리)
             string escaped = Regex.Escape(callName);
             line = Regex.Replace(line, escaped + "(?:님)?께서", callName + (batchim ? "이" : "가"), RegexOptions.CultureInvariant);
             return Regex.Replace(line, escaped + "(?:님)?께(?![가-힣])", callName + "한테", RegexOptions.CultureInvariant);
@@ -2403,8 +2394,7 @@ namespace Jamkkaebi.Npc
             {
                 return line;
             }
-            char last = callName[callName.Length - 1];
-            bool batchim = last >= '가' && last <= '힣' && (last - 0xAC00) % 28 != 0;
+            bool batchim = NpcLineSlots.HasFinal(callName); // 낱말 단위 공용 받침 규칙 (숫자는 읽는 소리)
             bool dropped = false;
             string result = PlayerPronoun.Replace(line, m =>
             {
@@ -3291,8 +3281,7 @@ namespace Jamkkaebi.Npc
             {
                 return line;
             }
-            char last = callName[callName.Length - 1];
-            if (!(last >= '가' && last <= '힣' && (last - 0xAC00) % 28 != 0))
+            if (!NpcLineSlots.HasFinal(callName))
             {
                 return line;
             }
@@ -3368,16 +3357,15 @@ namespace Jamkkaebi.Npc
             var iNouns = known.FindAll(n => n[n.Length - 1] == '이');
             foreach (string noun in known)
             {
-                char last = noun[noun.Length - 1];
                 foreach (Match m in Cached("(?<![가-힣])" + Regex.Escape(noun) + "([가-힣]+)").Matches(line))
                 {
                     string tail = m.Groups[1].Value;
                     bool wrong;
-                    if (!HasBatchim(last))
+                    if (!NpcLineSlots.HasFinal(noun))
                     {
                         wrong = VowelWrongTail.IsMatch(tail);
                     }
-                    else if (RieulBatchim(last))
+                    else if (NpcLineSlots.HasRieulFinal(noun))
                     {
                         wrong = tail.StartsWith("으로", StringComparison.Ordinal) || (tail != "로" && ConsonantWrongTail.IsMatch(tail));
                     }

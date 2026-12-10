@@ -546,9 +546,19 @@ namespace Jamkkaebi.Npc
             return false;
         }
 
-        // 이름 끝 글자의 받침: 0 = 없음, 1 = 있음, 2 = ㄹ. 숫자는 읽는 소리로(1 일·3 삼·6 육·7 칠·8 팔·0 영), 영문 등은 받침 없음으로 본다
-        private static int FinalKind(string word)
+        /// <summary>
+        /// 낱말 끝 받침: 0 = 없음, 1 = 있음, 2 = ㄹ. 숫자는 읽는 소리로(1 일·3 삼·6 육·7 칠·8 팔·0 영), 영문 등은 받침 없음으로 본다. 빈 글·null 은 0.
+        /// <para>패키지에서 <b>낱말</b>(이름·닉네임·호칭·닮은 것) 뒤에 붙는 조사·부르는 말을 고르는 곳은 모두 이것(과 HasFinal·HasRieulFinal·Particle·Vocative)만 쓴다 (2026-12-10).
+        /// 곳마다 한글 받침만 보는 규칙을 따로 두어, 같은 이름에 할 일은 "날개1가"·이름 칸은 "날개1이"로 어긋났다(CodeRabbit 리뷰) — 닉네임 '도윤7'도 부르는 말·조사 고치기·틀린 조사 검사가
+        /// 저마다 달랐다. run.py 의 final_kind 와 같고, Verify(CheckFinalRule)가 이 규칙을 쓰는 모든 곳과 run.py 가 같은 답을 내는지 본다.
+        /// 낱말 <b>안</b>의 글자를 보는 형태 규칙(용언 활용 등)은 한글 글자만 다루므로 따로 둔다.</para>
+        /// </summary>
+        internal static int FinalKind(string word)
         {
+            if (string.IsNullOrEmpty(word))
+            {
+                return 0;
+            }
             char last = word[word.Length - 1];
             if (IsHangul(last))
             {
@@ -593,11 +603,21 @@ namespace Jamkkaebi.Npc
             return address == NpcAddress.Stranger ? address : address + VocativeSuffix(address);
         }
 
+        /// <summary>낱말 끝에 받침이 있는지 (FinalKind — 숫자는 읽는 소리).</summary>
+        internal static bool HasFinal(string word)
+        {
+            return FinalKind(word) != 0;
+        }
+
+        /// <summary>낱말 끝 받침이 ㄹ 인지 (FinalKind — '으로'가 아니라 '로').</summary>
+        internal static bool HasRieulFinal(string word)
+        {
+            return FinalKind(word) == 2;
+        }
+
         private static string VocativeSuffix(string word)
         {
-            char last = word[word.Length - 1];
-            bool batchim = last >= '가' && last <= '힣' && (last - 0xAC00) % 28 != 0;
-            return batchim ? "아" : "야";
+            return HasFinal(word) ? "아" : "야";
         }
 
         private static int ParticleLength(string text, int at)

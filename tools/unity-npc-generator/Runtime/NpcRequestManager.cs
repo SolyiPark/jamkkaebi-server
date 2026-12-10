@@ -257,6 +257,13 @@ namespace Jamkkaebi.Npc
             }
             this.slm = slm;
             this.rule = rule;
+            // 기본 대사도 모델 대사와 같은 길이 한도로 칸을 채운다 (Copilot 리뷰)
+            var ruleGenerator = rule as RuleBasedReactionGenerator;
+            var slmGenerator = slm as SlmReactionGenerator;
+            if (ruleGenerator != null && slmGenerator != null)
+            {
+                ruleGenerator.MaxLineLength = slmGenerator.MaxLineLength;
+            }
             SlmEnabled = slm != null;
             SlmTimeout = TimeSpan.FromSeconds(3);
             ThinkingLine = "음...";
@@ -272,8 +279,10 @@ namespace Jamkkaebi.Npc
             SlowProbeInterval = TimeSpan.FromMinutes(2);
             PrefetchWaitLimit = TimeSpan.FromSeconds(30);
             // 2026-12-08: 탭 인사·손님 2, 나머지 1 → 상황마다 보관함 한도(Cache.MaxPerKey)까지. 폰은 대사 하나에 10~20초라, 쓴 만큼만 채우면
-            // 플레이어가 꺼내 쓰는 속도를 따라가지 못해 보관함이 늘 비었다 (기기 시험: '안부 묻기'가 기본 대사 2~4개만 번갈아 나옴)
-            RefillTarget = request => Cache.MaxPerKey;
+            // 플레이어가 꺼내 쓰는 속도를 따라가지 못해 보관함이 늘 비었다 (기기 시험: '안부 묻기'가 기본 대사 2~4개만 번갈아 나옴).
+            // 2026-12-10: 모든 상황 한도(8)까지 → 자주 누르는 것만큼 (PrefetchTarget: 안부 8 · 탭 인사 5 · 손님 4 · 관리 감사 2 · 이름 짓기 2)
+            PrefetchTarget = DefaultPrefetchTarget;
+            RefillTarget = TargetOf;
             AskStatusPriorityCount = 5; // 2026-12-10: 상호작용 버튼이 안부 묻기뿐이라 그것만 잇달아 누른다 — 1개씩 채운 뒤 안부를 5개까지 먼저
 
             SaveDelay = TimeSpan.FromSeconds(1);
@@ -326,11 +335,70 @@ namespace Jamkkaebi.Npc
         public bool RefillAfterUse { get; set; }
 
         /// <summary>
-        /// 쓴 뒤 그 상황에 채워 둘 칸 있는 대사 수. 기본: 탭 인사·손님 관람 2(자주 하거나 여러 친구가 잇달아 와 다시 만들기가 끝나기 전에 또 올 수 있다), 나머지 1(쓴 만큼 하나).
-        /// 정화는 상태(선명·흐려짐·재봉인)마다 열쇠가 따로라, 쓴 상태의 대사 하나만 다시 만든다.
+        /// 쓴 뒤 그 상황에 채워 둘 칸 있는 대사 수. 기본은 <see cref="PrefetchTarget"/> 과 같다 (2026-12-10 — 그 전에는 모든 상황 Cache.MaxPerKey).
+        /// 정화는 상태(선명·흐려짐·재봉인)마다 열쇠가 따로라, 쓴 상태의 대사만 다시 만든다. 처음 이름 짓기는 한 번뿐이라 이 값과 상관없이 다시 채우지 않는다.
         /// 보관함이 비어 그 자리에서 만든 요청(빗나감)이면 하나 더 채운다(Cache.MaxPerKey 까지) — 그 상황은 채운 것보다 빨리 쓰인다.
         /// </summary>
         public Func<ReactionRequest, int> RefillTarget { get; set; }
+
+        /// <summary>
+        /// 상황마다 채울 칸 있는 대사 수 (2026-12-10) — 개수 없는 PrefetchTemplate(template) 과 쓴 뒤 다시 채우기(RefillTarget 기본)가 쓴다.
+        /// 기본(<see cref="DefaultPrefetchTarget"/>)은 자주 누르는 것만큼: 안부 묻기 Cache.MaxPerKey(8) · 탭 인사 5 · 손님 관람 4 · 관리 감사 2(상태마다) · 이름 짓기 2.
+        /// <para>왜: 예전에는 모든 상황을 한도 8까지 채워, 며칠에 한 번 쓰는 관리 감사(상태 셋)·도깨비마다 한 번 쓰는 이름 짓기를 만드느라 잇달아 누르는 안부·탭 인사가
+        /// 늦게 찼다 (2026-12-10 기기 로그: 대사 하나에 평균 40초).</para>
+        /// <para>null 이면 기본, 던지면 0(그 상황은 만들지 않음 — RefillTarget 이 던질 때와 같다). 0 이하도 만들지 않는다. 줄에 넣을 때 max(1, Cache.MaxPerKey) 로 자른다.</para>
+        /// </summary>
+        public Func<ReactionRequest, int> PrefetchTarget { get; set; }
+
+        /// <summary>탭 인사의 기본 채울 수 (<see cref="DefaultPrefetchTarget"/>).</summary>
+        public const int TapTarget = 5;
+
+        /// <summary>손님 관람의 기본 채울 수.</summary>
+        public const int VisitTarget = 4;
+
+        /// <summary>관리 감사의 기본 채울 수 — 상태(선명·흐려짐·재봉인)마다 열쇠가 따로라 도깨비마다 셋이다.</summary>
+        public const int CareTarget = 2;
+
+        /// <summary>
+        /// 이름 짓기의 기본 채울 수 (2026-12-10: 1 → 2). 처음 이름 짓기는 도깨비마다 한 번이고 바꾸기·되돌리기도 드물지만, 하나뿐이면 꺼낼 때 지금 규칙의 다시 검사나
+        /// 받은 이름의 길이(칸을 채우면 말풍선을 넘음)로 빠질 때 그 자리 생성으로 넘어간다 — 둘이면 남은 하나가 받는다.
+        /// </summary>
+        public const int NameTarget = 2;
+
+        /// <summary>
+        /// 기본 채울 수: 안부 묻기 Cache.MaxPerKey · 탭 인사 <see cref="TapTarget"/> · 손님 관람 <see cref="VisitTarget"/> · 관리 감사 <see cref="CareTarget"/> ·
+        /// 이름 짓기 <see cref="NameTarget"/> · 그 밖 <see cref="CareTarget"/>. 모두 1 이상 max(1, Cache.MaxPerKey) 이하 — 줄에 넣을 때(EnqueuePrefetch)의 한도와 같은 셈이다.
+        /// </summary>
+        public int DefaultPrefetchTarget(ReactionRequest request)
+        {
+            int max = CountCapOf(request);
+            string input = request != null ? request.Input : null;
+            int target = input == NpcInputs.AskStatus ? max
+                    : input == NpcInputs.Tap ? TapTarget
+                    : input == NpcInputs.Visit ? VisitTarget
+                    : input == NpcInputs.Name ? NameTarget
+                    : CareTarget;
+            return Math.Max(1, Math.Min(target, max));
+        }
+
+        // 그 상황에 채울 수 (PrefetchTarget). null 이면 기본(DefaultPrefetchTarget), 던지면 0(만들지 않음) — RefillTarget 이 던질 때(RefillCountFor)와 같은 규칙이다:
+        // 게임이 넘긴 셈이 실패하면 어느 쪽에서 불렀든 그 상황을 만들지 않는다. 한도는 줄에 넣을 때(EnqueuePrefetch) max(1, Cache.MaxPerKey) 로 자른다
+        private int TargetOf(ReactionRequest request)
+        {
+            Func<ReactionRequest, int> target = PrefetchTarget;
+            if (target == null)
+            {
+                return DefaultPrefetchTarget(request);
+            }
+            try
+            {
+                return target(request);
+            }
+            catch (Exception)
+            {
+                return 0;
+            }
+        }
 
         /// <summary>LoadStore 로 붙인 저장소. 없으면 null.</summary>
         public INpcLineStore Store
@@ -367,14 +435,25 @@ namespace Jamkkaebi.Npc
             }
             List<NpcLineCache.StoredTemplate> templates;
             Dictionary<string, List<string>> recent;
+            List<long> liveSamples;
             bool versionMatched;
-            if (!NpcLineStoreFormat.TryRead(text, version ?? "", out templates, out recent, out versionMatched))
+            if (!NpcLineStoreFormat.TryRead(text, version ?? "", out templates, out recent, out liveSamples, out versionMatched))
             {
                 AttachStore(lineStore, version);
                 return 0;
             }
             lock (gate)
             {
+                // 지난번에 잰 그 자리 생성 시간 (2026-12-10) — 느린 기기인 줄 켜자마자 알아, 첫 요청이 그 자리에서 만들어 보느라 뒤의 생성을 멈추지 않게 한다.
+                // 다시 재 보기(SlowProbeInterval)는 켠 때부터 센다. 이번에 이미 잰 것이 있으면 그것이 더 새롭다
+                if (liveSamples.Count > 0 && generationSamples.Count == 0)
+                {
+                    foreach (long ms in liveSamples)
+                    {
+                        RecordGenerationLocked(ms);
+                    }
+                    lastLiveSampleMs = NowMs();
+                }
                 foreach (KeyValuePair<string, List<string>> pair in recent)
                 {
                     List<string> lines;
@@ -420,6 +499,7 @@ namespace Jamkkaebi.Npc
                 // 최근 대사와 칸 있는 대사를 한 잠금(gate) 안에서 함께 찍는다 — 따로 찍으면 꺼낸 대사 A 를 기억하기 전의 최근 대사와 A 대신 다시 만든 B 가 섞여
                 // 저장될 수 있다 (CodeRabbit 리뷰). 다시 만들기는 Remember 뒤에 줄에 들어가므로 B 가 보이면 A 의 기억도 보인다
                 List<NpcLineCache.StoredTemplate> templates;
+                List<long> liveSamples;
                 lock (gate)
                 {
                     target = store;
@@ -429,12 +509,13 @@ namespace Jamkkaebi.Npc
                         recent[pair.Key] = new List<string>(pair.Value);
                     }
                     templates = target != null ? Cache.ExportTemplates() : null;
+                    liveSamples = new List<long>(generationSamples); // 느린 기기 판정 (LoadStore 가 되읽는다)
                 }
                 if (target == null)
                 {
                     return false;
                 }
-                string text = NpcLineStoreFormat.Write(version, templates, recent);
+                string text = NpcLineStoreFormat.Write(version, templates, recent, liveSamples);
                 try
                 {
                     target.Write(text);
@@ -484,7 +565,7 @@ namespace Jamkkaebi.Npc
         private int MaxLineLength(ReactionRequest request)
         {
             SlmReactionGenerator generator = slm as SlmReactionGenerator;
-            return generator != null ? generator.MaxLineLength(request.Input) : int.MaxValue;
+            return generator != null ? generator.MaxLineLength(request.Input) : NpcOutputValidator.DefaultDeliveredFor(request.Input);
         }
 
         // 바뀐 것을 뒤에서 쓴다. 이미 쓰려고 기다리는 것이 있으면 그것이 이번 변경까지 쓴다
@@ -516,6 +597,22 @@ namespace Jamkkaebi.Npc
         // missed: 보관함에 쓸 대사가 없어 그 자리에서 만들었다 — 그 상황은 채운 것보다 빨리 쓰인다(같은 도깨비를 잇달아 탭함 등). 하나 더 채운다(MaxPerKey 까지)
         private void Refill(ReactionRequest request, bool missed)
         {
+            if (NpcNaming.IsFirstNaming(request))
+            {
+                // 한 번 쓰고 끝나는 상황: 다시 채우지 않고 그 도깨비의 처음 이름 짓기 작업·남은 대사를 지운다 (2026-12-10).
+                // 예전에는 빗나간 상황으로 보아 줄 맨 앞에 한도(8개)까지 넣어, 다시 오지 않을 대사를 만드느라 탭 인사·안부의 다시 만들기가 밀렸다
+                RetireFirstNaming(request.RelicId);
+                return;
+            }
+            if (Recalls(request))
+            {
+                // 지난 대화 꺼내기도 한 번 쓰고 끝난다 — 띄우면 그 기억은 꺼냈음이라 구성기가 다시 고르지 않는다. 그 상황의 남은 작업을 뺀다 (Copilot 리뷰: 이미 쓴 기억의
+                // 대사를 계속 채우며 느린 기기의 다음 안부 생성 시간을 먹었다). 빗나가 그 자리에서 만든 때도 줄에 남은 작업이 있을 수 있다
+                string templateKey = NpcLineCache.TemplateKeyOf(request);
+                string exactKey = NpcLineCache.KeyOf(request);
+                RetireJobs(job => job.Key == templateKey || job.Key == exactKey, null);
+                return;
+            }
             int target = RefillCountFor(request, missed);
             if (target <= 0)
             {
@@ -539,8 +636,102 @@ namespace Jamkkaebi.Npc
                 // 붙인 채 작업에 두면 밀려난 지난 대사까지 영영 '최근'으로 보아, 꺼낼 수 있는 대사를 못 쓴다고 세며 계속 만들었다
                 RecentLines = WithoutScenarioRecent(request)
             };
-            // 빗나간 상황은 다시 만들 순서의 맨 앞으로 (NextJob) — 플레이어가 지금 보고 있는 도깨비의, 지금 비어 있는 상황이다
-            EnqueuePrefetch(copy, target, true, missed);
+            // 빗나간 상황은 다시 만들 순서의 맨 앞으로 (NextJob) — 플레이어가 지금 보고 있는 도깨비의, 지금 비어 있는 상황이다.
+            // 이름 짓기(이름 바꾸기·되돌리기)는 빗나가도 맨 앞에 두지 않는다 — 방금 이름을 바꿨으니 곧 다시 쓰지 않는다 (2026-12-10)
+            EnqueuePrefetch(copy, target, true, missed && request.Input != NpcInputs.Name);
+        }
+
+        // 그 도깨비의 처음 이름 짓기를 마쳤다: 줄의 작업과 보관한 대사를 지우고, 지금 그 작업을 만드는 중이면 멈춘다 (2026-12-10).
+        // 작업을 먼저 지운다 — 그 사이 끝난 생성은 넣은 뒤 작업이 줄에 없는 것을 보고 스스로 지운다(RunPrefetchJob), 그래서 어느 차례로 겹쳐도 대사가 남지 않는다
+        private void RetireFirstNaming(int relicId)
+        {
+            // 작업과 대사를 한 잠금 안에서 지운다 — 사이에 다시 넣은 처음 이름 짓기 작업(되돌린 뒤 로딩)의 대사를 뒤늦게 지우지 않게 (RemoveFirstNamingIfRetired 와 같다)
+            RetireJobs(job => job.Template.RelicId == relicId && NpcNaming.IsFirstNaming(job.Template), () => Cache.RemoveFirstNaming(relicId) > 0);
+        }
+
+        /// <summary>
+        /// 그 도깨비의 지난 대화 꺼내기 작업 가운데 current(구성기가 지금 상태로 지은 요청들 — 꺼낼 기억은 하나)에 없는 것을 줄에서 빼고, 만드는 중이면 멈춘다
+        /// (NpcContextBuilder.PrefetchTo 가 부른다). 꺼낸 기억·더는 고르지 않는 기억의 작업이 쓸 일 없는 대사를 만들며 다음 안부의 생성을 미뤘다 (Copilot 리뷰).
+        /// 보관한 대사는 지우지 않는다 — 그 기억을 다시 고르면 쓴다.
+        /// </summary>
+        internal void KeepRecalls(int relicId, IEnumerable<ReactionRequest> current)
+        {
+            var keep = new HashSet<string>();
+            if (current != null)
+            {
+                foreach (ReactionRequest t in current)
+                {
+                    if (Recalls(t))
+                    {
+                        keep.Add(NpcLineCache.TemplateKeyOf(t));
+                        keep.Add(NpcLineCache.KeyOf(t));
+                    }
+                }
+            }
+            RetireJobs(job => job.Template.RelicId == relicId && Recalls(job.Template) && !keep.Contains(job.Key), null);
+        }
+
+        // 줄에서 stale 인 작업을 빼고, 그 가운데 하나를 지금 만드는 중이면 그 생성(그때의 prefetchCts)만 멈춘다. alsoLocked 는 같은 잠금 안에서 함께 할 일 — 대사를 지웠으면 true.
+        // 멈출 생성을 잠금 안에서 집는다 — 잠금 밖에서 '지금 도는 것'을 멈추면 그 사이 다음 작업으로 넘어간 생성을 멈췄다
+        private void RetireJobs(Predicate<PrefetchJob> stale, Func<bool> alsoLocked)
+        {
+            CancellationTokenSource stop = null;
+            bool removed = false;
+            lock (gate)
+            {
+                string running = prefetchCts != null ? prefetchKey : null;
+                bool runningRetired = false;
+                prefetchJobs.RemoveAll(job =>
+                {
+                    if (!stale(job))
+                    {
+                        return false;
+                    }
+                    runningRetired |= running != null && job.Key == running;
+                    return true;
+                });
+                if (runningRetired)
+                {
+                    stop = prefetchCts;
+                    prefetchPreempted = true; // 일을 뺀 것 — 시간 초과·검사 실패가 아니다
+                }
+                if (alsoLocked != null)
+                {
+                    removed = alsoLocked();
+                }
+            }
+            if (stop != null)
+            {
+                try
+                {
+                    stop.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // 이미 끝난 생성
+                }
+            }
+            if (removed)
+            {
+                SaveSoon();
+            }
+        }
+
+        /// <summary>
+        /// 지난 대화를 꺼내는 요청인지 — 구성기는 꺼낼 기억 하나만 요청의 기억(Memory)에 넣는다. 띄우면 그 기억은 꺼냈음이 되어 다시 고르지 않으니 한 번 쓰는 상황이다:
+        /// 쓴 뒤 다시 채우지 않고(RefillCountFor), 한 번 쓸 만큼(1)만 만들고(CountCapOf), 쓰면 남은 작업을 뺀다(Refill). 세 곳이 이 한 판정을 쓴다 —
+        /// 예전에는 다시 채우기만 기억을 보고, 처음 채울 수는 안부와 같이 8이라 쓰고 나서도 7개를 더 만들었다 (Copilot 리뷰).
+        /// </summary>
+        internal static bool Recalls(ReactionRequest request)
+        {
+            return request != null && request.Memory != null && request.Memory.Count > 0;
+        }
+
+        // 그 상황에 둘 대사 수의 한도 — 한 번 쓰는 지난 대화 꺼내기는 1, 그 밖은 max(1, Cache.MaxPerKey). 채울 수(DefaultPrefetchTarget)·다시 채우기(RefillCountFor)·
+        // 줄에 넣기(EnqueuePrefetch)가 모두 이것으로 자른다
+        private int CountCapOf(ReactionRequest request)
+        {
+            return Recalls(request) ? 1 : Math.Max(1, Cache.MaxPerKey);
         }
 
         // 이 요청을 쓴 뒤 다시 만들 수 (Refill). 다시 만들지 않는 요청이면 0 — 설정(RefillAfterUse·UsePrefetched·SLM)이 꺼졌거나, 다시 만들지 않는 입력(RefillInputs 밖)·
@@ -549,7 +740,8 @@ namespace Jamkkaebi.Npc
         private int RefillCountFor(ReactionRequest request, bool missed)
         {
             if (!RefillAfterUse || !UsePrefetched || !SlmEnabled || slm == null || request == null || Array.IndexOf(RefillInputs, request.Input) < 0
-                    || (request.Memory != null && request.Memory.Count > 0) || request.Candidates == null || NpcActions.SkipsModel(request.Candidates))
+                    || Recalls(request) || request.Candidates == null || NpcActions.SkipsModel(request.Candidates)
+                    || NpcNaming.IsFirstNaming(request))   // 처음 이름 짓기는 한 번뿐이라 다시 채우지 않는다 (2026-12-10, Refill)
             {
                 return 0;
             }
@@ -566,7 +758,11 @@ namespace Jamkkaebi.Npc
             {
                 return 0;
             }
-            return missed ? Math.Min(target + 1, Math.Max(target, Cache.MaxPerKey)) : target;
+            // 게임이 넘긴 수를 한도(max(1, MaxPerKey) — EnqueuePrefetch 가 자르는 것과 같다)로 먼저 자른 뒤 하나 더한다. 자르지 않으면 PrefetchTarget 이
+            // int.MaxValue 를 줄 때(기본 RefillTarget = TargetOf) target + 1 이 넘쳐 음수가 되어, 빗나간 상황을 다시 채우지 않았다 (CodeRabbit 리뷰)
+            int max = CountCapOf(request);
+            target = Math.Min(target, max);
+            return missed ? Math.Min(target + 1, max) : target;
         }
 
         /// <summary>미리 만들어 둔 대사 보관함 (Prefetch 가 채우고 요청이 꺼내 쓴다).</summary>
@@ -726,19 +922,30 @@ namespace Jamkkaebi.Npc
             return SkipLiveWhenSlow && RefillAfterUse && UsePrefetched && median >= 0 && median > Millis(SlmTimeout);
         }
 
-        // 느린 기기에서 이 요청으로 그 자리 생성을 다시 재 볼지 (SlowProbeInterval). 고르면 그때를 적어 둔다 — 잇단 요청이 함께 재지 않게
+        // 느린 기기에서 이 요청으로 그 자리 생성을 다시 재 볼지 (SlowProbeInterval). 고르면 그때를 적어 둔다 — 잇단 요청이 함께 재지 않게.
+        // 모델이 놀 때만 잰다 (2026-12-10): 뒤에서 만드는 생성·미리 읽기가 모델을 쓰고 있으면 재지 않는다 — 예전에는 2분마다 그 생성을 멈추고 그 자리에서 만들어,
+        // 멈춘 생성은 버려지고 그 자리 생성도 프롬프트를 다 읽을 때까지 못 멈춰(LlmUnityModelBackend 의 미룬 취소) 모델이 10~20초 아무도 받지 않을 대사를 읽었다
+        // (2026-12-10 기기 로그: 이름 짓기 7번 중 3번). 바쁘면 적지 않는다 — 다음에 모델이 놀 때 온 요청이 잰다.
+        // 일꾼은 요청이 도는 동안(activeRequests) 새 생성을 시작하지 않고, 확인을 지난 생성도 걸기 전에 다시 보고 스스로 멈춘다(RunPrefetchJob) — 그래서 여기서 놀던 모델은
+        // 이 요청이 끝날 때까지 논다
         private bool TakeSlowProbe()
         {
             lock (gate)
             {
                 long now = NowMs();
-                if (now - lastLiveSampleMs < Millis(SlowProbeInterval))
+                if (now - lastLiveSampleMs < Millis(SlowProbeInterval) || !ModelIdleLocked())
                 {
                     return false;
                 }
                 lastLiveSampleMs = now;
                 return true;
             }
+        }
+
+        // gate 안에서 부른다. 뒤에서 만드는 생성(prefetchCts — 걸어 둔 때부터 끝날 때까지)도 시스템 프롬프트 미리 읽기(preparing)도 없는지
+        private bool ModelIdleLocked()
+        {
+            return prefetchCts == null && preparing == null;
         }
 
         // gate 안에서 부른다. 최근 생성 시간의 중앙값(짝수면 짧은 쪽 — 애매하면 그 자리에서 만들어 본다). 잰 것이 없으면 -1
@@ -771,6 +978,7 @@ namespace Jamkkaebi.Npc
                 RecordGenerationLocked(ms);
                 lastLiveSampleMs = NowMs();
             }
+            SaveSoon(); // 다음에 켤 때도 느린 기기인 줄 알게 파일에 남긴다 (LoadStore)
         }
 
         // 느린 기기 메모: "기기가 느려 그 자리에서 만들지 않음(최근 생성 12000ms > 3000ms) → 기본 대사"
@@ -952,11 +1160,12 @@ namespace Jamkkaebi.Npc
                 {
                     fallbackNote = slmStatus == NpcModelStatus.Stalled ? StalledNote : "모델이 아직 준비되지 않음 → 기본 대사";
                 }
-                else if (LiveTooSlow && RefillCountFor(request, true) > 0 && !TakeSlowProbe())
+                else if (LiveTooSlow && (RefillCountFor(request, true) > 0 || NpcNaming.IsFirstNaming(request)) && !TakeSlowProbe())
                 {
                     // 느린 기기: 3초 안에 끝난 적이 없다 — 기다리게 하지도("음..."), 뒤에서 만들던 것을 멈추지도 않고 바로 기본 대사로 답한다.
                     // 이 상황은 아래 Refill(missed) 가 다시 만들 순서의 맨 앞에 넣는다 (SkipLiveWhenSlow). 뒤에서 채우지 않을 요청(기억이 든 지난 대화 꺼내기 ·
-                    // RefillTarget 0 등)은 건너뛰지 않는다 — 건너뛰면 그 대사를 만들 곳이 없어 기억을 꺼낸 것으로 적히고도 기본 대사만 나갔다 (Copilot 리뷰)
+                    // RefillTarget 0 등)은 건너뛰지 않는다 — 건너뛰면 그 대사를 만들 곳이 없어 기억을 꺼낸 것으로 적히고도 기본 대사만 나갔다 (Copilot 리뷰).
+                    // 처음 이름 짓기는 다시 채우지 않지만(한 번뿐) 건너뛴다 — 기본 대사가 받은 이름을 칸에 넣어 바로 반응한다(like_name 풀의 {이름} 대사, 2026-12-10)
                     fallbackNote = SlowNote();
                 }
                 else if ((sameSituation = await WaitForSameSituation(request, session, notice).ConfigureAwait(false)) != null)
@@ -1027,9 +1236,10 @@ namespace Jamkkaebi.Npc
                 {
                     return NpcResponse.Discard(slmAttempt, session.CancelNote());
                 }
-                // 닮은 이름은 닮은 것을 넣은 기본 대사가 까먹은 말보다 낫다 (2026-12-09 세 번째) — "야호, 내 개구리 모자랑 꼭 닮은 이름이야!"는 그 이름에 대한 반응이다
-                bool echoDefault = NpcNaming.EchoThingOf(request) != null && fallback.IsSuccess && NpcNaming.SaysEchoThing(fallback.Line, request);
-                if (fallback.IsSuccess && fallback.RequestId == request.RequestId && generationFailed && ForgetOnFailure && !fallback.WithCareAsk(request).AsksCare && !echoDefault)
+                // 이름 짓기는 기본 대사가 까먹은 말보다 낫다 — 기본 대사가 받은 이름({이름} 칸, 2026-12-10)이나 닮은 것({닮은것} 칸, 2026-12-09)을 넣어
+                // "야호, 보리라니 진짜 멋지다!"처럼 그 이름에 반응한다. 이름을 받은 순간에 "까먹었어"는 이름에 대한 반응이 아니다
+                bool namingDefault = NpcNaming.IsNaming(request) && fallback.IsSuccess;
+                if (fallback.IsSuccess && fallback.RequestId == request.RequestId && generationFailed && ForgetOnFailure && !fallback.WithCareAsk(request).AsksCare && !namingDefault)
                 {
                     // 그 자리 생성이 실패했다 — 다시 만들지 않고(SlmReactionGenerator.MaxAttempts 1) 까먹은 말을 띄운다. 행동·대상은 기본 대사가 고른 것
                     string forgot = PickForgotLine(request.RecentLines);
@@ -1100,7 +1310,7 @@ namespace Jamkkaebi.Npc
             {
                 // 칸 있는 대사: 서버 값을 모르는 채로 미리 만들어 둔 것에 이 요청의 시간대·호칭·방문 횟수를 넣어 바로 완성한다
                 SlmReactionGenerator generator = slm as SlmReactionGenerator;
-                ready = Cache.TryTakeTemplate(request, request.RecentLines, generator != null ? generator.MaxLineLength(request.Input) : int.MaxValue);
+                ready = Cache.TryTakeTemplate(request, request.RecentLines, MaxLineLength(request));
             }
             if (ready == null)
             {
@@ -1248,7 +1458,10 @@ namespace Jamkkaebi.Npc
                     bestSame = job;
                 }
             }
-            if (bestSame != null && best != bestSame && SwitchesSpirit(best) && SwitchHoldLocked())
+            // 지금 도깨비의 작업이 모델이 놀 때만 만드는 것(배치 안 된 도깨비의 손님 관람)이면, 고른 것도 그런 작업일 때만 먼저 만든다 —
+            // 놀 때만 만드는 작업이 다른 상황(쓸 대사가 없는 탭 인사 등)을 앞지르지 않게 (CodeRabbit 리뷰)
+            if (bestSame != null && best != bestSame && SwitchesSpirit(best) && SwitchHoldLocked()
+                    && (!IdleOnlyLocked(bestSame.Template) || IdleOnlyLocked(best.Template)))
             {
                 return bestSame;
             }
@@ -1270,7 +1483,110 @@ namespace Jamkkaebi.Npc
             {
                 stocked[job] = UsableCount(job);
             }
+            // 도깨비마다 손님 관람 대사가 하나라도 있는지 (FillTier — 다 채워 줄에서 빠진 견본의 대사도 센다)
+            Dictionary<int, List<ReactionRequest>> seen;
+            lock (gate)
+            {
+                seen = new Dictionary<int, List<ReactionRequest>>();
+                foreach (KeyValuePair<int, List<ReactionRequest>> pair in guestSeen)
+                {
+                    seen[pair.Key] = new List<ReactionRequest>(pair.Value);
+                }
+            }
+            var ready = new Dictionary<int, bool>();
+            foreach (KeyValuePair<int, List<ReactionRequest>> pair in seen)
+            {
+                ready[pair.Key] = pair.Value.Exists(CanServe);
+            }
+            lock (gate)
+            {
+                guestReady = ready;
+            }
             return stocked;
+        }
+
+        // ---------- 배치 (2026-12-10) ----------
+
+        // 전시관에 배치된 도깨비. null 이면 모름 — 모두 배치된 것으로 본다(예전과 같다). gate 안에서 읽고 쓴다
+        private HashSet<int> displayedRelics;
+        // 도깨비마다 줄에 넣은 손님 관람 견본 (넣은 차례, 열쇠마다 하나). gate 안에서 읽고 쓴다
+        private readonly Dictionary<int, List<ReactionRequest>> guestSeen = new Dictionary<int, List<ReactionRequest>>();
+        // StockOf 가 잠금 밖에서 센, 도깨비마다 손님 관람 대사가 하나라도 있는지. gate 안에서 읽고 쓴다
+        private Dictionary<int, bool> guestReady = new Dictionary<int, bool>();
+
+        /// <summary>
+        /// 전시관에 배치된 도깨비들을 알린다 (2026-12-10). 로딩 때 한 번, 배치가 바뀔 때마다 부른다. 부르지 않으면 모든 도깨비를 배치된 것으로 본다(예전과 같다).
+        /// <list type="bullet">
+        /// <item>모든 상황에 1개씩 채운 다음부터는 배치된 도깨비의 상황을 먼저 채운다 (NextJob).</item>
+        /// <item>배치 안 된(도감에만 있는) 도깨비의 손님 관람은 모델이 놀 때만 — 줄에 다른 작업이 없을 때만 만든다. 로딩 화면도 기다리지 않는다.</item>
+        /// <item>배치 안 되던 도깨비가 배치되면, 그 도깨비의 손님 관람 대사가 하나도 없을 때 하나를 맨 먼저 만든다(만들던 것은 멈추지 않는다). 하나 만들면 하던 차례로 돌아가고,
+        /// 그 도깨비의 나머지 손님 견본(단골·오늘 다시 온 친구)은 안부 묻기를 먼저 채운 뒤에 만든다 — 손님 관람은 도깨비마다 한 상황으로 센다(FillTier).</item>
+        /// </list>
+        /// </summary>
+        public void SetDisplayedRelics(IEnumerable<int> relicIds)
+        {
+            HashSet<int> now = relicIds != null ? new HashSet<int>(relicIds) : null;
+            var placed = new List<ReactionRequest>();
+            lock (gate)
+            {
+                HashSet<int> before = displayedRelics;
+                displayedRelics = now;
+                if (before == null || now == null)
+                {
+                    return;   // 처음 알림(로딩)·모름으로 되돌림은 '새로 배치'가 아니다
+                }
+                foreach (KeyValuePair<int, List<ReactionRequest>> pair in guestSeen)
+                {
+                    if (now.Contains(pair.Key) && !before.Contains(pair.Key) && pair.Value.Count > 0)
+                    {
+                        placed.Add(pair.Value[0]);
+                    }
+                }
+            }
+            foreach (ReactionRequest first in placed)
+            {
+                List<ReactionRequest> samples;
+                lock (gate)
+                {
+                    samples = new List<ReactionRequest>(guestSeen[first.RelicId]);
+                }
+                if (!samples.Exists(CanServe))
+                {
+                    // 처음 온 친구 견본(먼저 넣은 것)을 빗나간 상황처럼 맨 앞에 — 하나 보관하면 빗나감 표시가 풀려 하던 차례로 돌아간다 (RunPrefetchJob)
+                    EnqueuePrefetch(first, TargetOf(first), true, true);
+                }
+            }
+        }
+
+        // gate 안에서 부른다. 배치된 도깨비인지 (배치를 모르면 모두 배치)
+        private bool IsDisplayedLocked(int relicId)
+        {
+            return displayedRelics == null || displayedRelics.Contains(relicId);
+        }
+
+        // gate 안에서 부른다. 모델이 놀 때만 만드는 작업인지 — 배치 안 된 도깨비의 손님 관람
+        private bool IdleOnlyLocked(ReactionRequest template)
+        {
+            return template.Input == NpcInputs.Visit && !IsDisplayedLocked(template.RelicId);
+        }
+
+        // gate 안에서 부른다. 그 손님 관람 작업의 도깨비에 손님 관람 대사가 하나라도 있는지 (이 작업·줄의 다른 견본·다 채워 빠진 견본)
+        private bool GuestStockedLocked(PrefetchJob job, Dictionary<PrefetchJob, int> stocked)
+        {
+            bool ready;
+            if (guestReady.TryGetValue(job.Template.RelicId, out ready) && ready)
+            {
+                return true;
+            }
+            foreach (PrefetchJob other in prefetchJobs)
+            {
+                int stock;
+                if (other.Template.Input == NpcInputs.Visit && other.Template.RelicId == job.Template.RelicId && stocked.TryGetValue(other, out stock) && stock > 0)
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         // gate 안에서 부른다. a 를 b 보다 먼저 만드는지 (NextJob 의 차례 1~4. 같으면 false — 넣은 차례대로 앞의 것이 남는다)
@@ -1280,8 +1596,26 @@ namespace Jamkkaebi.Npc
             {
                 return a.UrgentSeq > b.UrgentSeq;
             }
+            // 배치 안 된 도깨비의 손님 관람은 맨 뒤 — 다른 작업이 남지 않았을 때(모델이 놀 때)만 만든다 (SetDisplayedRelics)
+            bool aIdle = IdleOnlyLocked(a.Template);
+            bool bIdle = IdleOnlyLocked(b.Template);
+            if (aIdle != bIdle)
+            {
+                return bIdle;
+            }
             int aTier = FillTier(a, stocked);
             int bTier = FillTier(b, stocked);
+            // 모든 상황에 1개씩(층 0) 먼저, 그다음부터는 배치된 도깨비 먼저 (2026-12-10). 층 0 안에서도 배치된 도깨비 먼저
+            if ((aTier == 0) != (bTier == 0))
+            {
+                return aTier == 0;
+            }
+            bool aShown = IsDisplayedLocked(a.Template.RelicId);
+            bool bShown = IsDisplayedLocked(b.Template.RelicId);
+            if (aShown != bShown)
+            {
+                return aShown;
+            }
             if (aTier != bTier)
             {
                 return aTier < bTier;
@@ -1301,14 +1635,24 @@ namespace Jamkkaebi.Npc
 
         // gate 안에서 부른다. 채우는 층 (NextJob 의 차례 2, 2026-12-10): 0 = 쓸 대사가 하나도 없는 상황, 1 = 쓸 대사가 AskStatusPriorityCount 개보다 적은 안부 묻기,
         // 2 = 그 밖. 모든 상황에 1개씩 채운 뒤 안부 묻기를 먼저 채우고, 다 채우면 탭 인사·관리 감사 등을 적은 것부터 채운다
+        // 2026-12-10: 이름 짓기는 로딩 때부터 줄에 들어오지만(PrefetchTemplates) 안부 묻기 뒤다 — 쓸 대사가 없는 이름 짓기는 층 2(안부를 채운 뒤), 그 밖은 층 3.
+        // 이름 짓기 대사가 아직 없을 때 이름을 받으면 기본 대사가 받은 이름을 칸에 넣어 바로 반응한다
         private int FillTier(PrefetchJob job, Dictionary<PrefetchJob, int> stocked)
         {
             int stock = stocked[job];
-            if (stock == 0)
+            bool naming = job.Template.Input == NpcInputs.Name;
+            // 손님 관람은 도깨비마다 한 상황으로 센다 (처음 온 친구·단골·오늘 다시 온 친구 견본 셋, 2026-12-10): 그 도깨비에 손님 관람 대사가 하나라도 있으면 빈 견본도 층 0 이 아니다 —
+            // 새로 배치된 도깨비의 관람 대사를 하나 만든 뒤 나머지 둘을 잇달아 만들지 않고 안부 묻기로 돌아간다
+            bool guestCovered = job.Template.Input == NpcInputs.Visit && stock == 0 && GuestStockedLocked(job, stocked);
+            if (stock == 0 && !naming && !guestCovered)
             {
                 return 0;
             }
-            return job.Template.Input == NpcInputs.AskStatus && stock < AskStatusPriorityCount ? 1 : 2;
+            if (job.Template.Input == NpcInputs.AskStatus && stock < AskStatusPriorityCount)
+            {
+                return 1;
+            }
+            return stock == 0 ? 2 : 3;
         }
 
         /// <summary>
@@ -1319,15 +1663,12 @@ namespace Jamkkaebi.Npc
         /// </summary>
         public int AskStatusPriorityCount { get; set; }
 
-        // 선택지의 미리 만들기 차례. 이름 짓기는 이름 짓기 화면을 열 때 넣어 곧 쓴다. 안부·탭 인사는 가장 자주 누른다. 정화는 다음 정화 뒤에 쓴다.
+        // 선택지의 미리 만들기 차례 — 자주 누르는 것부터. 안부·탭 인사는 가장 자주 누른다. 정화는 다음 정화 뒤에 쓴다. 이름 짓기는 도깨비마다 드물게 쓴다
+        // (2026-12-10: 이름 짓기 화면을 열 때만 넣던 때는 곧 쓰므로 맨 앞이었다 — 이제 로딩 때부터 넣으므로 맨 뒤).
         // 안부 먼저(AskStatusPriorityCount > 0, 2026-12-10)면 같은 층·같은 수에서 안부 → 탭 인사 — 1개씩 채울 때도 안부 묻기 → 탭 인사 → 관리 감사 차례다.
         // 끄면 예전처럼 탭 인사와 안부가 같은 차례(넣은 차례대로)
         private int InputRank(string input)
         {
-            if (input == NpcInputs.Name)
-            {
-                return 0;
-            }
             if (input == NpcInputs.AskStatus)
             {
                 return 1;
@@ -1340,7 +1681,11 @@ namespace Jamkkaebi.Npc
             {
                 return 3;
             }
-            return input == NpcInputs.Care ? 4 : 5;
+            if (input == NpcInputs.Care)
+            {
+                return 4;
+            }
+            return input == NpcInputs.Name ? 6 : 5;
         }
 
         // gate 안에서 부른다. 다른 도깨비로 넘어가면 안 되는 때인지 — 모델을 마지막으로 쓴 지 PrefetchSwitchIdleDelay 가 안 지났다 (느린 기기는 늘 넘어가도 된다, PlayerHoldMs)
@@ -1357,6 +1702,15 @@ namespace Jamkkaebi.Npc
 
         /// <summary>시험용: 일꾼이 작업을 다 만들었다고 본 뒤, 줄에서 지우기 전에 부른다 (Verify 가 그 틈에 같은 상황의 다시 만들기를 끼워 넣는다). 게임에서는 null.</summary>
         internal Action<ReactionRequest> AfterPrefetchJobForTest { get; set; }
+
+        /// <summary>시험용: 줄에서 빠진 처음 이름 짓기 작업의 대사를 지우기로 확인한 뒤, 지우기 전에 부른다 (gate 안 — Verify 가 그 틈에 다시 넣기를 끼워 본다). 게임에서는 null.</summary>
+        internal Action<ReactionRequest> BeforeFirstNamingCleanupForTest { get; set; }
+
+        /// <summary>시험용: 일꾼이 다음 작업을 고른 뒤 부른다 — 고른 작업의 견본·비켜 둘 시간(ms, 0 이면 바로 만든다)·그때 줄의 작업 수. Verify 가 스케줄러의 결정을 시간이 아니라 이 지점에서 본다. 게임에서는 null.</summary>
+        internal Action<ReactionRequest, int, int> AfterNextJobForTest { get; set; }
+
+        /// <summary>시험용: 줄에 넣기(EnqueuePrefetch)가 잠금에 닿을 때 부른다 — 그때 잠금이 비어 있었는지(true). Verify 가 정리가 잠금을 쥔 동안 넣기가 기다리는지 본다. 게임에서는 null.</summary>
+        internal Action<bool> EnqueueGateProbeForTest { get; set; }
 
         /// <summary>시험용: 모델이 시스템 메시지를 읽어 둔 도깨비 (모르면 null).</summary>
         internal int? ModelRelicForTest
@@ -1406,12 +1760,13 @@ namespace Jamkkaebi.Npc
         }
 
         /// <summary>
-        /// PrefetchTemplate 과 같되, 그 상황을 보관함 한도(Cache.MaxPerKey)까지 채운다 — 로딩 화면에서 부른다. 뒤에서 만드는 순서는 상황마다 하나씩 먼저다
-        /// (모든 상황에 1개 → 2개 → …, NextJob) — 로딩이 짧아도 빈 상황이 적게. 로딩 화면이 기다리는 것은 WaitForPrefetchAsync.
+        /// PrefetchTemplate 과 같되, 그 상황을 PrefetchTarget 만큼(안부 8 · 탭 인사 5 · 손님 4 · 관리 감사 2 · 이름 짓기 2 — 2026-12-10, 그 전에는 모두 Cache.MaxPerKey) 채운다 —
+        /// 로딩 화면에서 부른다. 뒤에서 만드는 순서는 상황마다 하나씩 먼저다 (모든 상황에 1개 → 2개 → …, NextJob) — 로딩이 짧아도 빈 상황이 적게.
+        /// 로딩 화면이 기다리는 것은 WaitForPrefetchAsync.
         /// </summary>
         public void PrefetchTemplate(ReactionRequest template)
         {
-            EnqueuePrefetch(template, Cache.MaxPerKey, true, false);
+            EnqueuePrefetch(template, TargetOf(template), true, false);
         }
 
         // 다음 빗나감 차례 (PrefetchJob.UrgentSeq). gate 안에서 읽고 쓴다
@@ -1449,13 +1804,35 @@ namespace Jamkkaebi.Npc
             // 예전에는 상황마다 처음 온 변형 하나만 보아, 아침 것만 찼는데 저녁 요청이 빗나가도 '다 참'이었고 넘긴 차례에 따라 결과가 달랐다 (Copilot 리뷰)
             var order = new List<string>();
             var requested = new Dictionary<string, List<ReactionRequest>>();
-            foreach (ReactionRequest t in templates)
+            var list = new List<ReactionRequest>(templates);
+            Predicate<ReactionRequest> counted = t => t != null && t.Candidates != null && t.Candidates.Count > 0 && !NpcActions.SkipsModel(t.Candidates);
+            // 이름 짓기 견본(2026-12-10 부터 로딩의 PrefetchTemplates 에 든다)은 다른 상황과 함께 넘어오면 세지 않는다 — 로딩 화면이 끝난 바로 뒤에 쓰는 상황이 아니고
+            // 차례도 안부 묻기 뒤라(FillTier) 기다리면 로딩만 늘 끝까지(PrefetchWaitLimit) 간다. 이름 짓기 견본만 넘기면(이름 짓기 화면·시험) 그것을 센다
+            // '다른 상황'은 세는 상황(모델로 만드는 것)만 본다 — 이야기 요청 하나와 함께 넘긴 이름 짓기를 빼면 셀 것이 없어 바로 '다 참'이 된다
+            // 배치 안 된 도깨비의 손님 관람(모델이 놀 때만 만든다, SetDisplayedRelics)도 다른 상황과 함께 넘어오면 세지 않는다 — 로딩 화면은 그것을 기다리지 않는다
+            Predicate<ReactionRequest> idleOnly;
+            lock (gate)
             {
-                if (t == null || t.Candidates == null || t.Candidates.Count == 0 || NpcActions.SkipsModel(t.Candidates))
+                HashSet<int> shown = displayedRelics != null ? new HashSet<int>(displayedRelics) : null;
+                idleOnly = t => t.Input == NpcInputs.Visit && shown != null && !shown.Contains(t.RelicId);
+            }
+            bool skipIdle = list.Exists(t => counted(t) && !idleOnly(t)) && list.Exists(t => counted(t) && idleOnly(t));
+            // 이름 짓기를 뺄지는 손님 관람을 뺀 뒤 남는 상황으로 본다 — 이름 짓기와 배치 안 된 손님 관람만 넘기면 서로를 빼 셀 것이 없어(0/0)
+            // 로딩이 바로 '다 참'이 됐다 (CodeRabbit 리뷰). 그때는 이름 짓기를 센다(놀 때만 만드는 손님 관람보다 먼저 만든다)
+            bool skipNaming = list.Exists(t => counted(t) && !NpcNaming.IsNaming(t) && !(skipIdle && idleOnly(t)))
+                    && list.Exists(t => counted(t) && NpcNaming.IsNaming(t));
+            foreach (ReactionRequest t in list)
+            {
+                if (!counted(t))
                 {
                     continue; // 모델로 만들지 않는 상황 — 미리 만들기도 하지 않는다 (EnqueuePrefetch)
                 }
-                string templateKey = NpcLineCache.TemplateKeyOf(t);
+                if ((skipNaming && NpcNaming.IsNaming(t)) || (skipIdle && idleOnly(t)))
+                {
+                    continue;
+                }
+                // 손님 관람은 도깨비마다 한 상황 — 견본 셋(처음 온 친구·단골·오늘 다시 온 친구) 가운데 하나라도 꺼낼 수 있으면 찬 것이다 (FillTier 와 같은 셈)
+                string templateKey = t.Input == NpcInputs.Visit ? GuestGroupPrefix + t.RelicId : NpcLineCache.TemplateKeyOf(t);
                 if (!requested.ContainsKey(templateKey))
                 {
                     requested[templateKey] = new List<ReactionRequest>();
@@ -1466,6 +1843,22 @@ namespace Jamkkaebi.Npc
             foreach (string templateKey in order)
             {
                 progress.Total++;
+                if (templateKey.StartsWith(GuestGroupPrefix, StringComparison.Ordinal))
+                {
+                    if (requested[templateKey].Exists(CanServe))
+                    {
+                        progress.Ready++;
+                    }
+                    else
+                    {
+                        foreach (ReactionRequest t in requested[templateKey])
+                        {
+                            unfilledKeys.Add(NpcLineCache.TemplateKeyOf(t));
+                            unfilledKeys.Add(NpcLineCache.KeyOf(t));
+                        }
+                    }
+                    continue;
+                }
                 bool ready = true;
                 // 넘겨받은 요청마다 그 요청 그대로 본다 — 같은 요청(모든 값 ValueOf 가 같음)은 한 번. 최근 대사만 다른 요청도 따로 본다(꺼낼 대사가 그 요청의 최근 대사와 겹치면
                 // 빗나가는데 '다 참'이던 것, CodeRabbit 리뷰). 세기는 지우지 않아(CanServe) 차례가 답을 바꾸지 않는다. 미리 만들기 작업은 같은 꼴을 최근 대사를 합쳐 묶어
@@ -1494,6 +1887,9 @@ namespace Jamkkaebi.Npc
             }
             return progress;
         }
+
+        // ProgressOf 의 손님 관람 묶음 열쇠 앞머리 (보관함 열쇠와 겹치지 않는다)
+        private const string GuestGroupPrefix = "guest-group|";
 
         // 그 요청이 지금 오면 보관함에서 바로 꺼내 쓰는지 (ServePrefetched 와 같은 차례·같은 판정 — 꺼내지는 않는다).
         // 세기가 지우는 것은 어느 요청에도 못 쓰는 대사뿐이라(NpcLineCache.Verdict) 변형을 차례로 세어도 앞 변형의 답이 바뀌지 않는다
@@ -1610,6 +2006,17 @@ namespace Jamkkaebi.Npc
             {
                 return;
             }
+            Action<bool> probe = EnqueueGateProbeForTest;
+            if (probe != null)
+            {
+                // 시험용: 넣기가 잠금에 닿은 때 그 잠금이 비어 있었는지 알린다 (Verify 가 다른 일이 잠금을 쥔 동안인지 본다). 게임에서는 null
+                bool free = Monitor.TryEnter(gate);
+                if (free)
+                {
+                    Monitor.Exit(gate);
+                }
+                probe(free);
+            }
             lock (gate)
             {
                 if (closed)
@@ -1618,6 +2025,19 @@ namespace Jamkkaebi.Npc
                 }
                 // 같은 상황이 이미 줄에 있으면 더하지 않는다
                 string key = isTemplate ? NpcLineCache.TemplateKeyOf(template) : NpcLineCache.KeyOf(template);
+                if (isTemplate && template.Input == NpcInputs.Visit)
+                {
+                    List<ReactionRequest> samples;
+                    if (!guestSeen.TryGetValue(template.RelicId, out samples))
+                    {
+                        samples = new List<ReactionRequest>();
+                        guestSeen[template.RelicId] = samples;
+                    }
+                    if (!samples.Exists(s => NpcLineCache.TemplateKeyOf(s) == key))
+                    {
+                        samples.Add(template);
+                    }
+                }
                 foreach (PrefetchJob queued in prefetchJobs)
                 {
                     if (queued.IsTemplate == isTemplate && queued.Key == key)
@@ -1627,7 +2047,7 @@ namespace Jamkkaebi.Npc
                             queued.UrgentSeq = ++urgentCounter;
                         }
                         // 합쳐도 상황마다 둘 수 있는 수(MaxPerKey)를 넘지 않는다 — 넘기면 다 찬 뒤에도 넣지 못하는 생성을 실패가 쌓일 때까지 거듭한다
-                        queued.Count = Math.Max(queued.Count, Math.Min(count, Math.Max(1, Cache.MaxPerKey)));
+                        queued.Count = Math.Max(queued.Count, Math.Min(count, CountCapOf(template)));
                         // 일꾼이 이 작업을 다 만들었다고 보고 지우려는 참일 수 있다 — 표시해 두면 지우지 않고 다시 본다 (Copilot 리뷰: 꺼내 간 만큼의 다시 만들기가 사라졌다).
                         // 실패가 쌓여 그만두려던 작업이면 새로 줄에 넣은 것처럼 실패를 다시 센다 (지워진 뒤 새로 넣었을 때와 같게)
                         queued.Refreshed = true;
@@ -1642,12 +2062,14 @@ namespace Jamkkaebi.Npc
                 prefetchJobs.Add(new PrefetchJob
                 {
                     IsTemplate = isTemplate, Template = template, Variants = new List<ReactionRequest> { template }, Key = key,
-                    Count = Math.Min(count, Math.Max(1, Cache.MaxPerKey)), NextVariation = template.Variation, UrgentSeq = urgent ? ++urgentCounter : 0
+                    Count = Math.Min(count, CountCapOf(template)), NextVariation = template.Variation, UrgentSeq = urgent ? ++urgentCounter : 0
                 });
                 if (!prefetchRunning)
                 {
                     prefetchRunning = true;
-                    prefetchWorker = RunPrefetchWorker();
+                    // 일꾼은 스레드 풀에서 시작한다 — 바로 부르면 첫 await 까지(작업 고르기·보관 대사 세기·생성 시작, 생성기가 바로 답하면 대사 넣기·처음 이름 짓기 정리까지)
+                    // 넣은 쪽 스레드(게임의 메인 스레드일 수 있다)에서 이 gate 를 쥔 채 돌아, 그동안 다른 스레드의 요청·넣기가 막혔고 정리의 잠금 범위도 겉의 잠금에 가려졌다 (CodeRabbit 리뷰)
+                    prefetchWorker = Task.Run(() => RunPrefetchWorker());
                 }
             }
         }
@@ -1782,6 +2204,7 @@ namespace Jamkkaebi.Npc
                     if (hold == 0 && status == NpcModelStatus.Ready)
                     {
                         Dictionary<PrefetchJob, int> stocked = StockOf();
+                        int queuedCount;
                         lock (gate)
                         {
                             job = NextJob(stocked);
@@ -1790,8 +2213,14 @@ namespace Jamkkaebi.Npc
                                 prefetchRunning = false;
                                 return;
                             }
+                            queuedCount = prefetchJobs.Count;
                         }
                         hold = PlayerHoldMs(job); // 고른 작업이 다른 도깨비로 넘어가 아직 비켜 둘 때
+                        Action<ReactionRequest, int, int> picked = AfterNextJobForTest;
+                        if (picked != null)
+                        {
+                            picked(job.Template, hold, queuedCount); // 시험용: 고른 작업·비켜 둘 시간·그때 줄의 작업 수. 게임에서는 null
+                        }
                     }
                     else
                     {
@@ -1847,6 +2276,40 @@ namespace Jamkkaebi.Npc
                 {
                     prefetchRunning = false;
                 }
+            }
+        }
+
+        // 처음 이름 짓기 대사를 방금 넣은 작업이 그 사이 줄에서 빠졌고(처음 이름 짓기를 마침·CancelPrefetch) 그 도깨비의 처음 이름 짓기가 줄에 없으면,
+        // 방금 넣은 대사도 쓸 일이 없어 지운다. 줄에 다시 들어왔으면(되돌린 뒤 로딩) 그 작업의 대사이기도 해 지우지 않는다.
+        // 확인과 지우기를 한 잠금(gate) 안에서 한다 — 나눠 하면 확인을 지난 뒤 다시 넣은 작업의 대사까지 지워, 그 작업이 쓸 수 있던 대사를 다시 만들었다 (CodeRabbit 리뷰).
+        // 줄에 넣기(EnqueuePrefetch)도 gate 안이라, 다시 넣기는 확인 앞(대사를 남김)이나 지운 뒤(새로 만듦)에만 온다
+        private void RemoveFirstNamingIfRetired(PrefetchJob job)
+        {
+            bool removed = false;
+            lock (gate)
+            {
+                if (!IsQueued(job) && !FirstNamingQueued(job.Template.RelicId))
+                {
+                    Action<ReactionRequest> between = BeforeFirstNamingCleanupForTest;
+                    if (between != null)
+                    {
+                        between(job.Template);
+                    }
+                    removed = Cache.RemoveFirstNaming(job.Template.RelicId) > 0;
+                }
+            }
+            if (removed)
+            {
+                SaveSoon();
+            }
+        }
+
+        // 그 도깨비의 처음 이름 짓기 작업이 줄에 있는지
+        private bool FirstNamingQueued(int relicId)
+        {
+            lock (gate)
+            {
+                return prefetchJobs.Exists(queued => queued.Template.RelicId == relicId && NpcNaming.IsFirstNaming(queued.Template));
             }
         }
 
@@ -1915,6 +2378,14 @@ namespace Jamkkaebi.Npc
                         }
                         lock (gate)
                         {
+                            // 위의 확인(IsQueued)을 지난 뒤 이 작업이 줄에서 빠졌으면(처음 이름 짓기를 마침·CancelPrefetch) 모델에 넣지 않고 끝낸다 — 빼는 쪽은 아직 적지 않은
+                            // 열쇠(prefetchKey)를 몰라 이 생성을 멈추지 못한다. 쓸 일 없는 생성이 뒤의 작업을 한 번(폰은 수십 초) 미뤘다 (CodeRabbit 리뷰)
+                            if (!IsQueued(job))
+                            {
+                                prefetchCts = null;
+                                prefetchPreempted = false;
+                                return true;
+                            }
                             // 위의 확인을 지나 정말 모델에 들어가는 생성만 같은 도깨비의 미리 읽기가 맡길 수 있다 (PrepareAsync).
                             // 확인 전에 세우면, 미리 읽기가 맡긴 뒤에 이 생성이 위의 확인에서 스스로 멈춰 둘 다 하지 않게 된다
                             prefetchRelicId = job.Template.RelicId;
@@ -1992,6 +2463,10 @@ namespace Jamkkaebi.Npc
                             {
                                 job.Failures = 0;
                                 job.UrgentSeq = 0;
+                            }
+                            if (NpcNaming.IsFirstNaming(job.Template))
+                            {
+                                RemoveFirstNamingIfRetired(job);
                             }
                             if (job.IsTemplate)
                             {

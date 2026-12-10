@@ -1793,7 +1793,7 @@ def refit_particle(noun, tail):
     ㄹ 받침: 으로→로. 께서→이/가, 께→한테(반말 도깨비는 높이지 않는다)."""
     if not tail or not noun:
         return tail
-    batchim = _has_batchim(noun[-1])
+    batchim = has_final(noun)
     if tail.startswith("께서"):
         return ("이" if batchim else "가") + tail[2:]
     if tail.startswith("께"):
@@ -1811,7 +1811,7 @@ def refit_particle(noun, tail):
             if tail.startswith(a):
                 return b + tail[1:]
         return tail
-    if (ord(noun[-1]) - 0xAC00) % 28 == 8 and tail.startswith("으로"):
+    if final_kind(noun) == 2 and tail.startswith("으로"):
         return "로" + tail[2:]
     return tail
 
@@ -2153,7 +2153,7 @@ def fix_statement_question(line):
 # 받침 있는 닉네임을 쉼표 뒤 말끝에서 '이'로 부른 꼴 ("드디어 나타났다, 도윤이!" — 2026-12-04 23:59 시험 S36 #1). 부르는 말은 '아'다 ("도윤아!").
 # "도윤이 왔네"처럼 뒤에 말이 이어지는 '이'(주어)는 건드리지 않는다. C# NpcLineChecks.FixNameVocative 와 같다
 def fix_name_vocative(line, call_name):
-    if not line or not call_name or call_name == STRANGER or not _has_batchim(call_name[-1]):
+    if not line or not call_name or call_name == STRANGER or not has_final(call_name):
         return line
     return re.sub("(,[ \t]*)" + re.escape(call_name) + "이(?=[!?.~…]*$)", lambda m: m.group(1) + call_name + "아", line)
 
@@ -2174,7 +2174,29 @@ CALL_PREFIX_SKIP = ("내", "우리", "오랜", "새", "좋은", "단골", "온")
 
 
 def _has_batchim(ch):
+    """한 글자의 받침 (낱말 안의 형태 규칙용). 낱말(이름·닉네임·호칭) 뒤 조사는 has_final 을 쓴다"""
     return "가" <= ch <= "힣" and (ord(ch) - 0xAC00) % 28 != 0
+
+
+def final_kind(word):
+    """낱말 끝 받침: 0 없음, 1 있음, 2 ㄹ. 숫자는 읽는 소리로(1 일·3 삼·6 육·7 칠·8 팔·0 영), 영문 등은 받침 없음. 빈 글은 0.
+    낱말(이름·닉네임·호칭) 뒤 조사·부르는 말을 고르는 곳은 모두 이것을 쓴다 (2026-12-10 — 곳마다 한글 받침만 보아 닉네임 '도윤7'의 조사가 어긋났다).
+    C# NpcLineSlots.FinalKind 와 같다"""
+    if not word:
+        return 0
+    ch = word[-1]
+    if "가" <= ch <= "힣":
+        final = (ord(ch) - 0xAC00) % 28
+        return 0 if final == 0 else 2 if final == 8 else 1
+    if ch in "178":
+        return 2
+    if ch in "036":
+        return 1
+    return 0
+
+
+def has_final(word):
+    return final_kind(word) != 0
 
 
 def unify_player_call(line, call_name, nickname=None):
@@ -2191,7 +2213,7 @@ def unify_player_call(line, call_name, nickname=None):
             return m.group(0)
         if call_name == STRANGER or not m.group(2):
             return call_name
-        return call_name + ("아" if _has_batchim(call_name[-1]) else "야")
+        return vocative(call_name)
 
     return rx.sub(sub, line)
 
@@ -2270,7 +2292,7 @@ def _after_modifier(line, index):
 def player_pronouns_to_name(line, call_name):
     if not line or not call_name:
         return line
-    batchim = _has_batchim(call_name[-1])
+    batchim = has_final(call_name)
     dropped = []
 
     def particle(p):
@@ -2389,7 +2411,7 @@ OWNER_PARTICLES = {"께서": ("가", "이"), "이": ("가", "이"), "가": ("가
 def owner_to_call(text, call_name):
     if not text or not call_name:
         return text
-    batchim = _has_batchim(call_name[-1])
+    batchim = has_final(call_name)
 
     def sub(m):
         particle = m.group(1)
@@ -2443,7 +2465,7 @@ def fix_call_honorific(line, call_name):
     C# NpcLineChecks.FixCallHonorific 와 같다."""
     if not line or not call_name:
         return line
-    batchim = _has_batchim(call_name[-1])
+    batchim = has_final(call_name)
     c = re.escape(call_name)
     line = re.sub(c + "(?:님)?께서", call_name + ("이" if batchim else "가"), line)
     return re.sub(c + "(?:님)?께(?![가-힣])", call_name + "한테", line)
@@ -2694,7 +2716,7 @@ PLAIN_TAIL_RE = re.compile(r"^(.*?)([.!?…~。]*)$", re.S)   # '。'도 끝 부
 
 def vocative(address):
     """부르는 말: '발굴자'는 그대로, 닉네임은 받침에 따라 '아'·'야'. C# NpcLineSlots.Vocative 와 같다."""
-    return address if address == STRANGER else address + ("아" if _has_batchim(address[-1]) else "야")
+    return address if address == STRANGER else address + ("아" if has_final(address) else "야")
 
 
 def call_plain(line, address, limit):
@@ -3460,9 +3482,9 @@ def wrong_particle(line, nouns):
     for noun in known:
         for m in re.finditer("(?<![가-힣])" + re.escape(noun) + "([가-힣]+)", line):
             tail = m.group(1)
-            if not _has_batchim(noun[-1]):
+            if not has_final(noun):
                 wrong = VOWEL_WRONG_TAIL_RE.match(tail)
-            elif (ord(noun[-1]) - 0xAC00) % 28 == 8:
+            elif final_kind(noun) == 2:
                 wrong = tail.startswith("으로") or (tail != "로" and CONSONANT_WRONG_TAIL_RE.match(tail))
             else:
                 wrong = CONSONANT_WRONG_TAIL_RE.match(tail)

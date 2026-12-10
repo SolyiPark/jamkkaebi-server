@@ -1135,6 +1135,117 @@ namespace Jamkkaebi.Npc
             }
         }
 
+        /// <summary>
+        /// 그 도깨비의 '처음 지어 준 이름' 반응(NpcNaming.IsFirstNaming) 대사를 모두 버린다 — 거리(보통·닉네임·닮음)와 상관없이. 버린 수를 돌려준다.
+        /// 처음 이름 짓기는 한 번 쓰고 끝나 남은 대사를 쓸 일이 없다 (2026-12-10). 칸 있는 대사(TemplateKeyOf)와 서버 값까지 같은 대사(KeyOf — Prefetch 로 미리 만든 것)를
+        /// 함께 버린다 — 서버 값까지 같은 대사가 남으면 먼저 찾는 그 대사를 다시 꺼냈다 (CodeRabbit 리뷰). 열쇠의 머리(도깨비·주인 장면·이름 짓기)와
+        /// 사실 목록의 name_change=first 로 가른다 — 사실은 값의 경계대로 읽는다(HasFirstNamingFact). 이름 바꾸기·되돌리기 대사는 남긴다.
+        /// </summary>
+        public int RemoveFirstNaming(int relicId)
+        {
+            string templateHead = new KeyWriter(TemplatePrefix).Add(relicId).Add(InteractionMode.Owner.ToString()).Add(NpcInputs.Name).ToString();
+            string exactHead = new KeyWriter(ExactPrefix).Add(relicId).Add(InteractionMode.Owner.ToString()).Add(NpcInputs.Name).ToString();
+            int removed = 0;
+            lock (gate)
+            {
+                foreach (string key in new List<string>(entries.Keys))
+                {
+                    string head = key.StartsWith(templateHead, StringComparison.Ordinal) ? templateHead
+                            : key.StartsWith(exactHead, StringComparison.Ordinal) ? exactHead : null;
+                    if (head != null && HasFirstNamingFact(key, head.Length))
+                    {
+                        removed += entries[key].Count;
+                        entries.Remove(key);
+                    }
+                }
+            }
+            return removed;
+        }
+
+        // 열쇠(KeyOf·TemplateKeyOf)의 사실 목록에 name_change=first 가 있는지. start 는 머리(도깨비·상대·선택지) 바로 뒤.
+        // 상황 문장·후보를 KeyWriter 가 지은 차례와 길이대로 건너뛰고 사실 목록만 본다 — 글 찾기로 보면 상황 문장·기억 속의 같은 글자("11:name_change;5:first;")를
+        // 처음 이름 짓기로 읽어 이름 바꾸기 대사까지 지웠다 (CodeRabbit 리뷰). 꼴이 맞지 않는 열쇠는 처음 이름 짓기가 아니다
+        private static bool HasFirstNamingFact(string key, int start)
+        {
+            try
+            {
+                var reader = new KeyReader(key, start);
+                reader.Next(); // 상황 문장
+                int candidates = reader.Count();
+                for (int i = 0; i < candidates; i++)
+                {
+                    reader.Next(); // 행동
+                    int targets = reader.Count();
+                    for (int t = 0; t < targets; t++)
+                    {
+                        reader.Next();
+                    }
+                }
+                int facts = reader.Count();
+                for (int i = 0; i < facts; i++)
+                {
+                    string factKey = reader.Next();
+                    string factValue = reader.Next();
+                    if (factKey == NpcFactKeys.NameChange && factValue == NpcNaming.First)
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            catch (FormatException)
+            {
+                return false;
+            }
+            catch (OverflowException)
+            {
+                return false;
+            }
+        }
+
+        // KeyWriter 가 지은 열쇠 글을 그 차례대로 읽는 것 (HasFirstNamingFact). 값은 "길이:값;", null 은 "-;", 목록은 개수(null 이면 "-;") 뒤에 항목
+        private sealed class KeyReader
+        {
+            private readonly string text;
+            private int at;
+
+            public KeyReader(string text, int start)
+            {
+                this.text = text;
+                at = start;
+            }
+
+            // 값 하나 (null 이면 null). 꼴이 맞지 않으면 FormatException
+            public string Next()
+            {
+                if (at + 1 < text.Length && text[at] == '-' && text[at + 1] == ';')
+                {
+                    at += 2;
+                    return null;
+                }
+                int colon = text.IndexOf(':', at);
+                if (colon <= at)
+                {
+                    throw new FormatException();
+                }
+                int length = int.Parse(text.Substring(at, colon - at), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture);
+                if (length > text.Length - colon - 2 || text[colon + 1 + length] != ';')
+                {
+                    throw new FormatException();
+                }
+                string value = text.Substring(colon + 1, length);
+                at = colon + 2 + length;
+                return value;
+            }
+
+            // 목록의 항목 수 (null 이면 0)
+            public int Count()
+            {
+                string count = Next();
+                return count == null ? 0 : int.Parse(count, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture);
+            }
+        }
+
         // 잠금 안에서 부른다. 시간이 지난 것을 버리고 남은 목록을 돌려준다. 읽기만 하는 호출이 칸(열쇠)을 만들지 않게 없으면 빈 목록(보관하지 않는다)을 돌려준다
         private List<Entry> Live(string key)
         {

@@ -118,6 +118,15 @@ namespace Jamkkaebi.Npc
 
         public static string Write(string version, IEnumerable<NpcLineCache.StoredTemplate> templates, IDictionary<string, List<string>> recent)
         {
+            return Write(version, templates, recent, null);
+        }
+
+        /// <summary>
+        /// 위와 같되 그 자리 생성 시간의 표본(ms, 오래된 것부터 — NpcRequestManager 의 느린 기기 판정)도 "S(탭)ms" 줄로 남긴다 (2026-12-10).
+        /// 앱을 다시 켜도 느린 기기인 줄 알아, 켤 때마다 첫 요청이 그 자리에서 만들어 보며 뒤의 생성을 멈추지 않게 한다. 버전이 같을 때만 되읽는다(모델이 바뀌면 다시 잰다).
+        /// </summary>
+        public static string Write(string version, IEnumerable<NpcLineCache.StoredTemplate> templates, IDictionary<string, List<string>> recent, IEnumerable<long> liveSamples)
+        {
             var builder = new StringBuilder();
             builder.Append(Header).Append('\t').Append(FormatVersion).Append('\t').Append(Escape(version)).Append('\n');
             if (templates != null)
@@ -146,6 +155,13 @@ namespace Jamkkaebi.Npc
                     }
                 }
             }
+            foreach (long ms in liveSamples ?? new long[0])
+            {
+                if (ms >= 0)
+                {
+                    builder.Append("S\t").Append(ms.ToString(CultureInfo.InvariantCulture)).Append('\n');
+                }
+            }
             return builder.ToString();
         }
 
@@ -156,8 +172,17 @@ namespace Jamkkaebi.Npc
         public static bool TryRead(string text, string version, out List<NpcLineCache.StoredTemplate> templates, out Dictionary<string, List<string>> recent,
                                    out bool versionMatched)
         {
+            List<long> liveSamples;
+            return TryRead(text, version, out templates, out recent, out liveSamples, out versionMatched);
+        }
+
+        /// <summary>위와 같되 그 자리 생성 시간의 표본("S" 줄, 오래된 것부터)도 읽는다. 버전이 다르면 비어 있다.</summary>
+        public static bool TryRead(string text, string version, out List<NpcLineCache.StoredTemplate> templates, out Dictionary<string, List<string>> recent,
+                                   out List<long> liveSamples, out bool versionMatched)
+        {
             templates = new List<NpcLineCache.StoredTemplate>();
             recent = new Dictionary<string, List<string>>();
+            liveSamples = new List<long>();
             versionMatched = false;
             if (string.IsNullOrEmpty(text))
             {
@@ -204,6 +229,14 @@ namespace Jamkkaebi.Npc
                         recent[key] = lines;
                     }
                     lines.Add(Unescape(cells[2]));
+                }
+                else if (cells[0] == "S" && cells.Length == 2 && versionMatched)
+                {
+                    long ms;
+                    if (long.TryParse(cells[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out ms) && ms >= 0)
+                    {
+                        liveSamples.Add(ms);
+                    }
                 }
             }
             return true;
