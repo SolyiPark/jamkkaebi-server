@@ -230,7 +230,9 @@ namespace Jamkkaebi.Npc
 
         /// <summary>
         /// 이름 짓기: 그 이름에서 기뻐할 거리(name_hook)의 풀을 먼저, 없으면 바뀐 꼴(name_change: first · rename · restore)의 풀을 쓴다.
-        /// 풀의 대사는 이름을 담지 않는다 — 조사가 이름의 받침에 따라 달라지고, 부를 수 없는 이름에도 그대로 쓴다.
+        /// 풀에는 이름 칸({이름}{조사:이라는}) 대사와 이름 없는 대사가 함께 있다 (2026-12-10). 부를 수 있는 이름(spirit_name 사실이 있음)이면 이름 칸 대사만 써서
+        /// 받은 이름에 바로 반응하고("야호, 보리라니 진짜 멋지다!"), 부를 수 없는 이름이면 칸을 채우지 못해 이름 없는 대사를 쓴다.
+        /// 미리 만든 대사가 없거나 모델이 실패했을 때 나가는 대사라, 이름을 받은 순간에 그 이름을 말해야 한다.
         /// </summary>
         private string NameLine(ReactionRequest request, SpiritLines spirit)
         {
@@ -254,19 +256,24 @@ namespace Jamkkaebi.Npc
             // 닮음 풀은 닮은 것 칸("내 {닮은것}{것조사:이랑} 꼭 닮은 이름이야!")으로 그 이름이 닮은 것을 말한다 (2026-12-09 세 번째) — 채울 수 없는 대사(닮은 것이 없음)는 뺀다
             SlotValues actual = SlotValues.FromRequest(request);
             var filled = new List<string>(lines.Count);
+            var named = new List<string>(lines.Count);
             foreach (string line in lines)
             {
                 string text = NpcLineSlots.Fill(line, actual);
                 if (!string.IsNullOrEmpty(text))
                 {
                     filled.Add(text);
+                    if (NpcLineSlots.HasNameSlot(line))
+                    {
+                        named.Add(text); // 받은 이름을 넣은 대사 — 있으면 이것만 (2026-12-10)
+                    }
                 }
             }
             if (filled.Count == 0)
             {
                 return null;
             }
-            return Pick(request.RelicId + ":" + NpcActions.LikeName + ":" + variant, filled, request.RecentLines);
+            return Pick(request.RelicId + ":" + NpcActions.LikeName + ":" + variant, named.Count > 0 ? named : filled, request.RecentLines);
         }
 
         private string StoryLine(ReactionRequest request, SpiritLines spirit)

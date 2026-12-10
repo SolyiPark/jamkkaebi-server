@@ -130,6 +130,10 @@ namespace Jamkkaebi.Npc
         private StoryTicket story;
         private int finished;
 
+        // 이 요청을 만든 구성기와 입력(베낀 것) — 띄운 뒤 기억이 바뀌면 구성기가 그 도깨비의 다음 안부를 미리 만들게 한다 (NpcContextBuilder.PrefetchTo, 2026-12-10)
+        internal NpcContextBuilder Builder;
+        internal NpcContextInput Source;
+
         /// <summary>이 요청에 담긴 실화 번호. 이야기 듣기가 아니거나 자료가 없으면 -1.</summary>
         public int StoryIndex
         {
@@ -162,6 +166,12 @@ namespace Jamkkaebi.Npc
             if (MemoryToMark != null)
             {
                 MemoryToMark.Recalled = true;
+            }
+            if (Builder != null && (MemoryToSave != null || MemoryToMark != null))
+            {
+                // 기억이 바뀌었다(들려준 이야기를 남김·지난 대화를 꺼냄·꺼낸 뒤 한 번 쉼) — 다음 안부가 다른 상황이 된다. 게임이 PrefetchTemplates 를 다시 부르지 않아도
+                // 그 안부를 줄에 넣는다 (2026-12-10 기기 로그: 이야기를 들은 지 7분 뒤의 안부가 미리 만든 것 없이 그 자리에서 만들다 시간 초과 → 까먹은 말)
+                Builder.MemoryChanged(this);
             }
             return MemoryToSave;
         }
@@ -238,6 +248,8 @@ namespace Jamkkaebi.Npc
             }
             this.personas = personas;
             this.stories = stories;
+            IncludeNamingInPrefetch = true; // 2026-12-10: 이름 짓기도 로딩 때부터 미리 만든다 (PrefetchTemplates)
+            IncludeGuestInPrefetch = true;  // 2026-12-10: 손님 관람도 로딩 때부터 (배치 안 된 도깨비는 모델이 놀 때만 — NpcRequestManager.SetDisplayedRelics)
         }
 
         /// <summary>
@@ -260,8 +272,12 @@ namespace Jamkkaebi.Npc
                 ContentVersion = personas.contentVersion,
                 Variation = NextVariation(input)
             };
-            var context = new NpcContext { Request = request, KeyFact = "none" };
+            var context = new NpcContext { Request = request, KeyFact = "none", Builder = this, Source = Copy(input) };
             bool owner = input.Mode == InteractionMode.Owner;
+            if (owner)
+            {
+                Learn(input);
+            }
 
             // 친밀도: 주인이 이 도깨비를 관리한 누적 횟수가 3·7·12·20번을 채울 때마다 한 단계 (게임의 IntimacyPolicy 와 같은 기준).
             // 손님은 관리하지 않으므로 최근 30일 방문한 날 수로 같은 단계를 매긴다. 3단계부터 닉네임으로 부르고, 0~2단계(또는 닉네임 없음)는 '발굴자'
@@ -381,6 +397,7 @@ namespace Jamkkaebi.Npc
         /// 단 관리하기(정화)는 다음 정화 때 쓸 대사라 선명·흐려짐·재봉인 세 상태를 모두 만든다(CareSamples) — 주인 장면은 탭 인사·안부·정화 셋으로 5개.
         /// 지금 재봉인이거나 한 칸 올라 흐려짐이면, 마저 닦아 선명이 되는 정화도 만든다 — 6개.
         /// 안부가 지난 대화 꺼내기면 그다음 안부(꺼낸 뒤 한 번 쉬는 평소 안부)도 만든다 — 하나 더.
+        /// 주인 장면이면 끝에 이름 짓기 견본(PrefetchNamingTemplates)도 붙인다 (2026-12-10, IncludeNamingInPrefetch — state.PreviousSpiritName 에 지금 이름을 넣는다).
         /// </summary>
         public List<ReactionRequest> PrefetchTemplates(NpcContextInput state)
         {
@@ -403,6 +420,26 @@ namespace Jamkkaebi.Npc
             {
                 inputs.Add(NpcInputs.Visit);
             }
+            AddTemplates(state, inputs, requests);
+            // 손님 관람도 로딩 때부터 (2026-12-10 기기 로그: 로딩에 넣지 않아 처음 관람은 늘 그 자리 생성 → 시간 초과 → 까먹은 말, 다음은 기본 대사).
+            // 배치된 도깨비는 다른 상황처럼, 배치 안 된(도감에만 있는) 도깨비는 모델이 놀 때만 만든다 — 요청 관리자가 배치(SetDisplayedRelics)로 차례를 정한다
+            if (IncludeGuestInPrefetch && state.Mode == InteractionMode.Owner)
+            {
+                requests.AddRange(PrefetchTemplates(GuestCopy(state)));
+            }
+            // 이름 짓기도 로딩 때부터 (2026-12-10): 이름 짓기 화면을 열 때 넣으면 폰(대사 하나에 수십 초)에서는 이름을 다 치기 전에 끝난 적이 없다.
+            // 지금 이름(state.PreviousSpiritName — 작업대·상세의 relic.spiritName)이 기본 이름이거나 비었으면 처음 지어 줌 셋, 아니면 바꿈·되돌림.
+            // 요청 관리자는 이것을 안부 묻기 뒤에 만들고(FillTier), 로딩 화면은 기다리지 않는다(WaitForPrefetchAsync)
+            if (IncludeNamingInPrefetch && state.Mode == InteractionMode.Owner)
+            {
+                requests.AddRange(PrefetchNamingTemplates(state));
+            }
+            return requests;
+        }
+
+        // 그 상태·선택지들의 견본을 requests 에 더한다 (PrefetchTemplates · AskStatusTemplates)
+        private void AddTemplates(NpcContextInput state, List<string> inputs, List<ReactionRequest> requests)
+        {
             // 손님 방문은 처음 온 친구와 단골이 다른 후보(인사 / 알아보기)를 쓰므로 견본을 둘 만든다.
             // 같은 날 다시 온 친구도 상황 문장이 달라 열쇠가 다르다 — 견본이 없으면 그 손님은 늘 그 자리에서 모델을 돌렸다 (CodeRabbit 리뷰). 셋째 견본으로 만든다
             var visitSamples = new List<List<DateTime>>();
@@ -457,7 +494,156 @@ namespace Jamkkaebi.Npc
                     }
                 }
             }
+        }
+
+        /// <summary>
+        /// PrefetchTemplates 가 이름 짓기 견본(PrefetchNamingTemplates)도 넣는지. 기본 true (2026-12-10). 이름을 아는 상태를 넘긴다 —
+        /// state.PreviousSpiritName 에 지금 이름(relic.spiritName)을, 기본 이름이 페르소나 이름과 다르면 state.DefaultSpiritName 도. 지금 이름을 비우면 처음 지어 줌 견본을 만든다.
+        /// </summary>
+        public bool IncludeNamingInPrefetch { get; set; }
+
+        /// <summary>
+        /// PrefetchTemplates 가 주인 장면이면 그 도깨비의 손님 관람 견본(처음 온 친구·단골·오늘 다시 온 친구, 셋)도 넣는지. 기본 true (2026-12-10).
+        /// 배치 안 된 도깨비의 것도 넣는다 — 요청 관리자는 배치된 도깨비의 것을 다른 상황처럼, 배치 안 된 것은 모델이 놀 때만 만든다(NpcRequestManager.SetDisplayedRelics).
+        /// </summary>
+        public bool IncludeGuestInPrefetch { get; set; }
+
+        /// <summary>
+        /// 기억이 바뀐 뒤의 안부를 미리 만들 요청 관리자 (2026-12-10). 넣으면 <see cref="NpcContext.Finish"/> 가 대화 기억을 바꿀 때(들려준 이야기를 남김 · 지난 대화를 꺼냄 ·
+        /// 꺼낸 뒤 한 번 쉼) 그 도깨비의 다음 안부 견본을 만들어 이 관리자의 줄에 넣는다(PrefetchTemplate). 게임은 시작할 때 한 번 <c>builder.PrefetchTo = manager</c> 를 넣으면 된다.
+        /// <para>왜: 안부는 기억에 따라 상황(열쇠)이 바뀌는데 견본은 로딩 때의 기억으로만 만들었다 — 이야기를 들은 뒤의 안부(지난 대화 꺼내기)는 아무도 줄에 넣지 않아
+        /// 모델이 놀고 있어도 만들지 않았고, 다시 채우지 않는 요청이라 느린 기기에서도 그 자리에서 만들다 늘 시간을 넘겼다(2026-12-10 기기 로그 1226초).</para>
+        /// <para>다음 안부는 Finish 한 요청의 입력에 바뀐 기억을 더해 만든다. 그 입력에 선명도·마지막 관리·기억이 비었으면(이야기 요청에 넘기지 않은 게임) 이 도깨비의
+        /// 가장 최근 주인 장면 입력(Build·PrefetchTemplates)의 값을 쓴다. 관리 요청의 선명도는 관리 전 값이라 쓰지 않는다.</para>
+        /// </summary>
+        public NpcRequestManager PrefetchTo { get; set; }
+
+        // 도깨비마다 가장 최근에 받은 주인 장면 입력의 값 (MemoryChanged 가 비어 있는 값을 채운다). knownGate 안에서 읽고 쓴다
+        private readonly Dictionary<int, NpcContextInput> known = new Dictionary<int, NpcContextInput>();
+        private readonly object knownGate = new object();
+
+        // 주인 장면 입력의 값을 기억한다. 비어 있는 값은 덮지 않는다. 관리 요청의 선명도·마지막 관리는 관리 전 값이라 기억하지 않는다
+        private void Learn(NpcContextInput input)
+        {
+            lock (knownGate)
+            {
+                NpcContextInput k;
+                if (!known.TryGetValue(input.RelicId, out k))
+                {
+                    k = new NpcContextInput { RelicId = input.RelicId, Mode = InteractionMode.Owner };
+                    known[input.RelicId] = k;
+                }
+                k.Today = input.Today;
+                k.Now = input.Now;
+                if (!string.IsNullOrEmpty(input.Clarity) && input.Input != NpcInputs.Care)
+                {
+                    k.Clarity = input.Clarity;
+                    k.LastPurifiedAt = input.LastPurifiedAt;
+                }
+                if (!string.IsNullOrEmpty(input.AwakeningStage))
+                {
+                    k.AwakeningStage = input.AwakeningStage;
+                }
+                if (input.CareCount.HasValue)
+                {
+                    k.CareCount = input.CareCount;
+                }
+                if (input.Nickname != null)
+                {
+                    k.Nickname = input.Nickname;
+                }
+                if (input.RealStory != null)
+                {
+                    k.RealStory = input.RealStory;
+                }
+                if (input.Memory != null && input.Memory.Count > 0)
+                {
+                    k.Memory = new List<MemoryEntry>(input.Memory);
+                }
+            }
+        }
+
+        // NpcContext.Finish 가 기억을 바꾼 뒤 부른다: 그 도깨비의 다음 안부 견본을 PrefetchTo 의 줄에 넣는다. 예외를 던지지 않는다 (Finish 는 게임의 마무리라 실패하면 안 된다)
+        internal void MemoryChanged(NpcContext context)
+        {
+            NpcRequestManager to = PrefetchTo;
+            NpcContextInput source = context.Source;
+            if (source == null || source.Mode != InteractionMode.Owner)
+            {
+                return;
+            }
+            try
+            {
+                NpcContextInput next = Copy(source);
+                lock (knownGate)
+                {
+                    NpcContextInput k;
+                    if (known.TryGetValue(source.RelicId, out k))
+                    {
+                        if (string.IsNullOrEmpty(next.Clarity) || next.Input == NpcInputs.Care)
+                        {
+                            next.Clarity = k.Clarity;
+                            next.LastPurifiedAt = k.LastPurifiedAt;
+                        }
+                        next.AwakeningStage = next.AwakeningStage ?? k.AwakeningStage;
+                        next.CareCount = next.CareCount ?? k.CareCount;
+                        next.RealStory = next.RealStory ?? k.RealStory;
+                        if ((next.Memory == null || next.Memory.Count == 0) && k.Memory != null)
+                        {
+                            next.Memory = new List<MemoryEntry>(k.Memory);
+                        }
+                    }
+                }
+                if (context.MemoryToSave != null)
+                {
+                    next.Memory.Add(context.MemoryToSave);   // 게임이 뒤에 붙이는 것과 같다 (MemoryToMark 의 꺼냈음 표시는 Finish 가 이미 바꿨다 — 같은 객체)
+                }
+                Learn(next);
+                if (to == null || string.IsNullOrEmpty(next.Clarity))
+                {
+                    return;   // 선명도를 모르면 안부 견본을 만들 수 없다 (PrefetchTemplates 와 같다)
+                }
+                foreach (ReactionRequest template in AskStatusTemplates(next))
+                {
+                    to.PrefetchTemplate(template);
+                }
+            }
+            catch (Exception)
+            {
+                // 미리 만들지 못해도 마무리는 끝난다 — 그 안부는 쓸 때 그 자리에서 만들거나 기본 대사
+            }
+        }
+
+        // 그 상태의 안부 견본 (PrefetchTemplates 의 안부 — 지난 대화를 꺼낼 차례면 그다음 평소 안부도)
+        internal List<ReactionRequest> AskStatusTemplates(NpcContextInput state)
+        {
+            var requests = new List<ReactionRequest>();
+            AddTemplates(state, new List<string> { NpcInputs.AskStatus }, requests);
             return requests;
+        }
+
+        // 주인 장면 입력으로 손님 관람 견본을 만들 입력 (같은 도깨비·같은 날. 손님 장면은 선명도·기억을 쓰지 않는다)
+        private static NpcContextInput GuestCopy(NpcContextInput state)
+        {
+            return new NpcContextInput
+            {
+                RelicId = state.RelicId, Mode = InteractionMode.Visitor, Input = NpcInputs.Visit, Today = state.Today, Now = state.Now,
+                AwakeningStage = state.AwakeningStage, RealStory = state.RealStory, DefaultSpiritName = state.DefaultSpiritName
+            };
+        }
+
+        // 입력을 베낀다 (기억 목록은 새 목록, 기억 항목은 같은 객체 — Finish 가 바꾼 꺼냈음 표시가 보이게)
+        private static NpcContextInput Copy(NpcContextInput input)
+        {
+            return new NpcContextInput
+            {
+                RelicId = input.RelicId, Mode = input.Mode, Input = input.Input, Today = input.Today, Clarity = input.Clarity, AwakeningStage = input.AwakeningStage,
+                LastPurifiedAt = input.LastPurifiedAt, ClarityAfterCare = input.ClarityAfterCare, CareCount = input.CareCount, RecentVisitDays = input.RecentVisitDays,
+                Now = input.Now, Nickname = input.Nickname, VisitDates = input.VisitDates != null ? new List<DateTime>(input.VisitDates) : null,
+                VisitedEarlierToday = input.VisitedEarlierToday, Memory = input.Memory != null ? new List<MemoryEntry>(input.Memory) : new List<MemoryEntry>(),
+                RealStory = input.RealStory, SpiritName = input.SpiritName, PreviousSpiritName = input.PreviousSpiritName, SpiritNameReset = input.SpiritNameReset,
+                DefaultSpiritName = input.DefaultSpiritName
+            };
         }
 
         /// <summary>
@@ -477,7 +663,8 @@ namespace Jamkkaebi.Npc
 
         /// <summary>
         /// 이름 짓기 반응을 <b>이름을 받기 전에</b> 미리 만들 요청들 (NpcRequestManager.PrefetchTemplate 에 넘긴다). 게임은 이름 짓기 화면(각성 리빌·정령 상세의 이름 수정)을
-        /// 열 때 부른다 — 사용자가 이름을 치는 동안 만들어 둔다. 모든 미리 만들기(PrefetchTemplates)에 넣지 않는 것은 드물게 쓰는 반응이라 폰에서 모델을 늘 더 돌리지 않으려는 것이다.
+        /// 열 때도 부를 수 있지만, 2026-12-10 부터는 로딩의 PrefetchTemplates 가 주인 장면이면 이것도 넣는다(IncludeNamingInPrefetch) — 폰은 대사 하나에 수십 초라
+        /// 화면을 열 때 넣으면 이름을 다 치기 전에 끝난 적이 없다. 요청 관리자는 이것을 안부 묻기 뒤에, 상황마다 2개(NpcRequestManager.NameTarget) 만든다.
         /// <list type="bullet">
         /// <item>견본 이름으로 만든다. 만든 대사의 이름은 {이름} 칸이 되고(NpcLineSlots), 열쇠(NpcLineCache.TemplateKeyOf)에는 이름이 없어 실제 이름이 오면 같은 꼴·거리의 대사를 채워 쓴다.</item>
         /// <item>거리 없음 · 짧음(두 글자) · 긺(여섯 글자 이상) · 되풀이 · 닉네임이 듦의 다섯 — 견본 이름이 그 거리가 되도록 골랐다. 닉네임이 든 이름은 견본 닉네임('다온')과

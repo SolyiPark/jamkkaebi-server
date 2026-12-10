@@ -165,6 +165,15 @@ namespace Jamkkaebi.Npc
                     && request.Candidates.Exists(c => c != null && c.ActionId == NpcActions.LikeName);
         }
 
+        /// <summary>
+        /// 처음 지어 준 이름에 대한 반응인지 (2026-12-10). 한 도깨비에게 한 번 쓰고 끝나는 상황이다 — 쓴 뒤에는 그 상황의 대사를 다시 채우지 않고,
+        /// 남은 대사와 미리 만들기도 지운다(NpcRequestManager). 원래 이름으로 되돌린 뒤 다시 지어 주면 또 '처음'이지만, 그때는 로딩의 미리 만들기가 다시 만든다.
+        /// </summary>
+        public static bool IsFirstNaming(ReactionRequest request)
+        {
+            return IsNaming(request) && request.FindFact(NpcFactKeys.NameChange) == First;
+        }
+
         /// <summary>원래 이름으로 되돌린 반응인지.</summary>
         public static bool IsRestore(ReactionRequest request)
         {
@@ -341,7 +350,7 @@ namespace Jamkkaebi.Npc
         private static bool ThingWithI(string name, string thing)
         {
             string bare = thing.Replace(" ", "");
-            return HasBatchim(bare) && name.Replace(" ", "") == bare + "이";
+            return NpcLineSlots.HasFinal(bare) && name.Replace(" ", "") == bare + "이";
         }
 
         // '…이'로 끝나는 이름 바로 뒤에 오면 그 이름 + 조사로만 읽히는 조사 — 받침 없는 말에 붙는 꼴이라 받침 있는 것 + '이'(주격·'이랑'·'이야'…)로는 읽히지 않는다 (CodeRabbit 리뷰).
@@ -942,12 +951,6 @@ namespace Jamkkaebi.Npc
         private static bool IsHangul(char c)
         {
             return c >= '가' && c <= '힣';
-        }
-
-        private static bool HasBatchim(string word)
-        {
-            char last = word[word.Length - 1];
-            return IsHangul(last) && (last - 0xAC00) % 28 != 0;
         }
 
         private static int CodePoints(string text)

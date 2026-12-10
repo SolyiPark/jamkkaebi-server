@@ -390,6 +390,10 @@ for recent, turn in (("", 0), ("", 1), ("", 2), ("", 3), ("하려던 말이 있�
                      ("하려던 말이 있었는데 까먹어버렸어...|하려던 말이 있었는데 까먹어버렸어ㅠ|하려던 말이 있었는데 까먹어버렸어ㅜㅜ", 1),
                      ("하려던 말이 있었는데 까먹어버렸어ㅜㅜ", 2)):
     FN_SAMPLES.append(("forgot", recent, str(turn)))
+# 2026-12-10 낱말 끝 받침 규칙 하나(C# NpcLineSlots.FinalKind · run.py final_kind): 낱말 뒤 조사·부르는 말을 고르는 모든 곳에 같은 닉네임을 넣어 C# 과 같은지.
+# 숫자(읽는 소리 — 7 칠·1 일 은 ㄹ, 3 삼 은 받침, 2 이 는 없음)·영문·'이'로 끝나는 닉네임을 넣는다 — 곳마다 한글 받침만 보던 규칙이 어긋난 자리다 (CodeRabbit 리뷰)
+for word in ("도윤", "하늘", "미소", "도윤7", "철수1", "보리3", "미소2", "Luna", "다온별", "루이"):
+    FN_SAMPLES.append(("finalRule", word, ""))
 # 새 4종(개굴이·석류동이)의 것 가운데 한 글자 것이 든 목록. C# Program 의 ownShort 와 같다
 OWN_SHORT = ["몸", "모자", "볼", "배", "다리", "석류", "귀", "모습"]
 # 다른 이름이 있는 것(향산이 '향', 봉이 '깃')이 든 목록. C# Program 의 ownAlias 와 같다
@@ -397,6 +401,12 @@ OWN_ALIAS = ["몸", "향", "연꽃", "깃", "리본", "모습"]
 
 
 def run_fn(kind, line, arg):
+    if kind == "finalRule":
+        w = line
+        return "|".join([str(run.final_kind(w)), run.vocative(w), run.refit_particle(w, "이라니"), run.refit_particle(w, "으로"),
+                         run.fix_call_honorific(w + "께서 왔네.", w), run.fix_name_vocative("드디어 왔다, " + w + "이!", w),
+                         run.unify_player_call("어서 와, 친구야!", w, w), run.wrong_particle(w + "이 왔어.", [w]) or "",
+                         run.wrong_particle(w + "가 왔어.", [w]) or "", run.player_pronouns_to_name("네가 왔구나!", w), run.owner_to_call("주인이 왔다.", w)])
     if kind == "greetingTail":
         return run.fix_greeting_tail(line)
     if kind == "cleanAsk":

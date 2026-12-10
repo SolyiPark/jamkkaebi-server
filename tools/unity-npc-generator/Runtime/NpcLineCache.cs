@@ -1135,6 +1135,29 @@ namespace Jamkkaebi.Npc
             }
         }
 
+        /// <summary>
+        /// 그 도깨비의 '처음 지어 준 이름' 반응(NpcNaming.IsFirstNaming) 칸 있는 대사를 모두 버린다 — 거리(보통·닉네임·닮음)와 상관없이. 버린 수를 돌려준다.
+        /// 처음 이름 짓기는 한 번 쓰고 끝나 남은 대사를 쓸 일이 없다 (2026-12-10). 열쇠(TemplateKeyOf)의 머리(도깨비·주인 장면·이름 짓기)와 사실(name_change=first)로 가른다.
+        /// </summary>
+        public int RemoveFirstNaming(int relicId)
+        {
+            string head = new KeyWriter(TemplatePrefix).Add(relicId).Add(InteractionMode.Owner.ToString()).Add(NpcInputs.Name).ToString();
+            string firstFact = new KeyWriter("").Add(NpcFactKeys.NameChange).Add(NpcNaming.First).ToString();
+            int removed = 0;
+            lock (gate)
+            {
+                foreach (string key in new List<string>(entries.Keys))
+                {
+                    if (key.StartsWith(head, StringComparison.Ordinal) && key.IndexOf(firstFact, head.Length, StringComparison.Ordinal) >= 0)
+                    {
+                        removed += entries[key].Count;
+                        entries.Remove(key);
+                    }
+                }
+            }
+            return removed;
+        }
+
         // 잠금 안에서 부른다. 시간이 지난 것을 버리고 남은 목록을 돌려준다. 읽기만 하는 호출이 칸(열쇠)을 만들지 않게 없으면 빈 목록(보관하지 않는다)을 돌려준다
         private List<Entry> Live(string key)
         {
