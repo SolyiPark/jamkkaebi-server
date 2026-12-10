@@ -630,6 +630,7 @@ namespace Jamkkaebi.Npc
         private void RetireFirstNaming(int relicId)
         {
             bool stopCurrent = false;
+            bool removed;
             lock (gate)
             {
                 var keys = new List<string>();
@@ -643,12 +644,14 @@ namespace Jamkkaebi.Npc
                     return retire;
                 });
                 stopCurrent = prefetchCts != null && prefetchKey != null && keys.Contains(prefetchKey);
+                // 작업과 대사를 한 잠금 안에서 지운다 — 사이에 다시 넣은 처음 이름 짓기 작업(되돌린 뒤 로딩)의 대사를 뒤늦게 지우지 않게 (RemoveFirstNamingIfRetired 와 같다)
+                removed = Cache.RemoveFirstNaming(relicId) > 0;
             }
             if (stopCurrent)
             {
                 CancelCurrentPrefetch();
             }
-            if (Cache.RemoveFirstNaming(relicId) > 0)
+            if (removed)
             {
                 SaveSoon();
             }
@@ -678,7 +681,11 @@ namespace Jamkkaebi.Npc
             {
                 return 0;
             }
-            return missed ? Math.Min(target + 1, Math.Max(target, Cache.MaxPerKey)) : target;
+            // 게임이 넘긴 수를 한도(max(1, MaxPerKey) — EnqueuePrefetch 가 자르는 것과 같다)로 먼저 자른 뒤 하나 더한다. 자르지 않으면 PrefetchTarget 이
+            // int.MaxValue 를 줄 때(기본 RefillTarget = TargetOf) target + 1 이 넘쳐 음수가 되어, 빗나간 상황을 다시 채우지 않았다 (CodeRabbit 리뷰)
+            int max = Math.Max(1, Cache.MaxPerKey);
+            target = Math.Min(target, max);
+            return missed ? Math.Min(target + 1, max) : target;
         }
 
         /// <summary>미리 만들어 둔 대사 보관함 (Prefetch 가 채우고 요청이 꺼내 쓴다).</summary>
@@ -1619,6 +1626,9 @@ namespace Jamkkaebi.Npc
         /// <summary>시험용: 일꾼이 작업을 다 만들었다고 본 뒤, 줄에서 지우기 전에 부른다 (Verify 가 그 틈에 같은 상황의 다시 만들기를 끼워 넣는다). 게임에서는 null.</summary>
         internal Action<ReactionRequest> AfterPrefetchJobForTest { get; set; }
 
+        /// <summary>시험용: 줄에서 빠진 처음 이름 짓기 작업의 대사를 지우기로 확인한 뒤, 지우기 전에 부른다 (gate 안 — Verify 가 그 틈에 다시 넣기를 끼워 본다). 게임에서는 null.</summary>
+        internal Action<ReactionRequest> BeforeFirstNamingCleanupForTest { get; set; }
+
         /// <summary>시험용: 모델이 시스템 메시지를 읽어 둔 도깨비 (모르면 null).</summary>
         internal int? ModelRelicForTest
         {
@@ -2166,6 +2176,31 @@ namespace Jamkkaebi.Npc
             }
         }
 
+        // 처음 이름 짓기 대사를 방금 넣은 작업이 그 사이 줄에서 빠졌고(처음 이름 짓기를 마침·CancelPrefetch) 그 도깨비의 처음 이름 짓기가 줄에 없으면,
+        // 방금 넣은 대사도 쓸 일이 없어 지운다. 줄에 다시 들어왔으면(되돌린 뒤 로딩) 그 작업의 대사이기도 해 지우지 않는다.
+        // 확인과 지우기를 한 잠금(gate) 안에서 한다 — 나눠 하면 확인을 지난 뒤 다시 넣은 작업의 대사까지 지워, 그 작업이 쓸 수 있던 대사를 다시 만들었다 (CodeRabbit 리뷰).
+        // 줄에 넣기(EnqueuePrefetch)도 gate 안이라, 다시 넣기는 확인 앞(대사를 남김)이나 지운 뒤(새로 만듦)에만 온다
+        private void RemoveFirstNamingIfRetired(PrefetchJob job)
+        {
+            bool removed = false;
+            lock (gate)
+            {
+                if (!IsQueued(job) && !FirstNamingQueued(job.Template.RelicId))
+                {
+                    Action<ReactionRequest> between = BeforeFirstNamingCleanupForTest;
+                    if (between != null)
+                    {
+                        between(job.Template);
+                    }
+                    removed = Cache.RemoveFirstNaming(job.Template.RelicId) > 0;
+                }
+            }
+            if (removed)
+            {
+                SaveSoon();
+            }
+        }
+
         // 그 도깨비의 처음 이름 짓기 작업이 줄에 있는지
         private bool FirstNamingQueued(int relicId)
         {
@@ -2326,11 +2361,9 @@ namespace Jamkkaebi.Npc
                                 job.Failures = 0;
                                 job.UrgentSeq = 0;
                             }
-                            if (NpcNaming.IsFirstNaming(job.Template) && !IsQueued(job) && !FirstNamingQueued(job.Template.RelicId))
+                            if (NpcNaming.IsFirstNaming(job.Template))
                             {
-                                // 만드는 사이 그 도깨비의 처음 이름 짓기가 끝났다(RetireFirstNaming 이 작업을 지움) — 방금 넣은 대사도 쓸 일이 없다.
-                                // 그 사이 그 도깨비의 처음 이름 짓기가 다시 줄에 들어왔으면(되돌린 뒤 로딩) 그 작업의 대사이기도 해 지우지 않는다
-                                Cache.RemoveFirstNaming(job.Template.RelicId);
+                                RemoveFirstNamingIfRetired(job);
                             }
                             if (job.IsTemplate)
                             {

@@ -4210,6 +4210,11 @@ public static class Program
                 Check(pool.Count(NpcLineSlots.HasNameSlot) >= 1 && pool.Count(l => !NpcLineSlots.HasNameSlot(l)) >= (spirit == lines.fallback ? 1 : 3),
                         spirit.name + " like_name '" + change + "' 풀에 이름 칸 대사와 (부를 수 없는 이름에 쓸) 이름 없는 대사가 함께 있음");
             }
+            // 닮음 풀도: 이름 칸과 닮은 것 칸이 함께 든 대사(받은 이름과 닮은 것을 함께 말함)와 이름 없는 대사 — NameLine 은 닮음 풀을 바뀐 꼴 풀보다 먼저 고른다 (CodeRabbit 리뷰)
+            List<string> echo = spirit.FindLines(NpcActions.LikeName, NpcNaming.HookEcho) ?? new List<string>();
+            bool fallbackSpirit = spirit == lines.fallback;
+            Check(echo.Any(l => NpcLineSlots.HasNameSlot(l) && (fallbackSpirit || l.Contains("{닮은것}"))) && echo.Any(l => !NpcLineSlots.HasNameSlot(l)),
+                    spirit.name + " like_name 'echo' 풀에 이름 칸" + (fallbackSpirit ? "" : "·닮은 것 칸") + " 대사와 이름 없는 대사가 함께 있음");
         }
         string ruleNamed = rule.Generate(realFirst, CancellationToken.None).Line;
         Check(ruleNamed != null && ruleNamed.Contains("보리") && !ruleNamed.Contains("{"), "기본 대사가 받은 이름을 넣음 ← " + ruleNamed);
@@ -4243,17 +4248,25 @@ public static class Program
         var memBuilder = new NpcContextBuilder(personas) { IncludeNamingInPrefetch = false, IncludeGuestInPrefetch = false, PrefetchTo = mem };
         memBuilder.PrefetchTemplates(Owner(6, NpcInputs.Tap, "CLEAR", 5)); // 로딩: 선명도·마지막 관리를 이때 안다 (이 시험은 이 견본을 줄에 넣지 않는다)
         var memory = new List<MemoryEntry>();
-        // 이야기 요청에 선명도·기억을 넘기지 않는 게임 — 구성기가 로딩 때 받은 값으로 채운다
-        NpcContext storyContext = memBuilder.Build(Owner(6, NpcInputs.ListenStory, null, null));
-        NpcResponse storyShown = Ask(mem, storyContext.Request);
-        MemoryEntry told = storyContext.Finish(storyShown);
-        Check(storyShown.ShouldShow && told != null, "전제: 들려준 이야기가 기억으로 남음");
-        memory.Add(told);
+        // 이야기를 둘 들려준다 — 하나를 꺼내고 한 번 쉰 뒤 남은 이야기를 꺼내는 차례까지 본다. 이야기 요청에 선명도·기억을 넘기지 않는 게임 — 구성기가 로딩 때 받은 값으로 채운다
+        for (int s = 0; s < 2; s++)
+        {
+            NpcContext storyContext = memBuilder.Build(Owner(6, NpcInputs.ListenStory, null, null));
+            NpcResponse storyShown = Ask(mem, storyContext.Request);
+            MemoryEntry told = storyContext.Finish(storyShown);
+            Check(storyShown.ShouldShow && told != null, "전제: 들려준 이야기가 기억으로 남음 (" + (s + 1) + ")");
+            if (told != null)
+            {
+                memory.Add(told);
+            }
+        }
         Check(mem.PrefetchCompletion.Wait(10000), "기억이 바뀐 뒤 넣은 안부를 다 만듦 ← 생성 " + memGen.Started + "번");
         NpcContext recallContext = memBuilder.Build(Owner(6, NpcInputs.AskStatus, "CLEAR", 5, memory.ToArray()));
         NpcResponse recalled = Ask(mem, recallContext.Request);
-        Check(recallContext.KeyFact == "recall" && recalled.Note != null && recalled.Note.StartsWith(NpcRequestManager.PrefetchedNote, StringComparison.Ordinal),
+        Check(recallContext.KeyFact == "recall" && NpcRequestManager.IsPrefetched(recalled),
                 "이야기를 들은 뒤의 안부(지난 대화 꺼내기)가 미리 만든 대사로 (예전: 그 자리 생성 → 느린 기기는 까먹은 말) ← " + recallContext.KeyFact + " / " + recalled.Note);
+        // 이야기를 들을 때 넣은 다음 안부(한 번 쉼)를 비운다 — 아래가 지난 대화를 꺼낸 마무리(Finish)가 다시 넣은 것만 보게 (CodeRabbit 리뷰)
+        mem.Cache.Clear();
         MemoryEntry talked = recallContext.Finish(recalled);
         if (talked != null)
         {
@@ -4262,8 +4275,41 @@ public static class Program
         Check(mem.PrefetchCompletion.Wait(10000), "지난 대화를 꺼낸 뒤 넣은 안부를 다 만듦");
         NpcContext restContext = memBuilder.Build(Owner(6, NpcInputs.AskStatus, "CLEAR", 5, memory.ToArray()));
         NpcResponse rested = Ask(mem, restContext.Request);
-        Check(restContext.KeyFact != "recall" && rested.Note != null && rested.Note.StartsWith(NpcRequestManager.PrefetchedNote, StringComparison.Ordinal),
-                "지난 대화를 꺼낸 다음 안부(한 번 쉼)도 미리 만든 대사로 ← " + restContext.KeyFact + " / " + rested.Note);
+        Check(restContext.KeyFact != "recall" && NpcRequestManager.IsPrefetched(rested),
+                "지난 대화를 꺼낸 마무리가 다음 안부(한 번 쉼)를 넣음 — 이야기 때 만든 것을 비워도 미리 만든 대사로 ← " + restContext.KeyFact + " / " + rested.Note);
+        // 쉰 안부를 마무리하면(꺼낸 뒤 한 번 쉼 표시) 남은 이야기를 꺼내는 안부를 넣는다
+        Check(mem.PrefetchCompletion == null || mem.PrefetchCompletion.Wait(10000), "전제: 쉰 안부의 다시 만들기를 마침");
+        mem.Cache.Clear();
+        restContext.Finish(rested);
+        Check((mem.PrefetchCompletion == null || mem.PrefetchCompletion.Wait(10000)), "쉰 안부를 마친 뒤 넣은 안부를 다 만듦");
+        NpcContext secondRecallContext = memBuilder.Build(Owner(6, NpcInputs.AskStatus, "CLEAR", 5, memory.ToArray()));
+        NpcResponse secondRecalled = Ask(mem, secondRecallContext.Request);
+        Check(secondRecallContext.KeyFact == "recall" && NpcRequestManager.IsPrefetched(secondRecalled),
+                "쉰 안부를 마무리하면 남은 이야기를 꺼내는 안부를 넣음 — 비운 뒤에도 미리 만든 대사로 ← " + secondRecallContext.KeyFact + " / " + secondRecalled.Note);
+
+        // 다음 날의 이야기: 구성기가 아는 기억(로딩 때 7일 전)을 그날 기준으로 다시 센다 — 그대로 쓰면 견본은 7일 전 이야기(꺼낼 수 있음)를 꺼내고,
+        // 실제 다음 안부는 그 이야기를 8일 전(꺼낼 수 없음)으로 보아 새 이야기를 꺼내 열쇠가 달랐다 (CodeRabbit 리뷰)
+        var dayGen = new PacedGenerator();
+        var dayMem = new NpcRequestManager(dayGen, rule)
+        {
+            SlmTimeout = TimeSpan.FromSeconds(5), PrefetchIdleDelay = TimeSpan.Zero, PrefetchSwitchIdleDelay = TimeSpan.Zero, AdaptiveIdleDelay = false
+        };
+        var dayBuilder = new NpcContextBuilder(personas) { IncludeNamingInPrefetch = false, IncludeGuestInPrefetch = false, PrefetchTo = dayMem };
+        var oldStory = new MemoryEntry(NpcContextBuilder.RecallWindowDays, NpcActions.TellStory, "주인에게 옛 우물 이야기를 들려줬다");
+        dayBuilder.PrefetchTemplates(Owner(6, NpcInputs.Tap, "CLEAR", 5, oldStory)); // 로딩: 7일 전 이야기를 안다 (꺼내지 않음)
+        NpcContextInput nextDayStory = Owner(6, NpcInputs.ListenStory, null, null);
+        nextDayStory.Today = Today.AddDays(1);
+        NpcContext nextDayContext = dayBuilder.Build(nextDayStory);
+        MemoryEntry toldNextDay = nextDayContext.Finish(Ask(dayMem, nextDayContext.Request));
+        Check(toldNextDay != null && oldStory.DaysAgo == NpcContextBuilder.RecallWindowDays, "전제: 다음 날 이야기가 기억으로 남음 · 게임의 기억 항목은 바꾸지 않음 ← " + oldStory.DaysAgo);
+        Check((dayMem.PrefetchCompletion == null || dayMem.PrefetchCompletion.Wait(10000)), "다음 날 기억이 바뀐 뒤 넣은 안부를 다 만듦");
+        NpcContextInput nextDayAsk = Owner(6, NpcInputs.AskStatus, "CLEAR", 6,
+                new MemoryEntry(oldStory.DaysAgo + 1, oldStory.ActionId, oldStory.Summary), toldNextDay);
+        nextDayAsk.Today = Today.AddDays(1);
+        NpcContext nextDayAskContext = dayBuilder.Build(nextDayAsk);
+        NpcResponse nextDayRecalled = Ask(dayMem, nextDayAskContext.Request);
+        Check(nextDayAskContext.KeyFact == "recall" && NpcRequestManager.IsPrefetched(nextDayRecalled),
+                "다음 날의 안부(새 이야기 꺼내기)가 미리 만든 대사로 — 아는 기억의 나이를 그날 기준으로 ← " + nextDayAskContext.KeyFact + " / " + nextDayRecalled.Note);
         // 요청 관리자를 잇지 않으면(예전 게임) 아무것도 넣지 않는다 — Finish 는 그대로
         var unlinked = new NpcContextBuilder(personas);
         NpcContext plainStory = unlinked.Build(Owner(6, NpcInputs.ListenStory, "CLEAR", 5));
@@ -4488,6 +4534,70 @@ public static class Program
         Check(placedTapAt >= 0 && released.IndexOf("6:" + NpcInputs.Visit) > placedTapAt,
                 "전환 대기가 끝나면 배치된 5번의 탭 인사 → 배치 안 된 6번의 손님 관람 ← " + string.Join(",", released.ToArray()));
         holding.CancelPrefetch();
+
+        // ⑥ 게임이 넘긴 채울 수가 아주 커도(PrefetchTarget = int.MaxValue — 기본 RefillTarget 이 그것을 쓴다) 빗나간 상황을 다시 채운다.
+        //    예전: 한도로 자르기 전에 하나 더해 넘쳐(음수) 다시 채우지 않았다 (CodeRabbit 리뷰)
+        var hugeGen = new PacedGenerator();
+        var huge = new NpcRequestManager(hugeGen, rule)
+        {
+            SlmTimeout = TimeSpan.FromSeconds(5), PrefetchTimeout = TimeSpan.FromSeconds(5), PrefetchIdleDelay = TimeSpan.Zero, PrefetchSwitchIdleDelay = TimeSpan.Zero,
+            AdaptiveIdleDelay = false, RefillAfterUse = true, PrefetchTarget = r => int.MaxValue
+        };
+        huge.Cache.MaxPerKey = 3;
+        NpcResponse hugeLive = Ask(huge, Tap(5));
+        Check(hugeLive.ShouldShow && !NpcRequestManager.IsPrefetched(hugeLive), "전제: 보관함이 비어 그 자리에서 만듦 (빗나간 상황)");
+        WaitPrefetch(huge);
+        Check(huge.Cache.TemplateCount(Tap(5)) == 3, "채울 수가 int.MaxValue 여도 빗나간 상황을 한도(3)까지 다시 채움 ← " + huge.Cache.TemplateCount(Tap(5)) + "개");
+        huge.CancelPrefetch();
+
+        // ⑦ 줄에서 빠진 처음 이름 짓기 작업의 대사를 지울 때, 확인과 지우기 사이에 같은 견본을 다시 넣을 수 없다 — 다시 넣기는 확인 앞(남김)이나 지운 뒤(새로 만듦)에만.
+        //    예전: 확인을 지난 뒤 다시 넣은 작업의 대사까지 지웠다 (CodeRabbit 리뷰)
+        // 생성은 잠깐(20ms) 기다린다 — 바로 답하면 일꾼이 처음 PrefetchTemplate 의 잠금 안에서 끝까지 돌아, 잠금이 없어도 다시 넣기가 그 잠금에 막혔다
+        var cleanGen = new PacedGenerator { DelayMs = 20 };
+        NpcRequestManager clean = null;
+        string firstNamed = nameLine(pendingFirst, "{이름}, 정말 예쁜 이름이야.").Line;
+        cleanGen.LineFor = n =>
+        {
+            if (n == 1)
+            {
+                clean.CancelPrefetch();   // 생성이 끝나는 때 줄에서 뺀다 (화면 종료) — 대사는 그대로 보관함에 들어간다
+            }
+            return firstNamed;
+        };
+        clean = new NpcRequestManager(cleanGen, rule)
+        {
+            SlmTimeout = TimeSpan.FromSeconds(5), PrefetchTimeout = TimeSpan.FromSeconds(5), PrefetchIdleDelay = TimeSpan.Zero, PrefetchSwitchIdleDelay = TimeSpan.Zero,
+            AdaptiveIdleDelay = false
+        };
+        int cleanupHooked = 0;
+        bool requeueSlipped = false;
+        var requeueDone = new ManualResetEventSlim(false);
+        var cleanupSeen = new ManualResetEventSlim(false);
+        clean.BeforeFirstNamingCleanupForTest = template =>
+        {
+            if (Interlocked.Exchange(ref cleanupHooked, 1) == 1)
+            {
+                return;
+            }
+            // 확인을 지난 바로 그 틈에 같은 처음 이름 짓기를 다시 넣는다 (되돌린 뒤 로딩). 스레드 풀이 아니라 제 스레드로 — 풀이 붐비면 시작이 늦어 잠금이 없어도 끼지 못한 것처럼 보였다
+            var requeuer = new Thread(() =>
+            {
+                clean.PrefetchTemplate(pendingFirst, 1);
+                requeueDone.Set();
+            }) { IsBackground = true };
+            requeuer.Start();
+            requeueSlipped = requeueDone.Wait(1000);
+            cleanupSeen.Set();
+        };
+        clean.PrefetchTemplate(pendingFirst, 1);
+        bool cleanupReached = cleanupSeen.Wait(8000);
+        bool requeued = cleanupReached && requeueDone.Wait(5000);
+        WaitPrefetch(clean);
+        Check(cleanupReached && requeued, "전제: 줄에서 빠진 처음 이름 짓기의 대사를 지우기로 확인하고, 그 틈에 다시 넣음");
+        Check(!requeueSlipped, "다시 넣기가 확인과 지우기 사이에 끼지 못함 (확인·지우기·넣기가 한 잠금) — 예전: 끼어들어 다시 넣은 작업의 대사를 지움");
+        Check(clean.Cache.TemplateCount(pendingFirst) == 1 && Volatile.Read(ref cleanGen.Started) == 2,
+                "지운 뒤 다시 넣은 작업은 제 대사를 새로 만들어 남김 ← 보관 " + clean.Cache.TemplateCount(pendingFirst) + "개, 생성 " + Volatile.Read(ref cleanGen.Started) + "번");
+        clean.CancelPrefetch();
     }
 
     // 기억이 바뀐 뒤 넣은 안부 견본을 실제 다음 안부가 꺼내 쓰는지 (CheckCodeRabbit1210). loading 으로 구성기가 상태를 배우고(견본은 줄에 넣지 않는다),
@@ -7263,9 +7373,17 @@ public static class Program
         backend.Replies.Enqueue("{\"line\":\"까망이, 정말 멋진 이름이야.\"}");
         calls = backend.Calls;
         served = Ask(manager, builder.Build(Naming(6, "까망이", "밤하늘")).Request);
-        Check(served.ShouldShow && served.UsedFallback && served.Reaction.Line.Contains("내 까만 옻칠") && lines.Find(6).FindLines(NpcActions.LikeName, NpcNaming.HookEcho)
+        Check(served.ShouldShow && served.UsedFallback && served.Reaction.Line.Contains("내 까만 옻칠") && served.Reaction.Line.Contains("까망이")
+                        && lines.Find(6).FindLines(NpcActions.LikeName, NpcNaming.HookEcho)
                         .Any(l => NpcLineSlots.Fill(l, SlotValues.FromRequest(builder.Build(Naming(6, "까망이", "밤하늘")).Request)) == served.Reaction.Line) && backend.Calls - calls == 2,
-                "두 번 다 닮은 것이 없으면 닮은 것을 넣은 기본 대사 (까먹은 말·이름에만 반응한 대사 아님) ← " + (served.Reaction != null ? served.Reaction.Line : "") + " / " + served.Note + " / 모델 " + (backend.Calls - calls) + "번");
+                "두 번 다 닮은 것이 없으면 받은 이름과 닮은 것을 함께 넣은 기본 대사 (까먹은 말·이름에만 반응한 대사·이름을 부르지 않는 대사 아님, CodeRabbit 리뷰) ← "
+                + (served.Reaction != null ? served.Reaction.Line : "") + " / " + served.Note + " / 모델 " + (backend.Calls - calls) + "번");
+        //    부를 수 없는 이름(spirit_name 사실이 없음)이면 이름 칸 대사를 채우지 못해 이름 없는 닮음 대사 — 닮은 것은 그대로 말한다
+        ReactionRequest unspeakableEcho = builder.Build(Naming(6, "까망이", "밤하늘")).Request;
+        unspeakableEcho.Facts.RemoveAll(f => f.Key == NpcFactKeys.SpiritName);
+        ReactionResult unspokenLine = new RuleBasedReactionGenerator(lines, new Random(7)).Generate(unspeakableEcho, CancellationToken.None);
+        Check(unspokenLine.IsSuccess && unspokenLine.Line.Contains("내 까만 옻칠") && !unspokenLine.Line.Contains("까망이") && !unspokenLine.Line.Contains("{"),
+                "부를 수 없는 이름의 닮음 기본 대사는 이름 없이 닮은 것만 ← " + unspokenLine.Line);
         WaitPrefetch(manager);
         backend.Replies.Enqueue("{\"line\":\"도담이, 정말 예쁜 이름이야.\"}");
         calls = backend.Calls;

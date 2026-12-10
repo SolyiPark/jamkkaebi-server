@@ -526,6 +526,8 @@ namespace Jamkkaebi.Npc
 
         // 도깨비마다 가장 최근에 받은 주인 장면 입력의 값 (MemoryChanged 가 비어 있는 값을 채운다). knownGate 안에서 읽고 쓴다
         private readonly Dictionary<int, NpcContextInput> known = new Dictionary<int, NpcContextInput>();
+        // 도깨비마다 아는 기억(known 의 Memory)을 받은 날 — 기억의 DaysAgo 는 그날 기준이다. knownGate 안에서 읽고 쓴다
+        private readonly Dictionary<int, DateTime> knownMemoryDay = new Dictionary<int, DateTime>();
         private readonly object knownGate = new object();
 
         // 주인 장면 입력의 값을 기억한다. 비어 있는 값은 덮지 않는다. 관리 요청의 선명도·마지막 관리는 관리 전 값이라 기억하지 않는다(관리 감사를 Finish 하면 CareFinished 가 관리 뒤 값을 적는다).
@@ -568,8 +570,25 @@ namespace Jamkkaebi.Npc
                 if (input.Memory != null && input.Memory.Count > 0)
                 {
                     k.Memory = new List<MemoryEntry>(input.Memory);
+                    knownMemoryDay[input.RelicId] = input.Today.Date;
                 }
             }
+        }
+
+        // knownGate 안에서 부른다. 아는 기억을 day 기준으로 (DaysAgo 를 받은 날에서 지난 날만큼 더한다). 날이 같으면 같은 항목 객체 — Finish 가 바꾼 꺼냈음 표시가 보이게.
+        // 다른 날이면 새 항목 — 게임의 MemoryEntry 를 바꾸지 않는다. 예전에는 받은 날의 나이 그대로 써, 로딩 때 7일 전이던 이야기가 다음 날 견본에서도 7일 전이라
+        // 지난 대화로 꺼낼 기억(7일 안)을 잘못 골랐다 — 실제 다음 안부는 8일 전으로 보아 새 이야기를 꺼내 열쇠가 달랐다 (CodeRabbit 리뷰)
+        private List<MemoryEntry> KnownMemoryLocked(int relicId, NpcContextInput k, DateTime day)
+        {
+            DateTime since;
+            int shift = knownMemoryDay.TryGetValue(relicId, out since) ? (day.Date - since).Days : 0;
+            var memory = new List<MemoryEntry>(k.Memory.Count);
+            foreach (MemoryEntry entry in k.Memory)
+            {
+                memory.Add(entry == null || shift <= 0 ? entry
+                        : new MemoryEntry(entry.DaysAgo + shift, entry.ActionId, entry.Summary) { Recalled = entry.Recalled });
+            }
+            return memory;
         }
 
         // knownGate 안에서 부른다. 그 도깨비의 아는 값 (없으면 만든다)
@@ -648,7 +667,7 @@ namespace Jamkkaebi.Npc
                         next.RealStory = next.RealStory ?? k.RealStory;
                         if ((next.Memory == null || next.Memory.Count == 0) && k.Memory != null)
                         {
-                            next.Memory = new List<MemoryEntry>(k.Memory);
+                            next.Memory = KnownMemoryLocked(source.RelicId, k, next.Today);
                         }
                     }
                 }
