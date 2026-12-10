@@ -4893,7 +4893,8 @@ public static class Program
         ReactionRequest longNaming = nameBuilder.Build(Naming(2, longName, "꽃잎이")).Request;
         Check(longNaming.Candidates.Count > 0 && longNaming.FindFact(NpcFactKeys.NameHook) == NpcNaming.HookEcho, "전제: 닮음 이름 짓기 요청 ← " + longNaming.FindFact(NpcFactKeys.NameHook));
         string unlimitedLine = null;
-        int unlimitedMax = 0, limitedMax = 0, limitedFailed = 0;
+        int unlimitedMax = 0, limitedMax = 0, limitedFailed = 0, limitedForeign = 0;
+        HashSet<string> longNamingLines = NamingLinesOf(lines, longNaming);
         for (int seed = 0; seed < 20; seed++)
         {
             ReactionResult free = new RuleBasedReactionGenerator(lines, new Random(seed)) { MaxLineLength = null }.GenerateAsync(longNaming, CancellationToken.None).Result;
@@ -4906,6 +4907,7 @@ public static class Program
             if (kept.IsSuccess)
             {
                 limitedMax = Math.Max(limitedMax, kept.Line.Length);
+                limitedForeign += longNamingLines.Contains(kept.Line) ? 0 : 1;   // 이름 짓기 풀의 대사인지 — 길이만 보면 아무 짧은 대사도 통과한다
             }
             else
             {
@@ -4913,8 +4915,8 @@ public static class Program
             }
         }
         Check(unlimitedMax > delivered, "전제: 한도 없이 칸을 채우면 " + delivered + "자를 넘는 대사가 나옴 ← " + unlimitedMax + "자 " + unlimitedLine);
-        Check(limitedFailed == 0 && limitedMax <= delivered,
-                "규칙 생성기는 칸을 채운 뒤 길이를 봄 — 넘으면 이름 칸 없는 짧은 대사로 (예전: " + unlimitedMax + "자) ← 가장 긴 " + limitedMax + "자, 실패 " + limitedFailed + "번");
+        Check(limitedFailed == 0 && limitedForeign == 0 && limitedMax <= delivered,
+                "규칙 생성기는 칸을 채운 뒤 길이를 봄 — 넘으면 이름 칸 없는 짧은 대사로 (예전: " + unlimitedMax + "자) ← 가장 긴 " + limitedMax + "자, 실패 " + limitedFailed + "번, 이름 짓기 풀 밖 " + limitedForeign + "번");
 
         //    요청 관리자의 기본 대사는 모델 생성기의 한도를 쓴다: 이름 짓기를 30자(+ 여유 5)로 줄인 검사기면, '분홍🌸×4'(38자 대사 — 기본 한도 45 안)도 이름 없는 대사로.
         //    생성기의 설정은 바꾸지 않고 한도를 넘긴다 — 생성기를 함께 쓰는 다른 관리자의 한도가 다를 수 있다 (CheckCodeRabbit1211 ④)
@@ -4930,12 +4932,13 @@ public static class Program
         bool syncedAll = true;
         for (int i = 0; i < 10; i++)
         {
-            NpcResponse synced = Ask(syncedManager, nameBuilder.Build(Naming(2, "분홍" + string.Concat(Enumerable.Repeat("\U0001F338", 4)), "꽃잎이")).Request);
-            syncedAll &= synced.ShouldShow && synced.Reaction != null;
+            ReactionRequest asked = nameBuilder.Build(Naming(2, "분홍" + string.Concat(Enumerable.Repeat("\U0001F338", 4)), "꽃잎이")).Request;
+            NpcResponse synced = Ask(syncedManager, asked);
+            syncedAll &= synced.ShouldShow && synced.Reaction != null && NamingLinesOf(lines, asked).Contains(synced.Reaction.Line);   // 띄운 것이 이름 짓기 기본 대사인지
             syncedMax = Math.Max(syncedMax, synced.Reaction != null ? synced.Reaction.Line.Length : 0);
         }
         Check(syncedAll && syncedMax <= 35 && syncedRule.MaxLineLength(NpcInputs.Name) == delivered,
-                "관리자의 기본 대사는 모델 생성기의 한도(35) 안, 생성기의 설정(" + delivered + ")은 그대로 ← 가장 긴 " + syncedMax + "자");
+                "관리자의 기본 대사(이름 짓기 풀)는 모델 생성기의 한도(35) 안, 생성기의 설정(" + delivered + ")은 그대로 ← 가장 긴 " + syncedMax + "자");
 
         //    보관한 칸 있는 대사를 꺼낼 때도 같은 한도: 모델 생성기(SlmReactionGenerator)가 아닌 생성기를 쓰는 관리자는 한도가 없어(int.MaxValue) 46자 대사를 그대로 꺼냈다
         var takeGen = new PacedGenerator { Ready = false };   // 꺼내지 못하면 모델이 준비되지 않아 기본 대사
@@ -4952,6 +4955,38 @@ public static class Program
         Check(NpcRequestManager.IsPrefetched(shortTaken) && shortTaken.Reaction.Line.StartsWith("호호, 분홍,", StringComparison.Ordinal),
                 "같은 보관 대사를 짧은 이름에는 꺼내 씀 ← " + shortTaken.Note + " / " + shortTaken.Reaction.Line);
         take.CancelPrefetch();
+    }
+
+    // 이름 짓기 기본 대사로 나올 수 있는 글 — 그 도깨비와 기본(fallback)의 like_name 풀 전부(거리·바뀐 꼴)에 이 요청의 칸을 채운 것.
+    // 한도 시험이 띄운 대사가 이름 짓기 풀에서 왔는지 본다 (길이만 보면 아무 짧은 대사도 통과한다)
+    private static HashSet<string> NamingLinesOf(DefaultLineCatalog lines, ReactionRequest request)
+    {
+        SlotValues values = SlotValues.FromRequest(request);
+        var filled = new HashSet<string>();
+        foreach (SpiritLines owner in new[] { lines.Find(request.RelicId), lines.fallback })
+        {
+            if (owner == null)
+            {
+                continue;
+            }
+            foreach (string variant in NpcNaming.Hooks.Concat(NpcNaming.Changes))
+            {
+                List<string> pool = owner.FindLines(NpcActions.LikeName, variant);
+                if (pool == null)
+                {
+                    continue;
+                }
+                foreach (string line in pool)
+                {
+                    string text = NpcLineSlots.Fill(line, values);
+                    if (!string.IsNullOrEmpty(text))
+                    {
+                        filled.Add(text);
+                    }
+                }
+            }
+        }
+        return filled;
     }
 
     // 시험 메시지에 쓰는 아는 상태 한 줄
@@ -5135,8 +5170,9 @@ public static class Program
             if (between != null)
             {
                 NpcResponse shown = Ask(narrow, between);
-                Check(shared.MaxLineLength == before && shown.ShouldShow && shown.Reaction != null && shown.Reaction.Line.Length <= 35,
-                        "관리자를 만들어도 함께 쓰는 생성기의 한도는 그대로, 기본 대사는 그 관리자의 한도(35) 안 ← " + (shown.Reaction != null ? shown.Reaction.Line.Length + "자 " + shown.Reaction.Line : shown.Note));
+                Check(shared.MaxLineLength == before && shown.ShouldShow && shown.Reaction != null && shown.Reaction.Line.Length <= 35
+                        && NamingLinesOf(lines, between).Contains(shown.Reaction.Line),   // 이름 짓기 기본 대사인지 — 길이만 보면 아무 짧은 대사(생각 중 표시 등)도 통과한다
+                        "관리자를 만들어도 함께 쓰는 생성기의 한도는 그대로, 기본 대사(이름 짓기 풀)는 그 관리자의 한도(35) 안 ← " + (shown.Reaction != null ? shown.Reaction.Line.Length + "자 " + shown.Reaction.Line : shown.Note));
             }
         }
 
