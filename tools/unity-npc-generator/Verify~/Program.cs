@@ -186,6 +186,7 @@ public static class Program
         Section("CheckFormatPairing1209", () => CheckFormatPairing1209(forbidden, personas, actions, lines));
         Section("CheckCodeRabbitMinor1209", () => CheckCodeRabbitMinor1209(forbidden, personas, actions, lines));
         Section("CheckCodeRabbitMinor1209Late", () => CheckCodeRabbitMinor1209Late(personas));
+        Section("CheckNamingEcho1210", () => CheckNamingEcho1210(personas, actions));
         Section("CheckOutputCorpus", () => CheckOutputCorpus(forbidden, personas, scenes, expectedPath));
         Section("CheckContentVersions", () => CheckContentVersions(packageDir));
         if (args.Length > 3 && args[3] == "--live-store")
@@ -887,6 +888,35 @@ public static class Program
         var schema = new LlmUnityModelBackend(new FakeLlmRuntime("{}"), new LlmUnityOptions { Grammar = LlmUnityGrammar.JsonSchema }, null);
         Check(gbnf.MaxTokensFor(carePrompt) == PromptAssembler.TwoSentenceMaxTokens && gbnf.MaxTokensFor(assembler.Build(Tap(8))) == 40 && schema.MaxTokensFor(carePrompt) == 40,
                 "LLMUnity: GBNF 의 두 문장 대사만 " + PromptAssembler.TwoSentenceMaxTokens + " (JSON 스키마는 길이를 막지 못해 40)");
+
+        // 5) 이름 짓기 반응도 한도를 올린다 — 문장 문법을 켜든 끄든. LM Studio 백엔드도 프롬프트의 한도를 따른다 (2026-12-10: PC 시험에서 이름 견본이 40 에서 끊겨 1/8 통과)
+        ReactionRequest naming = Request(5, InteractionMode.Owner, NpcInputs.Name, NpcActions.LikeName);
+        naming.Facts.Add(new Fact(NpcFactKeys.SpiritName, "누리봄"));
+        naming.Facts.Add(new Fact(NpcFactKeys.NameChange, NpcNaming.First));
+        NpcPrompt namingPrompt = assembler.Build(naming);
+        Check(PromptAssembler.NamingMaxTokens > 40 && namingPrompt.MaxTokens == PromptAssembler.NamingMaxTokens && freeAssembler.Build(naming).MaxTokens == PromptAssembler.NamingMaxTokens
+                && gbnf.MaxTokensFor(namingPrompt) == PromptAssembler.NamingMaxTokens && schema.MaxTokensFor(namingPrompt) == 40,
+                "이름 짓기 반응은 토큰 한도 " + PromptAssembler.NamingMaxTokens + " (문장 문법을 꺼도), LLMUnity 는 GBNF 일 때만 따름");
+        // LM Studio: 한도를 계산하는 함수가 아니라 실제로 보낸 요청 본문의 max_tokens 를 본다 (DescribeFormat 짝 — 기본 백엔드 설정과 같게)
+        var formatAssembler = new PromptAssembler(personas, actions, new PromptOptions { DescribeFormat = true });
+        var lmServer = new FakeHttp();
+        lmServer.Respond = (path, body, ct) => Task.FromResult(path == "/v1/models"
+                ? Http(HttpStatusCode.OK, "{\"data\":[{\"id\":\"kanana-1.5-2.1b-instruct-2505\"}],\"object\":\"list\"}")
+                : Http(HttpStatusCode.OK, Chat("{\"line\":\"누리봄, 정말 마음에 들어!\"}", 0)));
+        var lmStudio = new LmStudioModelBackend(new LmStudioOptions { WarmUp = false }, lmServer);
+        lmStudio.LoadAsync(CancellationToken.None).Wait();
+        Func<NpcPrompt, int> sentTokens = prompt =>
+        {
+            lmStudio.CompleteAsync(prompt, CancellationToken.None).Wait();
+            var sent = (Dictionary<string, object>)Json.DeserializeObject(lmServer.Bodies[lmServer.Bodies.Count - 1]);
+            return Convert.ToInt32(sent["max_tokens"]);
+        };
+        int namingSent = sentTokens(formatAssembler.Build(naming));
+        int careSent = sentTokens(formatAssembler.Build(care2));
+        int tapSent = sentTokens(formatAssembler.Build(Tap(8)));
+        Check(namingSent == PromptAssembler.NamingMaxTokens && careSent == PromptAssembler.TwoSentenceMaxTokens && tapSent == 40,
+                "LM Studio 요청 본문: 이름 짓기 " + namingSent + " · 관리 감사 " + careSent + " · 탭 인사 " + tapSent
+                + " (프롬프트의 한도를 따르고, 나머지는 기본값 40)");
     }
 
     // ---------- 지난 대화: 꺼냈음 표시(T/F)·오래된 것부터·꺼낸 뒤 한 번 쉬기 (2026-11-24) ----------
@@ -6600,8 +6630,10 @@ public static class Program
             night.Variation = v;
             string task = NpcNaming.Task(night);
             echoTasks.Add(task);
-            Check(task.Contains("내 까만 옻칠") && task.Contains("그 이름") && task.EndsWith("마음을 한 문장으로 말한다") && filter.Find(task.Replace(" 한 문장으로 말한다", "")) == null,
-                    "닮은 이름의 할 일은 닮은 것과 그 이름을 잇는 꼴: " + task);
+            // 받은 이름도 실제 글자로 (2026-12-10) — '그 이름'으로 가리키면 옮긴 대사가 닮은 것만 말하고 받은 이름을 뺐다 (PC 시험 바꿈·닮음 0/8)
+            Check(task.Contains("내 까만 옻칠") && task.Contains("밤하늘") && !task.Contains("그 이름") && task.EndsWith("마음을 한 문장으로 말한다")
+                    && filter.Find(task.Replace(" 한 문장으로 말한다", "")) == null && NpcNaming.CalledBeforeIn(task) == null && NpcNaming.GreetingIn(task) == null,
+                    "닮은 이름의 할 일은 닮은 것과 받은 이름을 둘 다 실제 글자로 잇는 꼴: " + task);
         }
         night.Variation = nightVariation;
         Check(echoTasks.Count >= 4, "닮은 이름의 할 일이 요청마다 갈림 (" + echoTasks.Count + "가지)");
@@ -6743,7 +6775,7 @@ public static class Program
         Check(NpcNaming.SpokenName(unnamed) == null && first.FindFact(NpcFactKeys.NameChange) == NpcNaming.First && rename.FindFact(NpcFactKeys.NameChange) == NpcNaming.Rename,
                 "전제: 처음·바꿈·되돌림·부를 수 없는 이름 요청");
 
-        // ① 할 일·첫 낱말: 고마움을 주지 않는다. 처음·바꿈의 할 일은 모두 '그 이름'·'내 이름'으로 이름을 가리킨다. 바꿈에는 '처음으로'가 없다
+        // ① 할 일·첫 낱말: 고마움을 주지 않는다. 처음·바꿈의 할 일은 모두 '그 이름'·'내 이름'으로 이름을 가리킨다 (닮은 이름은 받은 이름을 실제 글자로 적는다, 2026-12-10). 바꿈에는 '처음으로'가 없다
         foreach (ReactionRequest request in new[] { first, rename, restore, unnamed })
         {
             int saved = request.Variation;
@@ -6757,7 +6789,7 @@ public static class Program
                         request.FindFact(NpcFactKeys.NameChange) + " #" + v + " 할 일·첫 낱말·프롬프트에 고마움이 없음 ← " + task + " / " + starter);
                 if (request == first || request == rename)
                 {
-                    Check(task.Contains("그 이름") || task.Contains("내 이름"), request.FindFact(NpcFactKeys.NameChange) + " #" + v + " 할 일이 받은 이름을 가리킴 ← " + task);
+                    Check(task.Contains("그 이름") || task.Contains("내 이름") || (NpcNaming.SpokenName(request) != null && task.Contains(NpcNaming.SpokenName(request))), request.FindFact(NpcFactKeys.NameChange) + " #" + v + " 할 일이 받은 이름을 가리킴 ← " + task);
                 }
                 if (request == rename)
                 {
@@ -10145,6 +10177,21 @@ public static class Program
             built.Request.Variation = saved;
             Check(tasks.Count >= (built == insult ? 3 : 4), built.KeyFact + " 할 일이 요청마다 갈림 (" + tasks.Count + "가지): " + string.Join(" / ", tasks.ToArray()));
         }
+        // '부르다' 갈래 낱말은 할 일에 쓰지 않는다 (2026-12-10) — "그 이름으로 불리고 싶은 마음"을 받은 모델이 "누리봄이라고 불러줘서 고마워"처럼 이미 부른 일로 이어 써서
+        // 금칙어((이)라고 불러줘서)에 걸렸다. 처음 지어 줌·바꿈 할 일을 모두 돌려 본다
+        // '구름이'(first)는 닮은 이름이라 닮음 할 일을 받는다 — 아무것도 닮지 않은 이름으로 처음 지어 줌 할 일을 본다
+        foreach (NpcContext built in new[] { builder.Build(Naming(5, "누리봄", "구름결")), rename })
+        {
+            int saved = built.Request.Variation;
+            for (int v = 0; v < 12; v++)
+            {
+                built.Request.Variation = v;
+                string task = NpcNaming.Task(built.Request);
+                Check(task.IndexOf("불리", StringComparison.Ordinal) < 0 && task.IndexOf("불러", StringComparison.Ordinal) < 0 && task.IndexOf("부르", StringComparison.Ordinal) < 0,
+                        built.KeyFact + " 할 일에 '불리·불러·부르' 없음 ← " + task);
+            }
+            built.Request.Variation = saved;
+        }
         var sameDay = new HashSet<string>();
         foreach (int relicId in PersonaRelics)
         {
@@ -11855,6 +11902,297 @@ public static class Program
         Check(Throws<ArgumentNullException>(() => RefusesPairing(plainBackend, assembler, null)), "RefusesPairing: validator 가 null 이면 ArgumentNullException 을 다시 던짐");
         Check(Throws<ArgumentNullException>(() => RefusesPairing(plainBackend, null, validator)), "RefusesPairing: assembler 가 null 이어도(ArgumentNullException) 거절로 세지 않고 다시 던짐");
         Check(!RefusesPairing(plainBackend, assembler, validator), "RefusesPairing: 형식 제약을 알리지 않는 백엔드는 받음 (false)");
+    }
+
+    // 2026-12-10 닮은 이름: PC 시험에서 바꿈·닮음 견본이 0/8 — 닮은 것만 말하고 받은 이름을 뺐다(MissingNameIn).
+    // ① 할 일에 받은 이름을 실제 글자로 넣는다 (CheckNaming 의 닮은 이름 할 일 검사) ② 문법(GBNF)은 받은 이름 없이 문장을 끝내지 못하게 한다 — 여기서 문법을 실제로 돌려 본다
+    private static void CheckNamingEcho1210(PersonaCatalog personas, ActionCatalog actions)
+    {
+        Console.WriteLine("=== 2026-12-10 닮은 이름: 받은 이름을 반드시 쓰는 문법 ===");
+        var builder = new NpcContextBuilder(personas);
+        var assembler = new PromptAssembler(personas, actions);
+        var freeAssembler = new PromptAssembler(personas, actions, new PromptOptions { SentenceGrammar = false });
+        ReactionRequest night = builder.Build(Naming(6, "밤하늘", "밤바다")).Request;           // 처음 · 닮음(까만 옻칠)
+        ReactionRequest renamed = builder.Build(Naming(6, "밤하늘", "까망이")).Request;          // 바꿈 · 닮음
+        ReactionRequest plain = builder.Build(Naming(6, "도담이", "밤바다")).Request;            // 닮지 않은 이름
+        ReactionRequest restore = builder.Build(Naming(6, "밤바다", "까망이", true)).Request;    // 되돌림
+        Check(NpcNaming.EchoThingOf(night) != null && NpcNaming.EchoThingOf(renamed) != null && renamed.FindFact(NpcFactKeys.NameChange) == NpcNaming.Rename,
+                "견본: '밤하늘'은 처음·바꿈 모두 닮은 이름");
+        Check(PromptAssembler.MustSayName(night) == "밤하늘" && PromptAssembler.MustSayName(renamed) == "밤하늘"
+                && PromptAssembler.MustSayName(plain) == null && PromptAssembler.MustSayName(restore) == null,
+                "받은 이름을 문법으로 강제하는 것은 닮은 이름(처음·바꿈)뿐 — 닮지 않은 이름·되돌림은 그대로");
+
+        foreach (ReactionRequest echo in new[] { night, renamed })
+        {
+            var grammar = new MiniGbnf(assembler.Build(echo).Grammar);
+            Func<string, bool> fits = line => grammar.Matches("line", "\"" + line + "\"");
+            string kind = echo.FindFact(NpcFactKeys.NameChange);
+            Check(fits("밤하늘이라니, 내 까만 옻칠이랑 꼭 닮았어!") && fits("내 옻칠을 보고 밤하늘이라 지었구나?") && fits("흠, 내 까만 옻칠 닮은 밤하늘, 좋아."),
+                    kind + ": 받은 이름이 앞·가운데 어디 있든 받음");
+            Check(!fits("그 이름이 내 까만 옻칠이랑 꼭 닮았어!") && !fits("새 이름이 내 옻칠이랑 잘 어울려.") && !fits("밤하늘"),
+                    kind + ": 받은 이름 없이 끝내는 문장, 끝 부호 없는 대사는 받지 않음");
+            Check(!fits("밤하늘이라니, 내 까만 옻칠이랑 정말 꼭 닮아서 너무너무 기뻐!") && !fits("밤하늘이야. 내 옻칠이랑 닮았지!"),
+                    kind + ": 한 문장 " + PromptAssembler.SentenceMaxChars + "자를 넘거나 두 문장이면 받지 않음");
+            var freeGrammar = new MiniGbnf(freeAssembler.Build(echo).Grammar);
+            Check(freeGrammar.Matches("line", "\"정말 밤하늘이라 좋아\"") && !freeGrammar.Matches("line", "\"그 이름이 좋아\""),
+                    kind + ": 문장 문법을 끈 문법도 받은 이름을 반드시 씀");
+        }
+        // 닮지 않은 이름은 예전 그대로 — 이름 없는 대사도 문법이 받는다 (이름 검사는 출력 검사가 한다)
+        var plainGrammar = new MiniGbnf(assembler.Build(plain).Grammar);
+        Check(plainGrammar.Matches("line", "\"이름이 생겨서 정말 뿌듯해!\"") && plainGrammar.Matches("line", "\"도담이, 정말 예쁜 이름이야!\""),
+                "닮지 않은 이름의 문법은 그대로");
+        // 할 일에도 받은 이름을 실제 글자로 (바꿈도) — 그 이름으로 가리키지 않는다
+        for (int v = 0; v < 10; v++)
+        {
+            renamed.Variation = v;
+            string task = NpcNaming.Task(renamed);
+            Check(task.Contains("밤하늘") && task.Contains("까만 옻칠") && !task.Contains("그 이름"), "바꿈·닮음 할 일에 받은 이름과 닮은 것: " + task);
+        }
+    }
+
+    // 검사용 작은 GBNF 판정기: 문자열 리터럴·글자 묶음([..], [^..])·규칙 이름·괄호·| ·? * + 만 읽는다 (PromptAssembler.Grammar 가 쓰는 만큼).
+    // 글 전체가 그 규칙과 맞는지만 본다 — 끝 위치 집합을 따라가는 방식이라 되돌아가기 없이 모든 갈래를 본다
+    private sealed class MiniGbnf
+    {
+        private abstract class Node { }
+        private sealed class Lit : Node { public string Text; }
+        private sealed class Cls : Node { public bool Negated; public List<char> Chars = new List<char>(); public List<KeyValuePair<char, char>> Ranges = new List<KeyValuePair<char, char>>(); }
+        private sealed class Ref : Node { public string Name; }
+        private sealed class Seq : Node { public List<Node> Items = new List<Node>(); }
+        private sealed class Alt : Node { public List<Node> Options = new List<Node>(); }
+        private sealed class Rep : Node { public Node Inner; public int Min; public bool Many; }
+
+        private readonly Dictionary<string, Node> rules = new Dictionary<string, Node>();
+        private readonly Dictionary<string, HashSet<int>> memo = new Dictionary<string, HashSet<int>>();
+        private string text;
+        private string src;
+        private int at;
+
+        public MiniGbnf(string grammar)
+        {
+            foreach (string raw in grammar.Split('\n'))
+            {
+                if (raw.Trim().Length == 0)
+                {
+                    continue;
+                }
+                int sep = raw.IndexOf("::=", StringComparison.Ordinal);
+                src = raw.Substring(sep + 3);
+                at = 0;
+                rules[raw.Substring(0, sep).Trim()] = ParseAlt();
+            }
+        }
+
+        public bool Matches(string rule, string input)
+        {
+            text = input;
+            memo.Clear();
+            return Ends(rules[rule], 0, rule).Contains(input.Length);
+        }
+
+        private void Skip()
+        {
+            while (at < src.Length && (src[at] == ' ' || src[at] == '\t'))
+            {
+                at++;
+            }
+        }
+
+        private Node ParseAlt()
+        {
+            var alt = new Alt();
+            alt.Options.Add(ParseSeq());
+            Skip();
+            while (at < src.Length && src[at] == '|')
+            {
+                at++;
+                alt.Options.Add(ParseSeq());
+                Skip();
+            }
+            return alt.Options.Count == 1 ? alt.Options[0] : alt;
+        }
+
+        private Node ParseSeq()
+        {
+            var seq = new Seq();
+            while (true)
+            {
+                Skip();
+                if (at >= src.Length || src[at] == '|' || src[at] == ')')
+                {
+                    return seq;
+                }
+                Node atom;
+                char c = src[at];
+                if (c == '"')
+                {
+                    at++;
+                    var lit = new StringBuilder();
+                    while (src[at] != '"')
+                    {
+                        lit.Append(src[at] == '\\' ? Escaped() : src[at++]);
+                    }
+                    at++;
+                    atom = new Lit { Text = lit.ToString() };
+                }
+                else if (c == '[')
+                {
+                    at++;
+                    var cls = new Cls();
+                    if (src[at] == '^')
+                    {
+                        cls.Negated = true;
+                        at++;
+                    }
+                    while (src[at] != ']')
+                    {
+                        char first = src[at] == '\\' ? Escaped() : src[at++];
+                        if (src[at] == '-' && src[at + 1] != ']')
+                        {
+                            at++;
+                            char last = src[at] == '\\' ? Escaped() : src[at++];
+                            cls.Ranges.Add(new KeyValuePair<char, char>(first, last));
+                        }
+                        else
+                        {
+                            cls.Chars.Add(first);
+                        }
+                    }
+                    at++;
+                    atom = cls;
+                }
+                else if (c == '(')
+                {
+                    at++;
+                    atom = ParseAlt();
+                    Skip();
+                    at++; // ')'
+                }
+                else
+                {
+                    int start = at;
+                    while (at < src.Length && (char.IsLetterOrDigit(src[at]) || src[at] == '-' || src[at] == '_'))
+                    {
+                        at++;
+                    }
+                    atom = new Ref { Name = src.Substring(start, at - start) };
+                }
+                if (at < src.Length && (src[at] == '?' || src[at] == '*' || src[at] == '+'))
+                {
+                    char op = src[at++];
+                    atom = new Rep { Inner = atom, Min = op == '+' ? 1 : 0, Many = op != '?' };
+                }
+                seq.Items.Add(atom);
+            }
+        }
+
+        private char Escaped()
+        {
+            char e = src[at + 1];
+            at += 2;
+            return e == 'n' ? '\n' : e == 'r' ? '\r' : e == 't' ? '\t' : e;
+        }
+
+        // 규칙(이름 있는 것)만 위치마다 기억한다 — 같은 규칙을 같은 자리에서 다시 풀지 않는다
+        private HashSet<int> Ends(Node node, int pos, string ruleName)
+        {
+            string key = ruleName == null ? null : ruleName + "@" + pos;
+            HashSet<int> cached;
+            if (key != null && memo.TryGetValue(key, out cached))
+            {
+                return cached;
+            }
+            HashSet<int> result = Step(node, pos);
+            if (key != null)
+            {
+                memo[key] = result;
+            }
+            return result;
+        }
+
+        private HashSet<int> Step(Node node, int pos)
+        {
+            var result = new HashSet<int>();
+            var lit = node as Lit;
+            if (lit != null)
+            {
+                if (string.CompareOrdinal(text, pos, lit.Text, 0, lit.Text.Length) == 0 && pos + lit.Text.Length <= text.Length)
+                {
+                    result.Add(pos + lit.Text.Length);
+                }
+                return result;
+            }
+            var cls = node as Cls;
+            if (cls != null)
+            {
+                if (pos < text.Length)
+                {
+                    char c = text[pos];
+                    bool inside = cls.Chars.Contains(c) || cls.Ranges.Any(r => c >= r.Key && c <= r.Value);
+                    if (inside != cls.Negated)
+                    {
+                        result.Add(pos + 1);
+                    }
+                }
+                return result;
+            }
+            var reference = node as Ref;
+            if (reference != null)
+            {
+                return Ends(rules[reference.Name], pos, reference.Name);
+            }
+            var seq = node as Seq;
+            if (seq != null)
+            {
+                var current = new HashSet<int> { pos };
+                foreach (Node item in seq.Items)
+                {
+                    var next = new HashSet<int>();
+                    foreach (int p in current)
+                    {
+                        next.UnionWith(Step(item, p));
+                    }
+                    current = next;
+                    if (current.Count == 0)
+                    {
+                        break;
+                    }
+                }
+                return current;
+            }
+            var alt = node as Alt;
+            if (alt != null)
+            {
+                foreach (Node option in alt.Options)
+                {
+                    result.UnionWith(Step(option, pos));
+                }
+                return result;
+            }
+            var rep = (Rep)node;
+            var frontier = new HashSet<int> { pos };
+            if (rep.Min == 0)
+            {
+                result.Add(pos);
+            }
+            int rounds = 0;
+            while (frontier.Count > 0 && rounds++ < text.Length + 1)
+            {
+                var next = new HashSet<int>();
+                foreach (int p in frontier)
+                {
+                    foreach (int e in Step(rep.Inner, p))
+                    {
+                        if (e > p && result.Add(e))
+                        {
+                            next.Add(e);
+                        }
+                    }
+                }
+                frontier = rep.Many ? next : new HashSet<int>();
+            }
+            return result;
+        }
     }
 
     // CodeRabbit 리뷰 (2026-12-09 minor, 둘째): ① 견본 요청의 지어낸 시각이 상황을 바꾸지 않음 ② 지난 이야기 꺼내기에 닿는 상태 ③ 관리 대체 대사의 부탁

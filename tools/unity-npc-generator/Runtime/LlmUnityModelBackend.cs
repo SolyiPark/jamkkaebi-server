@@ -99,7 +99,8 @@ namespace Jamkkaebi.Npc
         /// <summary>
         /// 한 번에 생성할 최대 토큰. 기본 40 (2026-11-13: 64 → 40, JSON 뼈대 약 5 + 대사 약 30). 넘치면 대사 중간에서 끊기고,
         /// 출력 검사기가 끝난 문장까지만 쓴다. 줄이면 생성 시간의 상한이 줄지만 끊기는 대사가 는다.
-        /// 두 문장까지 쓰는 대사(관리 감사·지난 대화)는 GBNF 를 쓸 때 프롬프트의 한도(PromptAssembler.TwoSentenceMaxTokens 80)를 따른다 (MaxTokensFor, 2026-11-26).
+        /// 두 문장까지 쓰는 대사(관리 감사·지난 대화)와 이름 짓기 반응은 GBNF 를 쓸 때 프롬프트의 한도(PromptAssembler.TwoSentenceMaxTokens · NamingMaxTokens 80)를 따른다
+        /// (MaxTokensFor, 2026-11-26 · 이름 짓기 2026-12-10).
         /// </summary>
         public int MaxTokens { get; set; }
 

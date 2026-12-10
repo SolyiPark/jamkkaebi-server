@@ -55,7 +55,10 @@ namespace Jamkkaebi.Npc
         /// <summary>미리 만들기에 보낼 min_p. 기본 null (보내지 않음 — MinP 와 같은 까닭). LLMUnity 백엔드의 기본은 0.1 이다.</summary>
         public double? BackgroundMinP { get; set; }
 
-        /// <summary>한 번에 생성할 최대 토큰. 넘치면 대사 중간에서 끊기고, 출력 검사기가 끝난 문장까지만 쓴다.</summary>
+        /// <summary>
+        /// 한 번에 생성할 최대 토큰의 기본값. 넘치면 대사 중간에서 끊기고, 출력 검사기가 끝난 문장까지만 쓴다.
+        /// 프롬프트가 더 큰 한도(NpcPrompt.MaxTokens — 두 문장 대사·이름 짓기 반응 80)를 주면 그것을 쓴다 (MaxTokensFor, 2026-12-10).
+        /// </summary>
         public int MaxTokens { get; set; }
 
         /// <summary>정하면 결과가 재현된다. 비교 시험용.</summary>
@@ -224,7 +227,16 @@ namespace Jamkkaebi.Npc
                 throw new ArgumentNullException("prompt");
             }
             string schema = options.UseJsonSchema ? prompt.JsonSchema : null;
-            return Run(prompt.System, prompt.User, schema, options.MaxTokens, false, prompt.Background, ct);
+            return Run(prompt.System, prompt.User, schema, MaxTokensFor(prompt), false, prompt.Background, ct);
+        }
+
+        /// <summary>
+        /// 이 프롬프트의 출력 토큰 한도: 프롬프트가 더 큰 한도(NpcPrompt.MaxTokens — 두 문장 대사·이름 짓기 반응)를 주면 그것, 아니면 기본값(MaxTokens).
+        /// 예전에는 늘 기본값 40 을 써서 PC 시험의 이름 견본이 첫 문장 중간에서 끊겼다 (2026-12-10). 형식 제약이 없어 길이를 막지 못해도, 출력 검사가 끝난 문장까지만 쓴다.
+        /// </summary>
+        internal int MaxTokensFor(NpcPrompt prompt)
+        {
+            return prompt.MaxTokens > options.MaxTokens ? prompt.MaxTokens : options.MaxTokens;
         }
 
         public Task PrepareAsync(string system, CancellationToken ct)

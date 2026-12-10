@@ -43,8 +43,8 @@ namespace Jamkkaebi.Npc
         public string Grammar { get; set; }
 
         /// <summary>
-        /// 이 프롬프트의 출력 토큰 한도. 0 이면 백엔드의 기본값(LlmUnityOptions.MaxTokens 40)을 쓴다. 문장 문법(GBNF)으로 두 문장까지 쓰는 대사(관리 감사·지난 대화)만
-        /// PromptAssembler.TwoSentenceMaxTokens 로 올린다 — LLMUnity 백엔드가 GBNF 를 쓸 때만 따른다 (2026-11-26).
+        /// 이 프롬프트의 출력 토큰 한도. 0 이면 백엔드의 기본값(MaxTokens 40)을 쓴다. 문장 문법(GBNF)으로 두 문장까지 쓰는 대사(관리 감사·지난 대화)와
+        /// 이름 짓기 반응만 올린다(PromptAssembler.TwoSentenceMaxTokens · NamingMaxTokens) — LLMUnity 백엔드는 GBNF 를 쓸 때만 따르고(2026-11-26), LM Studio 백엔드는 늘 따른다(2026-12-10).
         /// </summary>
         public int MaxTokens { get; set; }
 
@@ -497,8 +497,8 @@ namespace Jamkkaebi.Npc
                 User = user,
                 Background = request.Background,
                 JsonSchema = Schema(actionIds, targetIds, shape),
-                Grammar = Grammar(request.Candidates, shape, options.SentenceGrammar, PicksStarterAtRandom(request) ? starter : null),
-                MaxTokens = options.SentenceGrammar && AllowsTwoSentences(request.Candidates) ? TwoSentenceMaxTokens : 0,
+                Grammar = Grammar(request.Candidates, shape, options.SentenceGrammar, PicksStarterAtRandom(request) ? starter : null, MustSayName(request)),
+                MaxTokens = MaxTokensFor(request),
                 ActionIds = actionIds,
                 TargetIds = targetIds
             };
@@ -1323,6 +1323,25 @@ namespace Jamkkaebi.Npc
         /// </summary>
         public const int TwoSentenceMaxTokens = 80;
 
+        /// <summary>
+        /// 이름 짓기 반응(like_name)의 출력 토큰 한도 (NpcPrompt.MaxTokens, 2026-12-10). 한 문장이지만 문장 문법을 켜든 끄든 이 한도를 준다.
+        /// PC LM Studio 시험에서 이름 견본이 기본 40 에서 첫 문장이 끝나기 전에 끊겨 남길 문장이 없었고(처음·보통 이름 1/8 통과), 잇달아 세 번 실패해 미리 만들기가 그만두었다.
+        /// 받은 이름(드문 글자가 많다)·닮은 것·감정이 한 문장에 모여 다른 한 문장 대사보다 토큰이 많다. 문장 문법을 쓰면 문장 끝에서 생성이 끝나 40 안에 끝나는 대사는 그대로이고,
+        /// 문법이 없으면(LM Studio) 길이를 막지 못하지만 출력 검사가 끝난 문장까지만 쓴다. 이름 반응은 드물게 만들어 폰의 생성 시간이 늘 늘지는 않는다.
+        /// 두 문장 대사의 한도와 같은 값이다 — 같은 까닭(끊긴 뒤 다시 만드는 것보다 싸다)이다.
+        /// </summary>
+        public const int NamingMaxTokens = TwoSentenceMaxTokens;
+
+        // 이 요청의 출력 토큰 한도 (NpcPrompt.MaxTokens). 0 이면 백엔드의 기본값
+        private int MaxTokensFor(ReactionRequest request)
+        {
+            if (NpcNaming.IsNaming(request))
+            {
+                return NamingMaxTokens;
+            }
+            return options.SentenceGrammar && AllowsTwoSentences(request.Candidates) ? TwoSentenceMaxTokens : 0;
+        }
+
         // 지난 대화 꺼내기·관리 감사는 두 문장까지 쓴다 (출력 검사가 둘째 문장을 버리지 않는 대사). 후보에 하나라도 있으면 그렇다
         private static bool AllowsTwoSentences(List<ActionCandidate> candidates)
         {
@@ -1342,11 +1361,31 @@ namespace Jamkkaebi.Npc
             return chain;
         }
 
+        /// <summary>
+        /// 문법(GBNF)이 대사 안에 반드시 쓰게 할 받은 이름: 닮은 이름(처음·바꿈의 닮음 거리)이고 부를 수 있는 이름이면 그 이름, 아니면 null (2026-12-10).
+        /// 닮은 이름은 닮은 것과 받은 이름을 둘 다 말해야 해서(NpcNaming.MissingThingIn·MissingNameIn) 작은 모델이 받은 이름을 자주 뺐다 (PC 시험 바꿈·닮음 0/8).
+        /// 할 일에 이름을 실제 글자로 넣어 통과율을 올리고(NpcNaming.Task), 문법을 쓰는 기기에서는 이름 없이 문장을 끝내지 못하게 막는다.
+        /// 이름의 자리는 정하지 않는다 — 첫머리에 묶으면 첫 낱말('내'·'이름이' …)과 어긋난다. 미리 만들 때는 견본 이름이다(이름 칸으로 보관한다)
+        /// <para>문법은 받은 이름의 <b>글자</b>가 나오는지만 본다 — 이름이 닮은 것 + '이'인 꼴('연꽃이' · 닮은 것 '연꽃')이면 "내 연꽃이랑"의 '연꽃이'로도 채워진다.
+        /// 그것이 이름인지 닮은 것 + 조사인지는 출력 검사가 가른다(NpcNaming.Masked · MissingNameIn). 문법은 이름 빠짐을 줄이는 받침이고, 판정은 출력 검사 하나다.</para>
+        /// </summary>
+        internal static string MustSayName(ReactionRequest request)
+        {
+            if (NpcNaming.EchoThingOf(request) == null || NpcNaming.IsRestore(request))
+            {
+                return null;
+            }
+            string name = NpcNaming.SpokenName(request);
+            return string.IsNullOrEmpty(name) || name.IndexOf('"') >= 0 || name.IndexOf('\\') >= 0 ? null : name;
+        }
+
         // lead: 대사가 반드시 이 낱말로 시작한다 (관리 감사·선명한 안부의 첫 낱말, PicksStarterAtRandom). null 이면 아무 말로나 시작한다.
         // 2026-11-26: 프롬프트의 "첫 낱말로 시작"만으로는 모델이 "나는 훨씬 더 …"처럼 따르지 않았다. 문법이 그 낱말을 먼저 쓰게 하고 모델은 뒤를 잇는다
-        private static string Grammar(List<ActionCandidate> candidates, int shape, bool sentenceGrammar, string lead)
+        // mustSay: 대사 어딘가에 반드시 이 글(받은 이름)을 쓴다 (MustSayName, 2026-12-10). lead 가 있으면 쓰지 않는다(이름 짓기는 첫 낱말을 문법으로 정하지 않는다)
+        private static string Grammar(List<ActionCandidate> candidates, int shape, bool sentenceGrammar, string lead, string mustSay)
         {
             string leadLiteral = string.IsNullOrEmpty(lead) ? null : GbnfLiteral(lead);
+            string sayLiteral = string.IsNullOrEmpty(mustSay) || leadLiteral != null ? null : GbnfLiteral(mustSay);
             var grammar = new StringBuilder();
             if (shape == 0)
             {
@@ -1406,7 +1445,20 @@ namespace Jamkkaebi.Npc
                 // 첫 문장이 너무 짧으면(5글자 미만) 출력 검사가 둘째 문장과 함께 남기므로, 첫 문장을 그만큼은 쓰게 해 "왔구나!"에서 멈추지 않고 "왔구나, 하늘아!"처럼 잇게 한다.
                 // 따옴표는 끝 부호 뒤에만 닫혀 모델이 스스로 생성을 끝낸다 — 도중에 멈추라고 하지 않으므로 읽는 중 취소의 결함(LlamaLib 2.0.5)도 건드리지 않는다
                 grammar.Append("line ::= \"\\\"\" one \"\\\"\"\n");
-                if (leadLiteral != null)
+                if (sayLiteral != null)
+                {
+                    // 받은 이름을 반드시 쓰는 한 문장 (MustSayName): 이름 앞 글자 i 개 + 이름 + 이름 뒤 글자 (room - i) 개까지 — 문장 길이는 SentenceMaxChars 안이고 이름은 어디에나 온다.
+                    // np{k} ::= 이름 nc{k}? | b np{k-1} (이름 뒤에 쓸 수 있는 글자가 k 개 남음), nc{k} ::= b nc{k-1}? (글자 1~k 개). 이름을 쓰기 전에는 끝 부호가 오지 못한다
+                    int room = Math.Max(1, SentenceMaxChars - mustSay.Length);
+                    grammar.Append("one ::= \"…\"? np").Append(room).Append(" term term? term?\n");
+                    grammar.Append("np0 ::= ").Append(sayLiteral).Append("\n");
+                    for (int k = 1; k <= room; k++)
+                    {
+                        grammar.Append("np").Append(k).Append(" ::= ").Append(sayLiteral).Append(" nc").Append(k).Append("? | b np").Append(k - 1).Append("\n");
+                        grammar.Append("nc").Append(k).Append(" ::= b").Append(k > 1 ? " nc" + (k - 1) + "?" : "").Append("\n");
+                    }
+                }
+                else if (leadLiteral != null)
                 {
                     // 첫 낱말 뒤에 글자를 이어 OneSentenceMinCore 를 채운다 (첫 낱말의 글자도 센다, 적어도 한 글자는 잇는다)
                     int more = Math.Max(1, OneSentenceMinCore - NpcLineChecks.Core(lead).Length);
@@ -1435,7 +1487,9 @@ namespace Jamkkaebi.Npc
             }
             else
             {
-                grammar.Append(leadLiteral != null ? "line ::= \"\\\"\" " + leadLiteral + " char* \"\\\"\"\n" : "line ::= \"\\\"\" char+ \"\\\"\"\n");
+                grammar.Append(leadLiteral != null ? "line ::= \"\\\"\" " + leadLiteral + " char* \"\\\"\"\n"
+                        : sayLiteral != null ? "line ::= \"\\\"\" char* " + sayLiteral + " char* \"\\\"\"\n"   // 받은 이름을 반드시 쓴다 (MustSayName)
+                        : "line ::= \"\\\"\" char+ \"\\\"\"\n");
                 grammar.Append("char ::= [^\"\\\\\\n\\r]\n");
             }
             grammar.Append("ws ::= [ \\t]*\n");
