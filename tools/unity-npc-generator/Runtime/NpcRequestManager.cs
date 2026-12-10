@@ -1629,6 +1629,12 @@ namespace Jamkkaebi.Npc
         /// <summary>시험용: 줄에서 빠진 처음 이름 짓기 작업의 대사를 지우기로 확인한 뒤, 지우기 전에 부른다 (gate 안 — Verify 가 그 틈에 다시 넣기를 끼워 본다). 게임에서는 null.</summary>
         internal Action<ReactionRequest> BeforeFirstNamingCleanupForTest { get; set; }
 
+        /// <summary>시험용: 일꾼이 다음 작업을 고른 뒤 부른다 — 고른 작업의 견본·비켜 둘 시간(ms, 0 이면 바로 만든다)·그때 줄의 작업 수. Verify 가 스케줄러의 결정을 시간이 아니라 이 지점에서 본다. 게임에서는 null.</summary>
+        internal Action<ReactionRequest, int, int> AfterNextJobForTest { get; set; }
+
+        /// <summary>시험용: 줄에 넣기(EnqueuePrefetch)가 잠금에 닿을 때 부른다 — 그때 잠금이 비어 있었는지(true). Verify 가 정리가 잠금을 쥔 동안 넣기가 기다리는지 본다. 게임에서는 null.</summary>
+        internal Action<bool> EnqueueGateProbeForTest { get; set; }
+
         /// <summary>시험용: 모델이 시스템 메시지를 읽어 둔 도깨비 (모르면 null).</summary>
         internal int? ModelRelicForTest
         {
@@ -1923,6 +1929,17 @@ namespace Jamkkaebi.Npc
             {
                 return;
             }
+            Action<bool> probe = EnqueueGateProbeForTest;
+            if (probe != null)
+            {
+                // 시험용: 넣기가 잠금에 닿은 때 그 잠금이 비어 있었는지 알린다 (Verify 가 다른 일이 잠금을 쥔 동안인지 본다). 게임에서는 null
+                bool free = Monitor.TryEnter(gate);
+                if (free)
+                {
+                    Monitor.Exit(gate);
+                }
+                probe(free);
+            }
             lock (gate)
             {
                 if (closed)
@@ -1973,7 +1990,9 @@ namespace Jamkkaebi.Npc
                 if (!prefetchRunning)
                 {
                     prefetchRunning = true;
-                    prefetchWorker = RunPrefetchWorker();
+                    // 일꾼은 스레드 풀에서 시작한다 — 바로 부르면 첫 await 까지(작업 고르기·보관 대사 세기·생성 시작, 생성기가 바로 답하면 대사 넣기·처음 이름 짓기 정리까지)
+                    // 넣은 쪽 스레드(게임의 메인 스레드일 수 있다)에서 이 gate 를 쥔 채 돌아, 그동안 다른 스레드의 요청·넣기가 막혔고 정리의 잠금 범위도 겉의 잠금에 가려졌다 (CodeRabbit 리뷰)
+                    prefetchWorker = Task.Run(() => RunPrefetchWorker());
                 }
             }
         }
@@ -2108,6 +2127,7 @@ namespace Jamkkaebi.Npc
                     if (hold == 0 && status == NpcModelStatus.Ready)
                     {
                         Dictionary<PrefetchJob, int> stocked = StockOf();
+                        int queuedCount;
                         lock (gate)
                         {
                             job = NextJob(stocked);
@@ -2116,8 +2136,14 @@ namespace Jamkkaebi.Npc
                                 prefetchRunning = false;
                                 return;
                             }
+                            queuedCount = prefetchJobs.Count;
                         }
                         hold = PlayerHoldMs(job); // 고른 작업이 다른 도깨비로 넘어가 아직 비켜 둘 때
+                        Action<ReactionRequest, int, int> picked = AfterNextJobForTest;
+                        if (picked != null)
+                        {
+                            picked(job.Template, hold, queuedCount); // 시험용: 고른 작업·비켜 둘 시간·그때 줄의 작업 수. 게임에서는 null
+                        }
                     }
                     else
                     {

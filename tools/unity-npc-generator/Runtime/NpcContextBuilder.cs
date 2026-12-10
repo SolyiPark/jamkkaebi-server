@@ -133,6 +133,8 @@ namespace Jamkkaebi.Npc
         // 이 요청을 만든 구성기와 입력(베낀 것) — 띄운 뒤 기억이 바뀌면 구성기가 그 도깨비의 다음 안부를 미리 만들게 한다 (NpcContextBuilder.PrefetchTo, 2026-12-10)
         internal NpcContextBuilder Builder;
         internal NpcContextInput Source;
+        // 이 입력을 받은 차례 (NpcContextBuilder.Build 가 매긴다). 구성기가 아는 상태는 값마다 그 값을 본 차례를 적어, 더 늦게 본 값을 앞선 값이 덮지 못하게 한다
+        internal long Observed;
 
         /// <summary>이 요청에 담긴 실화 번호. 이야기 듣기가 아니거나 자료가 없으면 -1.</summary>
         public int StoryIndex
@@ -157,7 +159,7 @@ namespace Jamkkaebi.Npc
             if (Builder != null && Source != null && Source.Input == NpcInputs.Care)
             {
                 // 관리 감사는 관리 판을 마친 뒤에 만든다 — 띄웠는지와 상관없이 서버의 선명도·마지막 정화는 바뀌었다. 구성기가 아는 상태를 관리 뒤 값으로 (CodeRabbit 리뷰)
-                Builder.CareFinished(Source);
+                Builder.CareFinished(Source, Observed);
             }
             if (response == null || !response.ShouldShow)
             {
@@ -277,11 +279,11 @@ namespace Jamkkaebi.Npc
                 ContentVersion = personas.contentVersion,
                 Variation = NextVariation(input)
             };
-            var context = new NpcContext { Request = request, KeyFact = "none", Builder = this, Source = Copy(input) };
+            var context = new NpcContext { Request = request, KeyFact = "none", Builder = this, Source = Copy(input), Observed = System.Threading.Interlocked.Increment(ref observed) };
             bool owner = input.Mode == InteractionMode.Owner;
             if (owner)
             {
-                Learn(input);
+                Learn(input, context.Observed);
             }
 
             // 친밀도: 주인이 이 도깨비를 관리한 누적 횟수가 3·7·12·20번을 채울 때마다 한 단계 (게임의 IntimacyPolicy 와 같은 기준).
@@ -524,53 +526,81 @@ namespace Jamkkaebi.Npc
         /// </summary>
         public NpcRequestManager PrefetchTo { get; set; }
 
-        // 도깨비마다 가장 최근에 받은 주인 장면 입력의 값 (MemoryChanged 가 비어 있는 값을 채운다). knownGate 안에서 읽고 쓴다
-        private readonly Dictionary<int, NpcContextInput> known = new Dictionary<int, NpcContextInput>();
-        // 도깨비마다 아는 기억(known 의 Memory)을 받은 날 — 기억의 DaysAgo 는 그날 기준이다. knownGate 안에서 읽고 쓴다
-        private readonly Dictionary<int, DateTime> knownMemoryDay = new Dictionary<int, DateTime>();
+        // 도깨비마다 아는 상태 — 주인 장면 입력(Build·PrefetchTemplates)과 마무리(관리 감사·기억이 바뀜)에서 배운 값. MemoryChanged 가 비어 있는 값을 채운다. knownGate 안에서 읽고 쓴다
+        private readonly Dictionary<int, KnownState> known = new Dictionary<int, KnownState>();
         private readonly object knownGate = new object();
+        private long observed; // 입력을 받은 차례 (Interlocked)
 
-        // 주인 장면 입력의 값을 기억한다. 비어 있는 값은 덮지 않는다. 관리 요청의 선명도·마지막 관리는 관리 전 값이라 기억하지 않는다(관리 감사를 Finish 하면 CareFinished 가 관리 뒤 값을 적는다).
+        // 아는 상태. 값마다 그 값을 본 차례(NpcContext.Observed)를 함께 적는다 — 쓰는 곳이 여럿(장면 입력·관리 감사 마무리·기억이 바뀐 마무리)이고
+        // 마무리는 입력을 받은 뒤 한참 늦게 올 수 있어(띄우지 못한 응답의 Finish 등), 차례 없이 덮으면 늦게 끝난 앞선 관리가 그 뒤에 본 선명함을 흐려짐으로 되돌렸다.
+        // 앞선 차례의 값은 버리고, 같거나 뒤의 차례면 쓴다 (CodeRabbit 리뷰)
+        private sealed class KnownState
+        {
+            public readonly NpcContextInput Values;
+            public long TodayAt, ClarityAt, PurifiedAt, AwakeningAt, CareCountAt, NicknameAt, RealStoryAt, MemoryAt;
+            public DateTime MemoryDay; // 기억(Values.Memory)을 받은 날 — 기억의 DaysAgo 는 그날 기준이다
+
+            public KnownState(int relicId)
+            {
+                Values = new NpcContextInput { RelicId = relicId, Mode = InteractionMode.Owner };
+            }
+        }
+
+        // 그 값을 at 차례에 본 것이 그 값의 마지막 차례보다 앞서지 않으면 차례를 적고 true (그 값을 쓴다)
+        private static bool Fresh(ref long last, long at)
+        {
+            if (at < last)
+            {
+                return false;
+            }
+            last = at;
+            return true;
+        }
+
+        // 주인 장면 입력의 값을 at 차례에 본 것으로 배운다. 비어 있는 값은 덮지 않는다. 관리 요청의 선명도·마지막 관리는 관리 전 값이라 배우지 않는다(관리 감사를 Finish 하면 CareFinished 가 관리 뒤 값을 적는다).
         // 선명도와 마지막 관리는 따로 본다 — 선명도만 넘긴 입력(이야기 요청 등)이 아는 마지막 관리를 지우면, 기억이 바뀐 뒤의 안부 견본이 '3일 안 관리' 대신
         // 지난 대화 꺼내기로 만들어져 다음 안부와 열쇠가 달랐다 (CodeRabbit 리뷰)
-        private void Learn(NpcContextInput input)
+        private void Learn(NpcContextInput input, long at)
         {
             lock (knownGate)
             {
-                NpcContextInput k = KnownLocked(input.RelicId);
-                k.Today = input.Today;
-                k.Now = input.Now;
+                KnownState k = KnownLocked(input.RelicId);
+                if (Fresh(ref k.TodayAt, at))
+                {
+                    k.Values.Today = input.Today;
+                    k.Values.Now = input.Now;
+                }
                 if (input.Input != NpcInputs.Care)
                 {
-                    if (!string.IsNullOrEmpty(input.Clarity))
+                    if (!string.IsNullOrEmpty(input.Clarity) && Fresh(ref k.ClarityAt, at))
                     {
-                        k.Clarity = input.Clarity;
+                        k.Values.Clarity = input.Clarity;
                     }
-                    if (input.LastPurifiedAt.HasValue)
+                    if (input.LastPurifiedAt.HasValue && Fresh(ref k.PurifiedAt, at))
                     {
-                        k.LastPurifiedAt = input.LastPurifiedAt;
+                        k.Values.LastPurifiedAt = input.LastPurifiedAt;
                     }
                 }
-                if (!string.IsNullOrEmpty(input.AwakeningStage))
+                if (!string.IsNullOrEmpty(input.AwakeningStage) && Fresh(ref k.AwakeningAt, at))
                 {
-                    k.AwakeningStage = input.AwakeningStage;
+                    k.Values.AwakeningStage = input.AwakeningStage;
                 }
-                if (input.CareCount.HasValue)
+                if (input.CareCount.HasValue && Fresh(ref k.CareCountAt, at))
                 {
-                    k.CareCount = input.CareCount;
+                    k.Values.CareCount = input.CareCount;
                 }
-                if (input.Nickname != null)
+                if (input.Nickname != null && Fresh(ref k.NicknameAt, at))
                 {
-                    k.Nickname = input.Nickname;
+                    k.Values.Nickname = input.Nickname;
                 }
-                if (input.RealStory != null)
+                if (input.RealStory != null && Fresh(ref k.RealStoryAt, at))
                 {
-                    k.RealStory = input.RealStory;
+                    k.Values.RealStory = input.RealStory;
                 }
-                if (input.Memory != null && input.Memory.Count > 0)
+                if (input.Memory != null && input.Memory.Count > 0 && Fresh(ref k.MemoryAt, at))
                 {
-                    k.Memory = new List<MemoryEntry>(input.Memory);
-                    knownMemoryDay[input.RelicId] = input.Today.Date;
+                    k.Values.Memory = new List<MemoryEntry>(input.Memory);
+                    k.MemoryDay = input.Today.Date;
                 }
             }
         }
@@ -578,12 +608,11 @@ namespace Jamkkaebi.Npc
         // knownGate 안에서 부른다. 아는 기억을 day 기준으로 (DaysAgo 를 받은 날에서 지난 날만큼 더한다). 날이 같으면 같은 항목 객체 — Finish 가 바꾼 꺼냈음 표시가 보이게.
         // 다른 날이면 새 항목 — 게임의 MemoryEntry 를 바꾸지 않는다. 예전에는 받은 날의 나이 그대로 써, 로딩 때 7일 전이던 이야기가 다음 날 견본에서도 7일 전이라
         // 지난 대화로 꺼낼 기억(7일 안)을 잘못 골랐다 — 실제 다음 안부는 8일 전으로 보아 새 이야기를 꺼내 열쇠가 달랐다 (CodeRabbit 리뷰)
-        private List<MemoryEntry> KnownMemoryLocked(int relicId, NpcContextInput k, DateTime day)
+        private static List<MemoryEntry> KnownMemoryLocked(KnownState k, DateTime day)
         {
-            DateTime since;
-            int shift = knownMemoryDay.TryGetValue(relicId, out since) ? (day.Date - since).Days : 0;
-            var memory = new List<MemoryEntry>(k.Memory.Count);
-            foreach (MemoryEntry entry in k.Memory)
+            int shift = (day.Date - k.MemoryDay).Days;
+            var memory = new List<MemoryEntry>(k.Values.Memory.Count);
+            foreach (MemoryEntry entry in k.Values.Memory)
             {
                 memory.Add(entry == null || shift <= 0 ? entry
                         : new MemoryEntry(entry.DaysAgo + shift, entry.ActionId, entry.Summary) { Recalled = entry.Recalled });
@@ -591,24 +620,24 @@ namespace Jamkkaebi.Npc
             return memory;
         }
 
-        // knownGate 안에서 부른다. 그 도깨비의 아는 값 (없으면 만든다)
-        private NpcContextInput KnownLocked(int relicId)
+        // knownGate 안에서 부른다. 그 도깨비의 아는 상태 (없으면 만든다)
+        private KnownState KnownLocked(int relicId)
         {
-            NpcContextInput k;
+            KnownState k;
             if (!known.TryGetValue(relicId, out k))
             {
-                k = new NpcContextInput { RelicId = relicId, Mode = InteractionMode.Owner };
+                k = new KnownState(relicId);
                 known[relicId] = k;
             }
             return k;
         }
 
-        // NpcContext.Finish 가 관리 감사를 마무리할 때 부른다: 아는 선명도·마지막 관리를 관리 뒤 값으로 바꾼다 (CodeRabbit 리뷰).
+        // NpcContext.Finish 가 관리 감사를 마무리할 때 부른다: 아는 선명도·마지막 관리를 관리 뒤 값으로 바꾼다 (CodeRabbit 리뷰). at 은 그 관리 요청을 받은 차례 —
+        // 그 뒤에 받은 입력이 이미 선명도·마지막 관리를 알려 줬으면 그 값을 덮지 않는다(늦게 끝난 앞선 관리가 새 상태를 되돌리지 않게). 띄우지 못한 응답도 서버의 관리는 끝났으니 적는다.
         // 관리 요청의 선명도는 관리 전 값이라 Learn 이 적지 않는다 — 바꾸지 않으면 그 뒤 선명도를 넘기지 않은 이야기 요청의 다음 안부 견본(MemoryChanged)을
         // 관리 전 상태(흐려짐 — 관리를 부탁하는 안부)로 만들어, 실제 다음 안부(선명 — 방금 관리받음)가 쓰지 못했다.
-        // 관리 뒤 선명도는 Care 와 같이 ClarityAfterCare(비면 선명). 페이즈가 남은 중간 판(흐려짐·재봉인 그대로)은 서버가 마지막 정화를 그대로 둬 날짜를 바꾸지 않는다.
-        // 미리 만드는 관리 견본(PrefetchTemplates)은 Finish 하지 않아 여기 오지 않는다. 예외를 던지지 않는다 (Finish 는 게임의 마무리라 실패하면 안 된다)
-        internal void CareFinished(NpcContextInput source)
+        // 관리 뒤 상태는 AfterCare 가 정한다. 미리 만드는 관리 견본(PrefetchTemplates)은 Finish 하지 않아 여기 오지 않는다. 예외를 던지지 않는다 (Finish 는 게임의 마무리라 실패하면 안 된다)
+        internal void CareFinished(NpcContextInput source, long at)
         {
             if (source == null || source.Mode != InteractionMode.Owner || source.Input != NpcInputs.Care)
             {
@@ -616,16 +645,19 @@ namespace Jamkkaebi.Npc
             }
             try
             {
-                string before = Upper(source.Clarity);
-                string after = string.IsNullOrEmpty(source.ClarityAfterCare) ? "CLEAR" : Upper(source.ClarityAfterCare);
-                bool unchanged = after == before && (after == "FADED" || after == "RESEALED");
+                string clarity;
+                DateTime? purified;
+                AfterCare(source, out clarity, out purified);
                 lock (knownGate)
                 {
-                    NpcContextInput k = KnownLocked(source.RelicId);
-                    k.Clarity = after;
-                    if (!unchanged)
+                    KnownState k = KnownLocked(source.RelicId);
+                    if (Fresh(ref k.ClarityAt, at))
                     {
-                        k.LastPurifiedAt = source.Now ?? source.Today;
+                        k.Values.Clarity = clarity;
+                    }
+                    if (purified.HasValue && Fresh(ref k.PurifiedAt, at))
+                    {
+                        k.Values.LastPurifiedAt = purified;
                     }
                 }
             }
@@ -633,6 +665,17 @@ namespace Jamkkaebi.Npc
             {
                 // 바꾸지 못해도 마무리는 끝난다 — 다음 장면 입력(Build·PrefetchTemplates)의 값을 그대로 배운다
             }
+        }
+
+        // 관리 감사 요청의 입력으로 본 관리 뒤 상태 (서버와 같다): 선명도는 ClarityAfterCare(비면 선명). 마지막 관리는 선명도가 바뀐 판이면 그때(Now, 없으면 Today),
+        // 페이즈가 남은 중간 판(흐려짐·재봉인 그대로)이면 서버가 마지막 정화를 그대로 두므로 입력이 준 마지막 관리 그대로 — 모르면(null) 모른다.
+        // 예전에는 중간 판에서 날짜를 적지 않아, 새 구성기에서 넘긴 어제 날짜를 버리고 '오래 관리 안 함'으로 다음 안부를 만들어 실제 안부(어제 관리)와 열쇠가 달랐다 (CodeRabbit 리뷰)
+        private static void AfterCare(NpcContextInput care, out string clarity, out DateTime? lastPurifiedAt)
+        {
+            string before = Upper(care.Clarity);
+            clarity = string.IsNullOrEmpty(care.ClarityAfterCare) ? "CLEAR" : Upper(care.ClarityAfterCare);
+            bool unchanged = clarity == before && (clarity == "FADED" || clarity == "RESEALED");
+            lastPurifiedAt = unchanged ? care.LastPurifiedAt : (care.Now ?? care.Today);
         }
 
         // NpcContext.Finish 가 기억을 바꾼 뒤 부른다: 그 도깨비의 다음 안부 견본을 PrefetchTo 의 줄에 넣는다. 예외를 던지지 않는다 (Finish 는 게임의 마무리라 실패하면 안 된다)
@@ -649,9 +692,10 @@ namespace Jamkkaebi.Npc
                 NpcContextInput next = Copy(source);
                 lock (knownGate)
                 {
-                    NpcContextInput k;
-                    if (known.TryGetValue(source.RelicId, out k))
+                    KnownState state;
+                    if (known.TryGetValue(source.RelicId, out state))
                     {
+                        NpcContextInput k = state.Values;
                         // 선명도와 마지막 관리는 따로 채운다 — 선명도만 넘긴 입력이 아는 마지막 관리를 잃지 않게 (CodeRabbit 리뷰). 관리 요청의 값은 관리 전 값이라 쓰지 않는다
                         bool care = next.Input == NpcInputs.Care;
                         if (string.IsNullOrEmpty(next.Clarity) || care)
@@ -667,7 +711,7 @@ namespace Jamkkaebi.Npc
                         next.RealStory = next.RealStory ?? k.RealStory;
                         if ((next.Memory == null || next.Memory.Count == 0) && k.Memory != null)
                         {
-                            next.Memory = KnownMemoryLocked(source.RelicId, k, next.Today);
+                            next.Memory = KnownMemoryLocked(state, next.Today);
                         }
                     }
                 }
@@ -675,7 +719,7 @@ namespace Jamkkaebi.Npc
                 {
                     next.Memory.Add(context.MemoryToSave);   // 게임이 뒤에 붙이는 것과 같다 (MemoryToMark 의 꺼냈음 표시는 Finish 가 이미 바꿨다 — 같은 객체)
                 }
-                Learn(next);
+                Learn(next, context.Observed);   // 이 마무리의 입력을 받은 차례로 — 그 뒤에 받은 입력이 알려 준 값(기억 등)을 덮지 않는다
                 if (to == null || string.IsNullOrEmpty(next.Clarity))
                 {
                     return;   // 선명도를 모르면 안부 견본을 만들 수 없다 (PrefetchTemplates 와 같다)
