@@ -59,20 +59,6 @@
 ## 실행 방법
 
 1. JDK 21과 MySQL을 준비합니다.
-2. `.env.example`을 `.env`로 복사하고 구글·카카오 OAuth 키, `JWT_SECRET`(32바이트 이상), DB 접속 정보를 채웁니다. `.env`는 커밋하지 않습니다.
-3. 서버를 띄웁니다. 개발 중에는 `dev` 프로파일을 켜면 Swagger UI와 인증 디버그 로그가 켜집니다.
-
-```bash
-./gradlew bootRun --args='--spring.profiles.active=dev'
-```
-
-4. 테스트는 H2로 돌며 MySQL이 필요 없습니다.
-
-```bash
-./gradlew test
-```
-
-### 배포
-
-- `Dockerfile`이 JAR를 빌드해 JRE 이미지로 실행합니다. 운영은 EC2에서 Docker Compose로 API 서버·MySQL·nginx를 띄우고, nginx가 HTTPS를 처리합니다.
-- 운영 DB는 `ddl-auto: validate`로 동작하므로 스키마를 바꿀 때는 `db/manual/`의 SQL을 배포 전에 적용합니다. `SchemaMigrationGuardTest`가 엔티티의 표·컬럼이 기준 스키마나 수동 SQL 중 한 곳에서 만들어지는지 검사합니다.
+2. `.env.example`을 `.env`로 복사하고 OAuth 키, `JWT_SECRET`, DB 접속 정보를 채웁니다.
+3. `./gradlew bootRun --args='--spring.profiles.active=dev'`로 실행합니다. `dev` 프로파일에서는 Swagger UI가 켜집니다.
+4. 테스트는 `./gradlew test`로 돌리며, H2를 써서 MySQL이 필요 없습니다.
